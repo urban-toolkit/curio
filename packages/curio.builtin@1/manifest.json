@@ -179,7 +179,8 @@
           ]
         }
       ],
-      "paletteOrder": 13
+      "paletteOrder": 13,
+      "summary": "A table that marks the rows selected in linked views"
     },
     {
       "category": "computation",
@@ -251,7 +252,8 @@
         }
       ],
       "paletteOrder": 3,
-      "source": "sources/data-summary.py"
+      "source": "sources/data-summary.py",
+      "summary": "Column types, missing values and statistics of a table"
     },
     {
       "category": "computation",
@@ -524,7 +526,8 @@
           "types": ["GEODATAFRAME", "DATAFRAME", "JSON"]
         }
       ],
-      "paletteOrder": 16
+      "paletteOrder": 16,
+      "summary": "Draws, changes and removes features on a map"
     },
     {
       "category": "flow",

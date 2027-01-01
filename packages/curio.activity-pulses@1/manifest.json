@@ -45,6 +45,7 @@
       "outputPorts": [{"cardinality": "1", "types": ["RASTER"]}],
       "paletteOrder": 0,
       "source": "sources/activity-grids.py",
+      "summary": "How much goes on around each place, by hour, weekday and month",
       "widgets": [
         {"name": "cell", "type": "number", "label": "Size of a cell", "default": 50, "options": {"min": 1, "step": 10, "units": "m"}},
         {"name": "reach", "type": "number", "label": "Reach of an event", "default": 100, "options": {"min": 1, "step": 10, "units": "m"}},
@@ -76,6 +77,7 @@
       "outputPorts": [{"cardinality": "1", "types": ["JSON"]}],
       "paletteOrder": 1,
       "source": "sources/find-pulses.py",
+      "summary": "Places that stand out from what is around them",
       "widgets": [
         {"name": "most", "type": "number", "label": "At most", "default": 10, "options": {"min": 0, "step": 1, "units": "peaks each time"}},
         {"name": "least", "type": "number", "label": "Persistence from", "default": 0.01, "options": {"min": 0, "max": 0.99, "step": 0.01}}
@@ -97,6 +99,7 @@
       "outputPorts": [{"cardinality": "[1,n]", "types": ["GEODATAFRAME", "DATAFRAME"]}],
       "paletteOrder": 2,
       "source": "sources/similar-pulses.py",
+      "summary": "Places with the same rhythm as the region you draw",
       "widgets": [
         {
           "name": "look_in",

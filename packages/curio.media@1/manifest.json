@@ -206,7 +206,8 @@
           "types": ["RASTER"]
         }
       ],
-      "source": "sources/mosaic-rasters.py"
+      "source": "sources/mosaic-rasters.py",
+      "summary": "Joins a collection's raster tiles into one raster"
     },
     {
       "badge": "AUTK",

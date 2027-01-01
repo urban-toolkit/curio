@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "1bb37d7b98447330c45d3175c5fb6521ec1336e995f3be78ca2e3f29e62784b5",
-    "manifest.json": "4082a15226e9e63de47b5e6481f7a2377c29dcedeb6ab2b8ef5333f7e07adb59",
+    "manifest.json": "8320b764089b221027458783eaf036637796ff214ad98dd0203ad302e3a2947d",
     "skills/ensembles/SKILL.md": "a8b96c60f91a9b6600f23aef9fc7e8392c4ce56d7297cd0fced5a9d18c766f10",
     "skills/ensembles/evals/evals.json": "403aaa6e0bf403b472a083e63dfc71a4ec5357186b95bfb58d2a13e3e5dfddb2",
     "skills/ensembles/evals/files/storm-runs.json": "d54da4f7dd07bbfe14c65d7fca9a5508997f79e4a9e268b7eb22f1a465fd0afe",

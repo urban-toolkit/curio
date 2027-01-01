@@ -18,6 +18,7 @@ gestures is checked here:
    its undo, and no key of theirs deletes the node.
 4. A summary's one button runs its node, and a change of level draws nothing
    again: the editor and the chart are the same elements, at the same size.
+5. What a node does, by its manifest, shows whole or not at all.
 
 Run::
 
@@ -101,7 +102,7 @@ def _dataflow() -> dict:
     return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), *(_edge(CODE, chart) for chart in (CHART, BELOW, WIDE))])
 
 
-def _enter(page, app_frontend, current_server, username: str) -> None:
+def _enter(page, app_frontend, current_server, username: str, spec: dict | None = None, node_id: str = CHART) -> None:
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -110,10 +111,10 @@ def _enter(page, app_frontend, current_server, username: str) -> None:
         name="Levels User",
         username=username,
         project_name="Levels of detail",
-        project_spec=_dataflow(),
+        project_spec=spec or _dataflow(),
     )
     require_owner_view(page)
-    expect(node_locator(page, CHART)).to_have_count(1, timeout=45000)
+    expect(node_locator(page, node_id)).to_have_count(1, timeout=45000)
     dismiss_toasts(page)
 
 
@@ -479,3 +480,39 @@ def test_a_summary_runs_its_node_and_a_change_of_level_draws_nothing_again(
     assert page.evaluate(chart, CHART) == [True, width, height], "the chart was drawn again"
     _at(page, 0.75, LOADER)
     assert page.evaluate(mark, LOADER)[0], "the editor was made again"
+
+
+# Where node *id* says what it does: whether any of it shows, whether it does whole, on how many lines, and whether the word of
+# its last run stands under it, clear of it.
+_DOES_JS = """(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const does = node.querySelector('[data-curio-summary-does]');
+    if (!does || !does.getClientRects().length) return {shows: false};
+    const [box, text] = [does.parentElement, does].map((el) => el.getBoundingClientRect());
+    const status = node.querySelector('[data-curio-summary-status]').getBoundingClientRect();
+    const size = parseFloat(getComputedStyle(does).fontSize) * window.__curio_reactFlow.getViewport().zoom;
+    const shows = text.left < box.right - 1 && box.height > 1;
+    return {
+        shows, says: does.textContent, lines: Math.round(text.height / (size * 1.3)), size,
+        whole: text.top >= box.top - 1 && text.bottom <= box.bottom + 1 && text.right <= box.right + 1,
+        clear: status.top >= text.bottom - 1 && status.bottom <= node.getBoundingClientRect().bottom,
+    };
+}"""
+
+
+def test_what_a_node_does_shows_whole_or_not_at_all(app_frontend: "FrontendPage", current_server: str, page):
+    """Its manifest says it in one text, which goes over as many lines as it needs."""
+    stats = "levels-stats"
+    spec = _spec("What a node does", [{**_node(stats, "curio.builtin/data-summary", "Park statistics", (0, 0)), "width": WIDTH, "height": HEIGHT}], [])
+    _enter(page, app_frontend, current_server, "levels_does", spec, stats)
+    _at(page, 0.35, stats)
+    told = page.evaluate(_DOES_JS, stats)
+    assert told["shows"] and told["whole"] and told["clear"] and 2 <= told["lines"] <= 3, told
+    assert told["says"] == "Column types, missing values and statistics of a table" and abs(told["size"] - TEXT_PX) < 0.6, told
+    expect(node_locator(page, stats).locator("[data-curio-summary-fact]")).to_have_count(0)
+    seen = {}
+    for zoom in (0.2, 0.24, 0.26, 0.28, 0.3, 0.32, 0.42, 0.48):
+        _at(page, zoom, stats)
+        seen[zoom] = page.evaluate(_DOES_JS, stats)
+    assert not [at for at, it in seen.items() if it["shows"] and not (it["whole"] and it["clear"])], seen
+    assert not seen[0.2]["shows"] and seen[0.48]["shows"], seen

@@ -63,6 +63,7 @@
         }
       ],
       "source": "sources/link-lots.py",
+      "summary": "Which lots merged, split or got a new number, year by year",
       "widgets": [
         {
           "name": "number",

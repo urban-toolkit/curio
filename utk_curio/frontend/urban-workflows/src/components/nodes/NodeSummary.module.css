@@ -109,8 +109,15 @@
   margin-bottom: -0.3em;
 }
 
-.facts > .fact {
+.facts > .fact,
+.facts > .does {
   width: 100%;
+}
+
+/* What the node does, over as many lines as it needs: whole, or out of sight. */
+.does {
+  flex: none;
+  overflow-wrap: break-word;
 }
 
 /* The last line shares its row with Play. */

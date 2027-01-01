@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "47622f232a51d088a2d5776b6f363a23e8e9a3966ebd40c88024a06fa7bec034",
-    "manifest.json": "bda7487d2dfba64850a7763c3d443af2f33b70caabf9509274a960f999a12fa2",
+    "manifest.json": "77e34103a0386dbf75f62f100c18f1d351c92db797bc7943cf57e1c5fa60273f",
     "skills/parcel-history/SKILL.md": "cb22d7e54c20b8f6f1e0e08a08e8407be5634a61cf7c9ecc68b69048821c2c67",
     "skills/parcel-history/evals/evals.json": "b66215da9d92eab9a7614c757906a2d092d132a7b605a056d1a8674a80101c9e",
     "skills/parcel-history/evals/truth.json": "cd1e28db53c80e13e14ffcb38ac5fc1e801f31b8273aabd27c57ff920b7dbdb4",

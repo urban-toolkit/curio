@@ -1053,6 +1053,7 @@ export const NodeContainer = ({
                             <NodeSummary
                                 {...standIn}
                                 loads={loads}
+                                does={loads ? undefined : packageDescriptor?.summary}
                                 facts={() => loads
                                     ? loadedFacts(loads)
                                     : [...settingFacts(data.widgets), givesFact(givenType)].filter((fact): fact is string => fact !== null)}

@@ -181,6 +181,7 @@
       "paletteOrder": 1,
       "source": "sources/measure-shade.json",
       "starterIsContent": true,
+      "summary": "Where buildings cast shade, and for how long",
       "widgets": [
         {
           "name": "measure_on",
@@ -286,6 +287,7 @@
       "paletteOrder": 2,
       "source": "sources/shade-casters.json",
       "starterIsContent": true,
+      "summary": "Which buildings cast the shade on each area",
       "widgets": [
         {
           "name": "credit",

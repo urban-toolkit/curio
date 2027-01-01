@@ -6,6 +6,8 @@
  * A copy of Data Loading saved into a package of your own declares it too, so
  * it stays a loader; a copy of any other node declares nothing. Saving into
  * an installed package keeps the flag of the templates already there.
+ *
+ * What a copy's own node says of itself goes along too: its icons and its `summary`.
  */
 import type { NodeDescriptor } from "../../registry/types";
 import type { PackagePayload, PackageTemplatePayload } from "../../services/packages";
@@ -62,6 +64,15 @@ test("a copy of Data Loading keeps the icon of each type of data", () => {
   mockDesc = builtinDescriptor("data-loading", { category: "data", loadsDataset: true, dataIconRefs });
   const [template] = savedTemplates({ kind: "new" });
   expect(template.dataIconRefs).toEqual(dataIconRefs);
+});
+
+test("a copy of a node says it does what the node does", () => {
+  const summary = "Trips that start or end in each place";
+  mockDesc = builtinDescriptor("match-trips", { inputPorts: [DATAFRAME], summary });
+  const [template] = savedTemplates({ kind: "new" });
+  expect(template.summary).toBe(summary);
+  mockDesc = builtinDescriptor("python-computation", { inputPorts: [DATAFRAME] });
+  expect(savedTemplates({ kind: "new" })[0]).not.toHaveProperty("summary");
 });
 
 test("a copy of a node whose template declares no loader declares nothing", () => {
