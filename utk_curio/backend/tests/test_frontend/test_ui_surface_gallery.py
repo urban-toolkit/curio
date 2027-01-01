@@ -39,6 +39,7 @@ from playwright.sync_api import expect
 from .utils import (
     REPO_ROOT,
     api_json,
+    choose_in_node_menu,
     open_tools_palette,
     require_owner_view,
     stub_db_login,
@@ -315,12 +316,10 @@ def test_gallery_modals(gallery, owner, app_frontend, page):
     node.wait_for(state="visible", timeout=30000)
     node.scroll_into_view_if_needed()
 
-    # Node settings, then Save as package node. The gear renders only for nodes
-    # whose descriptor came from a package, which builtins are.
+    # Node settings, then Save as package node. Only a node whose descriptor
+    # came from a package has settings, which builtins are.
     try:
-        node.get_by_role(
-            "button", name=re.compile(r"^Node settings for ")
-        ).click(timeout=30000)
+        choose_in_node_menu(page, node.get_attribute("data-id"), "Node settings")
         expect(
             page.get_by_role("heading", name="Node settings", level=2)
         ).to_be_visible(timeout=15000)

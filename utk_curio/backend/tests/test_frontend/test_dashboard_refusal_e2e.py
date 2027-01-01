@@ -28,8 +28,8 @@ from playwright.sync_api import expect
 import pytest
 
 from .utils import (
-    activate_header_icon,
     node_locator,
+    pin_node,
     play_node,
     require_owner_view,
     save_workflow_test_screenshot,
@@ -97,12 +97,6 @@ def _spec() -> dict:
     }
 
 
-def _pin(page, node_id: str) -> None:
-    node = node_locator(page, node_id)
-    activate_header_icon(node.locator('[data-tooltip="Pin to dashboard"]').first)
-    expect(node.locator('[data-tooltip="Unpin from dashboard"]')).to_have_count(1, timeout=10000)
-
-
 def _save(page) -> None:
     """Save through the status icon and wait until the dataflow is on disk."""
     page.locator("[data-curio-save-state]").first.click(force=True)
@@ -133,7 +127,7 @@ def test_a_dashboard_over_the_size_limit_says_why_and_asks_for_nothing(
     node_locator(page, CHART).wait_for(state="visible", timeout=45000)
     play_node(page, CHART)
     wait_for_node_done(page, CHART, node_type="vis-vega", timeout_ms=180000)
-    _pin(page, CHART)
+    pin_node(page, CHART)
     _save(page)
     # Off the canvas before anything is refused: it can still save on its way
     # out, and that request is the canvas's, not the dashboard's.

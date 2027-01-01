@@ -8,6 +8,7 @@ import re
 from playwright.sync_api import expect
 
 from ..utils import (
+    NODE_PINNED,
     assert_autark_map_drawn,
     assert_header_shows_save,
     dismiss_toasts,
@@ -15,6 +16,7 @@ from ..utils import (
     frame_node,
     hold_node_execution,
     node_locator,
+    open_node_menu,
     play_node,
     release_node_execution,
     run_all_and_wait,
@@ -26,6 +28,7 @@ from ..utils import (
     wait_for_node_done,
     wait_for_run_all_to_end,
     watch_run_all,
+    zoom_in_on,
 )
 from .framework import Ctx, walkthrough
 from .steps import first_node_of_type, frame_until_on_top
@@ -67,14 +70,15 @@ def save_from_the_status_icon(ctx: Ctx) -> None:
     settle_header_after_save(page, saved)
 
 
-def toggle_dashboard_pin(ctx: Ctx, button) -> None:
-    """Click Pin or Unpin, and wait for the record the change starts by itself.
+def toggle_dashboard_pin(ctx: Ctx, row) -> None:
+    """Click Pin to dashboard, in a node's menu, and wait for the record the
+    change starts by itself.
 
     A pin change records the outputs its tiles read 400 ms after the click
     (``useDashboardPinSave``), so a save clicked sooner would race it.
     """
     with ctx.page.expect_response(_is_outputs_record, timeout=30000):
-        ctx.click(button)
+        ctx.click(row)
 
 
 def dataflow_id_from_url(page) -> str:
@@ -122,13 +126,15 @@ def dashboard_page_renders_pinned_charts(ctx: Ctx) -> None:
         assert_vega_canvas_rendered(page, node_id, timeout=60000)
         return node
 
-    def set_pin_and_save(node, button_name: str) -> None:
-        button = node.get_by_role("button", name=button_name)
+    def set_pin_and_save(node, on: bool) -> None:
         # This chart is the top node of a tall dataflow, so at fit zoom its
-        # header sits under the menu bar (#493) and the click would land on the
-        # bar. The capture refits the view, so framing it here changes no frame.
-        frame_until_on_top(page, node_id, button.first)
-        toggle_dashboard_pin(ctx, button.first)
+        # header sits under the menu bar (#493), out of sight. The capture
+        # refits the view, so framing it here changes no frame.
+        frame_until_on_top(page, node_id, node.locator("[data-curio-node-title]"))
+        toggle_dashboard_pin(
+            ctx, open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name="Pin to dashboard"),
+        )
+        expect(node.locator(NODE_PINNED)).to_have_count(1 if on else 0)
         save_from_the_status_icon(ctx)
 
     def open_the_dashboard_and_see_the_chart(project_id: str) -> None:
@@ -149,7 +155,7 @@ def dashboard_page_renders_pinned_charts(ctx: Ctx) -> None:
         )
         # A page, not the canvas: no palette, no node chrome to pin or run with.
         assert page.locator("#tools-menu").count() == 0, "the editor's palette is on the dashboard"
-        assert page.get_by_role("button", name="Pin to dashboard").count() == 0, (
+        assert page.get_by_role("button", name="Node menu").count() == 0, (
             "a tile is showing the canvas node header"
         )
 
@@ -157,7 +163,7 @@ def dashboard_page_renders_pinned_charts(ctx: Ctx) -> None:
     node = run_the_chart()
 
     ctx.say("Pin it, and save", "Pinning saves the output behind the chart.")
-    set_pin_and_save(node, "Pin to dashboard")
+    set_pin_and_save(node, on=True)
     project_id = dataflow_id_from_url(page)
 
     ctx.say("Share", "The dashboard and the dataflow each have a link.")
@@ -181,7 +187,7 @@ def dashboard_page_renders_pinned_charts(ctx: Ctx) -> None:
     ctx.click(page.get_by_test_id("open-dataflow-link"))
     node = node_locator(page, node_id)
     node.wait_for(state="visible", timeout=45000)
-    set_pin_and_save(node, "Unpin from dashboard")
+    set_pin_and_save(node, on=False)
 
     page.goto(f"{ctx.frontend}/dashboard/{project_id}")
     empty = page.get_by_test_id("dashboard-empty")
@@ -194,7 +200,7 @@ def dashboard_page_renders_pinned_charts(ctx: Ctx) -> None:
     ctx.say("Pin it again", "The chart is back on the page, still without a Run there.")
     ctx.click(empty.get_by_role("link", name="Open the dataflow"))
     node = run_the_chart()
-    set_pin_and_save(node, "Pin to dashboard")
+    set_pin_and_save(node, on=True)
     open_the_dashboard_and_see_the_chart(project_id)
 
 
@@ -262,6 +268,7 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
     play_node(page, node_id)
 
     fallback = compute.locator('[role="alert"]')
+    zoom_in_on(page, compute_id)
     fallback.first.wait_for(state="visible", timeout=45000)
     ctx.focus(fallback.first, hold=1800)
     ctx.say("It says what is missing, and what to do",
@@ -283,6 +290,7 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
     expect(autark).to_contain_text("The node feeding this one", timeout=45000)
 
     # Check again while WebGPU is still missing: the panel stays.
+    zoom_in_on(page, compute_id)
     check_again = fallback.first.get_by_role("button", name=re.compile("check", re.I))
     check_again.wait_for(state="visible", timeout=5000)
     ctx.focus(check_again, hold=900)
@@ -299,6 +307,8 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
         " { configurable: true, value: window.__curioRealGpu })"
     )
     ctx.say("WebGPU is back", "Check again re-probes and re-runs the node.")
+    # The capture above framed the whole dataflow, where a node shows its summary.
+    zoom_in_on(page, compute_id)
     check_again.click()
     expect(fallback.first).to_be_hidden(timeout=45000)
     # The compute pass ran this time, so the map below it has rows to draw.
@@ -382,6 +392,7 @@ def run_all_survives_a_failed_node(ctx: Ctx) -> None:
     # run (#603): the map says which node it waits on.
     compute_id = first_node_of_type(AUTARK_EXAMPLE, "autk-grammar", containing='"compute"')
     compute = page.locator(f'.react-flow__node[data-id="{compute_id}"]')
+    zoom_in_on(page, compute_id)
     compute.locator('[role="alert"]').first.wait_for(state="visible", timeout=45000)
     expect(autark).to_contain_text("The node feeding this one", timeout=45000)
 

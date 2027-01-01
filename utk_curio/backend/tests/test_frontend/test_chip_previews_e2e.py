@@ -71,6 +71,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     tooltip_close_up,
     wait_for_node_done,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -271,6 +272,7 @@ def test_the_chart_previews_its_input_and_a_column_after_run_all(
 
     # The chain runs: the pool holds the rows, and the chart draws them.
     run_all_and_wait(page)
+    zoom_in_on(page, VEGA_POOL)
     node_locator(page, VEGA_POOL).locator("td.MuiTableCell-root").first.wait_for(state="visible", timeout=60000)
     wait_for_node_done(page, VEGA_CHART, node_type=nodes[VEGA_CHART]["type"], timeout_ms=60000)
     assert_vega_canvas_rendered(page, VEGA_CHART, timeout=60000)

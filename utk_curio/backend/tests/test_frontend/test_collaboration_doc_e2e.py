@@ -29,6 +29,7 @@ from .utils import (
     save_workflow_test_screenshot,
     set_node_code,
     stub_db_login,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -264,6 +265,7 @@ def _delete_with_the_key(page, node_id: str) -> None:
 
 
 def _open_tab(page, node_id: str, key: str) -> None:
+    zoom_in_on(page, node_id)
     tab = node_locator(page, node_id).locator(f'.nav-link[data-rr-ui-event-key="{key}"]').first
     tab.wait_for(state="visible", timeout=15000)
     if "active" not in (tab.get_attribute("class") or ""):

@@ -46,7 +46,7 @@ export function isNonProducingNodeType(nodeType: string): boolean {
 }
 
 /**
- * Whether a node's footer shows the save-output toggle (#445): a playable node
+ * Whether a node's menu has Save output (#445): a playable node
  * whose output can be saved. Not a dataset-palette node (saving is locked
  * there) and not a visualization sink (nothing of its own to save).
  */
@@ -111,7 +111,7 @@ interface SaveableNode {
 
 /**
  * Build the catalog ``liveOutputs`` list from in-session node outputs, keeping
- * only the nodes whose "Save output dataset" toggle is enabled (which defaults
+ * only the nodes whose "Save output" is on (which defaults
  * to ``CURIO_DEFAULT_SAVE_NODE_OUTPUT``) or which feed a pinned dashboard tile
  * (*dashboardSources*). Nodes that don't save their output are ephemeral and
  * must not surface as Computed datasets in the catalog/palette.

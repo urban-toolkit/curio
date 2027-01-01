@@ -2,9 +2,9 @@
  * A node's header has no Comments button, and nothing in the app draws a
  * comment thread on a node: a note on a dataflow is a Note node.
  *
- * Read from the source, as `noContentNodeDelete.test.ts` reads `styles.tsx`:
- * the node container pulls in the whole provider stack. Code comments are
- * stripped first, so prose that names a function is no use of it.
+ * Read from the source: the node container pulls in the whole provider stack.
+ * Code comments are stripped first, so prose that names a function is no use of
+ * it.
  */
 import fs from "fs";
 import path from "path";
@@ -43,12 +43,16 @@ const COMMENTS_TITLE = /(?:title|data-tooltip)=\{?\s*["'`]Comments["'`]/;
 
 describe("node comments", () => {
   test("no node header has a Comments button", () => {
-    const header = code(path.join(SRC, "components", "styles.tsx"));
-    // The header's own controls are read, so the file is the right one.
+    const header = code(path.join(SRC, "components", "nodes", "NodeHeader.tsx"));
+    const menu = code(path.join(SRC, "components", "nodes", "NodeMenu.tsx"));
+    // The header's own controls and its menu's are read, so the files are the right ones.
     expect(header).toContain('title="Minimize"');
-    expect(header).toContain('"Pin to dashboard"');
-    expect(header).not.toMatch(COMMENTS_TITLE);
-    expect(header).not.toMatch(/\bfaComments\b/);
+    expect(menu).toContain('"Pin to dashboard"');
+    for (const source of [header, menu, code(path.join(SRC, "components", "styles.tsx"))]) {
+      expect(source).not.toMatch(COMMENTS_TITLE);
+      expect(source).not.toMatch(/\bfaComments\b/);
+      expect(source).not.toMatch(/label: ["'`]Comments["'`]/);
+    }
   });
 
   test("nothing in the app draws a comment thread on a node", () => {

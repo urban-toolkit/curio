@@ -723,6 +723,8 @@ export default function MapEditPointer({
     const onClick = (event: MouseEvent) => event.stopPropagation();
     const onKey = (event: KeyboardEvent) => {
       if (live.current.mode !== "draw" || isTypingTarget(event.target)) return;
+      // A key pressed in an open menu, the node's own among them, is the menu's.
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       let handled = true;
       if (event.key === "Enter") live.current.finishDraft();
       else if (event.key === "Escape") {

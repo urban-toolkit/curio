@@ -76,7 +76,7 @@ def test_a_file_that_came_while_the_dataflow_was_closed_takes_the_check_mark_unt
     require_owner_view(page)
     token, project_id = session["token"], session["project"]["id"]
     rows = node_locator(page, POOL).locator("table").first.locator("tbody tr")
-    mark = node_locator(page, LISTS).locator('[data-tooltip="Executed"]')
+    mark = node_locator(page, LISTS).locator('[data-curio-node-icon] [data-tooltip="Executed"]')
     first, second = re.compile("monday"), re.compile("tuesday")
 
     def left_and_opened_again(meanwhile=lambda: None) -> list:

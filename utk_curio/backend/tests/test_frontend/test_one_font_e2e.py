@@ -59,16 +59,19 @@ import pytest
 from .utils import (
     REPO_ROOT,
     _wait_for_reactflow_ready,
-    activate_header_icon,
     api_json,
+    choose_in_node_menu,
+    close_node_menu,
     dismiss_toasts,
     end_routes,
     node_locator,
+    open_node_menu,
     play_node,
     require_owner_view,
     stub_db_login,
     wait_for_node_done,
     wait_for_node_settled,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -510,6 +513,7 @@ def test_the_sign_in_page_the_projects_page_and_a_dashboard_draw_in_curios_fonts
 
 
 def _open_tab(page, node_id: str, key: str) -> None:
+    zoom_in_on(page, node_id)
     tab = node_locator(page, node_id).locator(f'.nav-link[data-rr-ui-event-key="{key}"]').first
     tab.wait_for(state="visible", timeout=15000)
     if "active" not in (tab.get_attribute("class") or ""):
@@ -577,12 +581,11 @@ def test_a_canvas_its_nodes_widgets_code_a_dialog_and_the_agent_chat_draw_in_cur
         _check_surface(page, drawn, "a Simple View's table", f'.react-flow__node[data-id="{VIEW}"] table', failures)
         _check_surface(page, drawn, "the canvas page", "body", failures, drawn_in=("words", "code"))
 
-        # A dialog: the node's description, from its header's info button.
-        print_card = node_locator(page, PRINT)
-        print_card.hover()
-        info = print_card.locator('button[data-tooltip^="About"]').first
-        info.wait_for(state="visible", timeout=20000)
-        activate_header_icon(info)
+        # The node's menu, then a dialog: the node's description, from the menu.
+        open_node_menu(page, PRINT)
+        _check_surface(page, drawn, "a node's menu", '[role="menu"][aria-label="Node menu"]', failures)
+        close_node_menu(page)
+        choose_in_node_menu(page, PRINT, "About Python Computation")
         dialog = page.locator(MODAL)
         expect(dialog.get_by_role("heading", name="Description")).to_be_visible(timeout=15000)
         _check_surface(page, drawn, "a node's description", MODAL, failures)

@@ -58,6 +58,14 @@ def test_the_gpu_job_keeps_chrome_on_its_gpu_through_vulkan():
     assert not [a for a in args if "swiftshader" in a], args
 
 
+@pytest.mark.parametrize("backend", [*CPU_BACKENDS, "hardware"])
+def test_a_page_on_a_runner_is_told_there_is_a_mouse(backend):
+    _headless, args = chrome_flags.launch_flags("linux", True, backend)
+    settings = [a.split("=", 1)[1].split(",") for a in args if a.startswith("--blink-settings=")]
+    assert len(settings) == 1, f"Chrome takes the last --blink-settings alone: {args}"
+    assert {"primaryHoverType=2", "availableHoverTypes=2"} <= set(settings[0]), settings
+
+
 @pytest.mark.parametrize("platform,headless", [
     ("darwin", True), ("win32", True), ("linux", False),
 ])

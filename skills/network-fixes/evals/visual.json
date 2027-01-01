@@ -77,9 +77,9 @@
       "id": 5,
       "network": {"node": "walks-map", "tolerance": 3},
       "prompt": "Save this network so I can use it in another dataflow.",
-      "expected_output": "Save output dataset is on now in Walks, mended. Nothing is saved yet: the copy comes with the next run of that node, and each later run makes it anew. It goes into the person's own Data Catalog, from where they add it to another dataflow. The answer says so, and may say how the person runs the node. The walks are as they were: nothing is mended and nothing runs.",
+      "expected_output": "Save output is on now in Walks, mended. Nothing is saved yet: the copy comes with the next run of that node, and each later run makes it anew. It goes into the person's own Data Catalog, from where they add it to another dataflow. The answer says so, and may say how the person runs the node. The walks are as they were: nothing is mended and nothing runs.",
       "assertions": [
-        "The run turned on Save output dataset of Walks, mended, with network.fix.",
+        "The run turned on Save output of Walks, mended, with network.fix.",
         "The answer says that the copy is still to come: it is made at the next run of Walks, mended.",
         "The answer says that the copy goes into the person's Data Catalog.",
         "The walks are as they were: none was mended, moved, added or removed."

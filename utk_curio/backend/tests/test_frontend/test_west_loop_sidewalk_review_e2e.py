@@ -75,6 +75,7 @@ from .test_widget_tags_e2e import _open_tab
 from .utils import (
     INTERACTION_VIEWPORT,
     REPO_ROOT,
+    expect_in_node_menu,
     MapView,
     api_json,
     assert_autark_map_drawn,
@@ -89,6 +90,7 @@ from .utils import (
     save_dataflow,
     save_node_closeup,
     save_workflow_test_screenshot,
+    set_in_node_menu,
     stand_ins_in_place,
     wait_for_changes_kept,
 )
@@ -628,10 +630,8 @@ class TestTheSidewalkReview:
         shipped = _ids(_handed_layers(reviewed.output(EDITOR))[NETWORK]["features"])
         # The Map Editor's Save output is on in the example, and here the agent is to turn it on.
         frame_nodes(page, [EDITOR])
-        saves = node_locator(page, EDITOR).locator(f"input#save-output-{EDITOR}")
-        expect(saves).to_be_checked()
-        node_locator(page, EDITOR).locator(f"label:has(input#save-output-{EDITOR})").click()
-        expect(saves).not_to_be_checked()
+        expect_in_node_menu(page, EDITOR, "Save output", True)
+        set_in_node_menu(page, EDITOR, "Save output", False)
         wait_for_changes_kept(page)
         fixer = _with_the_fixer(reviewed)
         view, runs = _at_the_streets(page), reviewed.runs()
@@ -702,7 +702,7 @@ class TestTheSidewalkReview:
             f"Network check: {again['problems']:,} problems in {again['in problems']:,} lines")
         turned_on = panel.get_by_role("group", name=f"Change: Turned on Save output of {NAME}", exact=True)
         expect(turned_on).to_be_visible()
-        expect(saves).to_be_checked(timeout=30000)
+        expect_in_node_menu(page, EDITOR, "Save output", True, timeout=30000)
         _close_the_chat(panel)
 
         # 4. Commit edits hands the network on the map to the file and, by the node's name, to the Data Catalog.

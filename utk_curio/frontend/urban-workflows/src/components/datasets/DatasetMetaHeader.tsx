@@ -12,8 +12,7 @@ import {
 import { requestFor, requestWaitText, useHeldEditorRequests } from "../../services/editorRequests";
 import { useDatasetPalette } from "../../providers/DatasetPaletteContext";
 import { useHeaderIconDragClick } from "../../utils/headerIconDragClick";
-import { focusLinkedNodes } from "../../utils/focusDatasetNodes";
-import { useNotebookViewContext } from "../../providers/flow/notebookViewContext";
+import { selectOnly } from "../../utils/focusDatasetNodes";
 import styles from "./DatasetMetaHeader.module.css";
 
 export interface DatasetMetaHeaderProps {
@@ -32,8 +31,9 @@ export interface DatasetMetaHeaderProps {
 
 /**
  * Dataset linkage pill for the canvas node title bar. Clicking it reveals the
- * linked installed listing in the dataset palette. Independent of the PACKAGE
- * pill and of each other: a node may show consumer and producer pills at once.
+ * linked installed listing in the dataset palette, and selects the nodes linked
+ * to it where they are: the canvas stays where it is. A node may show consumer
+ * and producer pills at once.
  *  - ``consumer`` - rendered on nodes created from the dataset palette (``datasetSource``).
  *  - ``producer`` - rendered on nodes that generated an installed computed dataset.
  *
@@ -54,9 +54,8 @@ export function DatasetMetaHeader({
     format: source.format,
     collection: datasetsById?.get(source.datasetId)?.collection,
   });
-  const reactFlow = useReactFlow();
+  const { getNodes } = useReactFlow();
   const flowStore = useStoreApi();
-  const { reveal } = useNotebookViewContext();
   const isProducer = variant === "producer";
   const { requests, viewer } = useHeldEditorRequests();
   const waiting = isProducer ? undefined : requestFor(requests, { datasetId: source.datasetId });
@@ -85,12 +84,14 @@ export function DatasetMetaHeader({
     if (suggestionActive) return;
     // Highlight every node linked to the same dataset row (consumer via
     // datasetSource, producer via the catalog producer map), then reveal the row.
-    const isLinked = (n: { id: string; data: any }) =>
-      isNodeLinkedToAnyDataset(n.data, [source.datasetId]) ||
-      installedComputedByProducer.get(n.id)?.id === source.datasetId;
-    focusLinkedNodes(reactFlow, flowStore, isLinked, reveal);
+    const linked = getNodes().filter(
+      (n) =>
+        isNodeLinkedToAnyDataset(n.data, [source.datasetId]) ||
+        installedComputedByProducer.get(n.id)?.id === source.datasetId,
+    );
+    if (linked.length > 0) selectOnly(flowStore, linked.map((n) => n.id));
     setDatasetRevealId(source.datasetId);
-  }, [source.datasetId, setDatasetRevealId, installedComputedByProducer, reactFlow, flowStore, suggestionActive, reveal]);
+  }, [source.datasetId, setDatasetRevealId, installedComputedByProducer, getNodes, flowStore, suggestionActive]);
 
   const badgeClick = useHeaderIconDragClick(revealInPalette);
 

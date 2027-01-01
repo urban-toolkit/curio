@@ -50,6 +50,7 @@ from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     _wait_for_reactflow_ready,
     api_json,
+    choose_in_node_menu,
     open_tools_palette,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -252,14 +253,9 @@ def test_save_node_as_package_export_then_load_back(
     _wait_for_reactflow_ready(page)
     node.scroll_into_view_if_needed()
 
-    # 1. The gear renders only for a node whose descriptor came from a package -
-    #    builtins ship as curio.builtin@1, so a stock node qualifies. Activation
-    #    is on pointerup (a press-and-drag moves the node instead), and the
-    #    native click is deliberately swallowed; Playwright's click() dispatches
-    #    pointerdown + pointerup at one point, so it satisfies the handler.
-    gear = node.get_by_role("button", name=re.compile(r"^Node settings for "))
-    expect(gear).to_be_visible(timeout=30000)
-    gear.click()
+    # 1. Node settings is in the menu only of a node whose descriptor came from a
+    #    package - builtins ship as curio.builtin@1, so a stock node qualifies.
+    choose_in_node_menu(page, node.get_attribute("data-id"), "Node settings")
 
     # 2. Node settings -> Save as package node… (U+2026, not three dots).
     save_as_entry = page.get_by_role("button", name="Save as package node…")

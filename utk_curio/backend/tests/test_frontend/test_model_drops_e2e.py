@@ -67,6 +67,7 @@ from .utils import (
     api_json,
     canvas_node_type,
     canvas_nodes,
+    choose_in_node_menu,
     close_tools_palette,
     connect_nodes,
     drag_with_the_mouse_onto_canvas,
@@ -565,7 +566,7 @@ def test_a_node_that_loads_a_model_saved_as_a_package_is_a_model_package_that_ru
     node.wait_for(state="visible", timeout=60000)
     _wait_for_reactflow_ready(page)
     node.scroll_into_view_if_needed()
-    node.get_by_role("button", name=re.compile(r"^Node settings for ")).click()
+    choose_in_node_menu(page, NODE, "Node settings")
     page.get_by_role("button", name="Save as package node…").click()
     modal = page.get_by_role("heading", name="Save as package node", level=2).locator("xpath=..")
     expect(modal).to_be_visible(timeout=15000)

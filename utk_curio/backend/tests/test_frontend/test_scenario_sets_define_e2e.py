@@ -11,7 +11,7 @@
    outcomes, and the shared nodes carry both scenarios' circles. Collapsing
    the shared outcomes makes one box of cards, which the set keeps.
 3. A drawer opened over Define scenario: with a node picked, that node's
-   Provenance pill opens its runs in the provenance drawer, over Define.
+   menu's Provenance opens its runs in the provenance drawer, over Define.
    Escape closes the provenance drawer alone; Define still lists the node,
    and its Save saves the scenario.
 
@@ -35,6 +35,7 @@ import pytest
 from .utils import (
     REPO_ROOT,
     api_json,
+    choose_in_node_menu,
     dismiss_toasts,
     frame_nodes,
     node_locator,
@@ -258,7 +259,7 @@ def test_a_drawer_opened_over_define_scenario_closes_alone(
     picked = panel.get_by_role("region", name="Scenario-specific nodes").get_by_text(TITLES["real"])
     picked.wait_for(timeout=10000)
 
-    # The node beside the panel, then its Provenance pill: the provenance
+    # The node beside the panel, then Provenance in its menu: the provenance
     # drawer slides in over Define.
     page.evaluate("() => window.__curio_reactFlow.setViewport({ x: -270, y: 200, zoom: 0.6 })")
     page.wait_for_function(_LEFT_OF_DEFINE_JS, arg="real", timeout=10000)
@@ -271,7 +272,7 @@ def test_a_drawer_opened_over_define_scenario_closes_alone(
     page.mouse.click(*empty)
     page.locator(".react-flow__nodesselection").wait_for(state="detached", timeout=10000)
     expect(picked).to_be_visible()
-    node_locator(page, "real").locator('.nav-link[data-rr-ui-event-key="provenance"]').first.click()
+    choose_in_node_menu(page, "real", "Provenance")
     expect(page.get_by_role("dialog", name="Node provenance")).to_be_visible(timeout=20000)
     # Define is still open under it, with its pick.
     expect(panel).to_be_visible()
