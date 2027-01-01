@@ -60,7 +60,7 @@
       ],
       "paletteOrder": 0,
       "source": "sources/ensemble-map.py",
-      "summary": "The mean, or another measure, of many model runs in each cell",
+      "summary": "One measure of many model runs in each cell",
       "widgets": [
         {
           "name": "group_by",
@@ -177,7 +177,7 @@
       ],
       "paletteOrder": 1,
       "source": "sources/ensemble-over-time.py",
-      "summary": "How the runs of a model go over time, in one area",
+      "summary": "How model runs go over time, in one area",
       "widgets": [
         {
           "name": "group_by",

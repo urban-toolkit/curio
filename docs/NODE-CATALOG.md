@@ -303,7 +303,7 @@ A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`,
 A template can say in one short text, of at most 80 characters, what its nodes do. On a canvas that is [zoomed out](USAGE.md#zoomed-out), they show it under their name, in the place of their first two settings and of what they give. Leave it out where the settings say more.
 
 ```json
-"summary": "Trips that start or end in each place you ask about"
+"summary": "Trips that start or end in each place"
 ```
 
 A package, or one of its templates, can name the tags and data types a dataflow that uses it is filed under on the **Projects** page, beside those Curio finds in the dataflow itself:

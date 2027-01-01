@@ -81,7 +81,7 @@
         }
       ],
       "source": "sources/extract-sidewalks.py",
-      "summary": "Sidewalks, crosswalks and their network, from an aerial photo",
+      "summary": "Sidewalks and crosswalks from an aerial photo",
       "widgets": [
         {
           "name": "max_windows",
@@ -122,7 +122,7 @@
         }
       ],
       "source": "sources/screen-tiles.py",
-      "summary": "Tiles where the sidewalks and their network disagree",
+      "summary": "Tiles whose sidewalks and network disagree",
       "widgets": [
         {
           "name": "seed",

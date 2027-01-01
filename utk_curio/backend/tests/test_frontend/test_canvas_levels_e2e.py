@@ -508,7 +508,7 @@ def test_what_a_node_does_shows_whole_or_not_at_all(app_frontend: "FrontendPage"
     _at(page, 0.35, stats)
     told = page.evaluate(_DOES_JS, stats)
     assert told["shows"] and told["whole"] and told["clear"] and 2 <= told["lines"] <= 3, told
-    assert told["says"] == "Column types, missing values and statistics of a table" and abs(told["size"] - TEXT_PX) < 0.6, told
+    assert told["says"] == "Types, gaps and statistics of each column" and abs(told["size"] - TEXT_PX) < 0.6, told
     expect(node_locator(page, stats).locator("[data-curio-summary-fact]")).to_have_count(0)
     seen = {}
     for zoom in (0.2, 0.24, 0.26, 0.28, 0.3, 0.32, 0.42, 0.48):

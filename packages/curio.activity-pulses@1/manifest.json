@@ -45,7 +45,7 @@
       "outputPorts": [{"cardinality": "1", "types": ["RASTER"]}],
       "paletteOrder": 0,
       "source": "sources/activity-grids.py",
-      "summary": "How much goes on around each place, by hour, weekday and month",
+      "summary": "How much goes on around each place, over time",
       "widgets": [
         {"name": "cell", "type": "number", "label": "Size of a cell", "default": 50, "options": {"min": 1, "step": 10, "units": "m"}},
         {"name": "reach", "type": "number", "label": "Reach of an event", "default": 100, "options": {"min": 1, "step": 10, "units": "m"}},
@@ -99,7 +99,7 @@
       "outputPorts": [{"cardinality": "[1,n]", "types": ["GEODATAFRAME", "DATAFRAME"]}],
       "paletteOrder": 2,
       "source": "sources/similar-pulses.py",
-      "summary": "Places with the same rhythm as the region you draw",
+      "summary": "Places that share a drawn region's rhythm",
       "widgets": [
         {
           "name": "look_in",

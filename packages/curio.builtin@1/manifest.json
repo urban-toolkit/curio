@@ -180,7 +180,7 @@
         }
       ],
       "paletteOrder": 13,
-      "summary": "A table that marks the rows selected in linked views"
+      "summary": "A table that marks the rows you select"
     },
     {
       "category": "computation",
@@ -253,7 +253,7 @@
       ],
       "paletteOrder": 3,
       "source": "sources/data-summary.py",
-      "summary": "Column types, missing values and statistics of a table"
+      "summary": "Types, gaps and statistics of each column"
     },
     {
       "category": "computation",

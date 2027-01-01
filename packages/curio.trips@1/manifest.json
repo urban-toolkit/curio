@@ -73,7 +73,7 @@
         }
       ],
       "source": "sources/match-trips.py",
-      "summary": "Trips that start or end in each place you ask about",
+      "summary": "Trips that start or end in each place",
       "widgets": [
         {
           "name": "trip",
