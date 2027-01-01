@@ -27,8 +27,8 @@ NODE_TYPE = f"{garden_plans.PLAN}@1"
 GOAL = "Plan two beds for the spring, maize beside beans."
 GOOD = '{\n  "season": "spring",\n  "beds": [\n    { "name": "north", "crop": "Maize" },\n    { "name": "south", "crop": "Beans" }\n  ]\n}'
 WRONG = GOOD.replace('"Beans"', '"Bean"').replace('"season"', '"seasons"')
-SAYS = ("the document: 'season' is missing\n"
-        "the document: there is no 'seasons' here. Did you mean season? It takes beds, plots, season, spacing, title\n"
+SAYS = ("the document: there is no 'seasons' here. Did you mean season? It takes beds, plots, season, spacing, title\n"
+        "the document: 'season' is missing\n"
         "beds[1].crop: 'Bean' is not one of its choices. Did you mean Beans? It takes Beans, Maize, Squash, Onions")
 SEASON = {"name": "season", "type": "choice", "label": "Season", "default": "fall",
           "options": {"choices": ["spring", "summer", "fall"]}}
@@ -96,7 +96,7 @@ def test_rules_too_long_to_read_are_left_out_whole(garden):
     def layout(rules: str) -> str:
         return domain.layout(template=domain.Template(id="a/b", label="B", description="Plans.", rules=rules))
 
-    longest = json.dumps({"$comment": ""}).replace('""', '"' + "x" * (domain.MAX_RULES_CHARS - 14) + '"')
+    longest = json.dumps({"$comment": ""}).replace('""', '"' + "x" * (domain.MAX_RULES_CHARS - 16) + '"')
     assert len(longest) == domain.MAX_RULES_CHARS
     assert longest in layout(longest)
     cut = layout(longest + " ")

@@ -65,8 +65,10 @@ def words_of(error, modules) -> str | None:
 
 def problems_in(document, rules) -> list[str]:
     """Every mistake the JSON Schema *rules* finds in *document*, each once, in
-    the document's order."""
-    mistakes = [mistake for error in _validator(rules).iter_errors(document) for mistake in _mistakes(error)]
+    the document's order, and those of one place by their keyword: a name that
+    is none before one that is missing."""
+    errors = sorted(_validator(rules).iter_errors(document), key=lambda error: str(error.validator))
+    mistakes = [mistake for error in errors for mistake in _mistakes(error)]
     mistakes.sort(key=lambda mistake: _order(document, mistake[0]))
     found = list(dict.fromkeys(f"{_place(path)}: {words}" for path, words in mistakes))
     return found if len(found) <= MOST_SAID else [*found[:MOST_SAID], f"and {len(found) - MOST_SAID} more"]

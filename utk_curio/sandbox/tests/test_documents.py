@@ -129,6 +129,11 @@ def test_the_mistakes_come_in_the_documents_order_and_no_more_than_twenty():
     many = problems_in({"a": ["x"] * 25}, numbers)
     assert many[:2] == ["a[0]: 'x' is not a number", "a[1]: 'x' is not a number"]
     assert len(many) == 21 and many[-1] == "and 5 more"
+    # Of one place: the name that is none, then the one it stands for, however the rules are ordered.
+    rules = {"type": "object", "required": ["size"], "additionalProperties": False, "properties": {"size": {"type": "number"}}}
+    for ordered in (rules, dict(reversed(rules.items()))):
+        assert problems_in({"sise": 1}, ordered) == [
+            "the document: there is no 'sise' here. Did you mean size? It takes size", "the document: 'size' is missing"]
 
 
 def test_what_a_chip_brought_that_is_no_json_is_not_asked():
