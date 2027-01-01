@@ -528,6 +528,12 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     # Times as times, a length in place of an end, and a dict of the document's own words.
     assert ends(node(STARTER, _event(start=pd.Timestamp("2030-01-09T03:00Z"), end=pd.Timestamp("2030-01-10T05:00+02:00")), boxes)) == want
     assert ends(node(STARTER, _event(end=None, hours=24.0), boxes)) == want
+    # Times of a zone that puts its clock forward in between: a day is 24 hours, and its end one hour later on that clock.
+    zone = lambda time: pd.Timestamp(time, tz="Europe/Warsaw")  # noqa: E731
+    for last in ({"end": None, "hours": 24}, {"end": zone("2030-03-31T05:00")}):
+        got = node(STARTER, _event(start=zone("2030-03-30T04:00"), **last), boxes)
+        assert ends(got) == [24, "2030-03-30_03:00:00"] and got["runs"].loc[0, "end"] == "2030-03-31T04:00+01:00"
+        assert _settings(got["files"]["root"]["namelist.wps"])["share.end_date"][0] == "2030-03-31_03:00:00"
     assert ends(node(STARTER, {"start": "2030-01-09T05:00+02:00", "hours": 24}, boxes)) == want
     # A table of one node's several, by its name.
     named = STARTER.replace("[!! input_0 !!]", "[!! input_0:event !!]").replace("[!! input_1 !!]", "[!! input_0:boxes !!]")
@@ -717,7 +723,8 @@ def test_a_further_stream_of_output_is_set_by_wrfs_own_names(node):
     (lambda d: d["runs"][1].update(domains={"boxes": []}), "runs[1].domains: there is no 'boxes' here. It takes levels"),
     (lambda d: d["runs"][1].update(name="a b"), "runs[1].name: 'a b' is not written as it has to be: Letters, digits, - and _, a letter or digit first"),
     (lambda d: d["runs"][1].update(name="-x"), "runs[1].name: '-x' is not written as it has to be: Letters, digits, - and _, a letter or digit first"),
-], ids=["a-scheme", "a-length-and-an-end", "no-clock", "47-hours", "boxes-of-a-run", "a-name-with-a-space", "a-name-that-reads-as-an-option"])
+    (lambda d: d["domains"].update(cellSize=3), "domains.cellSize: 3 is below 10, the least it takes"),
+], ids=["a-scheme", "a-length-and-an-end", "no-clock", "47-hours", "boxes-of-a-run", "a-name-with-a-space", "a-name-that-reads-as-an-option", "a-cell-in-km"])
 def test_what_the_rules_say_of_a_document(node, change, says):
     document = _document()
     change(document)

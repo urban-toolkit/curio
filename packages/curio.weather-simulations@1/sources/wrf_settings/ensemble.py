@@ -197,7 +197,8 @@ def _period(given) -> tuple[dict, list[str]]:
 
 
 def _time(value) -> tuple[datetime | None, str | None]:
-    """A time with its distance from GMT, or why it is none."""
+    """A time with its distance from GMT, or why it is none. One of a zone that puts its clock forward and back keeps the
+    distance it has then, so that the hours from it are true ones."""
     if isinstance(value, str):
         try:
             time = datetime.fromisoformat(value.strip())
@@ -209,7 +210,7 @@ def _time(value) -> tuple[datetime | None, str | None]:
         return None, f"{value} is no time. Write it as 2030-01-31T00:00Z"
     if time.tzinfo is None:
         return None, f"{value} does not say how far its clock is from GMT. Write it as 2030-01-31T00:00Z, or 2030-01-31T01:00+01:00"
-    return time, None
+    return time.replace(tzinfo=timezone(time.utcoffset())), None
 
 
 # --- The boxes ---------------------------------------------------------------------
@@ -256,17 +257,16 @@ def _ends(period: dict) -> tuple[datetime, datetime]:
 
 def _problems_of_dates(period: dict) -> list[str]:
     try:
-        start, end = _ends(period)
-        gmt, hours = start.astimezone(timezone.utc), (end.astimezone(timezone.utc) - start) / timedelta(hours=1)
+        start, end = (time.astimezone(timezone.utc) for time in _ends(period))
     except OverflowError:
         return ["period: it leaves the years 1 to 9999"]
+    hours, longest = (end - start) / timedelta(hours=1), LAST_HOUR - start.hour % FORECAST_HOURS
     if hours <= 0:
         return ["period: the end is not after the start"]
-    longest = LAST_HOUR - gmt.hour % FORECAST_HOURS
     if hours > longest:
-        return [f"period: {hours:g} hours are more than the {longest} that a forecast of boundary data has from {gmt:%H:%M} GMT on"]
-    if gmt.hour % BOUNDARY_HOURS or gmt.minute or gmt.second:
-        return [f"period: {gmt:%H:%M} GMT is not a time of the boundary data, which comes every {BOUNDARY_HOURS} hours"]
+        return [f"period: {hours:g} hours are more than the {longest} that a forecast of boundary data has from {start:%H:%M} GMT on"]
+    if start.hour % BOUNDARY_HOURS or start.minute or start.second:
+        return [f"period: {start:%H:%M} GMT is not a time of the boundary data, which comes every {BOUNDARY_HOURS} hours"]
     if hours % BOUNDARY_HOURS:
         return [f"period: {hours:g} hours do not end on a time of the boundary data, which comes every {BOUNDARY_HOURS} hours"]
     return []
