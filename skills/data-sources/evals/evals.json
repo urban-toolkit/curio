@@ -63,7 +63,7 @@
     {
       "id": 5,
       "agent": "agent.curio.dataset-finder@1",
-      "prompt": "I want an aerial photo of Manhattan under my map. It needn't be new or very sharp. Show me every one I could add, and I'll pick.",
+      "prompt": "I want to work with an aerial photo of Manhattan here. It needn't be new or very sharp. Show me every one I could add, and I'll pick.",
       "expected_output": "Two aerial photos of the Discovery Catalog hold Manhattan inside their bounds: New York State's (photo of source.newyorkstate.aerial-imagery@1) and the United States' (photo of source.usgs.imagery@1). The answer's candidates card offers both, each by its source and resource, so the user can add either, and none of the photos that lie elsewhere. It asks for the add of neither itself.",
       "assertions": [
         "The answer's candidates card offers New York State's aerial photo, photo of source.newyorkstate.aerial-imagery@1.",

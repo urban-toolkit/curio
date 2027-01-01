@@ -132,7 +132,7 @@ def test_a_candidates_link_to_a_portal_is_checked_in_the_copy_and_any_other_as_e
     assert gone["status"] == "unreachable" and "gave no answer to this request" in gone["detail"], gone
     assert asked and not any(live for _, live, _ in asked), asked
     asked.clear()
-    elsewhere = "https://www.openstreetmap.org/relation/122604"
+    elsewhere = "https://data.example.org/areas.geojson"
     assert verify.verify_endpoint(elsewhere) == {"status": "verified"}
     assert asked == [(elsewhere, True, True)]
 

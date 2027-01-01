@@ -38,7 +38,8 @@ def test_a_grade_run_grades_its_answer_with_the_model_measured_and_runs_no_agent
     answer = {"name": "wrong-value", "kind": "mutant", "fails": [1], "reply": "I set the multiplier to 3.",
               "changes": {"changed": {}, "cards": [], "awaiting_review": []},
               "calls": [{"tool": "node.settings.write", "status": "applied",
-                         "arguments": {"widgets": {"number_multiplier": 3}}}]}
+                         "arguments": {"widgets": {"number_multiplier": 3}}}],
+              "candidates": [{"lane": "catalog", "datasetId": "data.you.multipliers"}]}
     task = skill_evals.Task(
         kind=skill_evals.GRADE, skill="widgets", key="truth/eval-1/wrong-value/run-1",
         condition=skill_evals.WITH_SKILL, run=1, message="Set the multiplier to 25.",
@@ -60,3 +61,17 @@ def test_a_grade_run_grades_its_answer_with_the_model_measured_and_runs_no_agent
     assert (folder / "outputs" / "reply.md").read_text(encoding="utf-8") == "I set the multiplier to 3.\n"
     assert json.loads((folder / "outputs" / "calls.json").read_text(encoding="utf-8")) == answer["calls"]
     assert json.loads((folder / "outputs" / "changes.json").read_text(encoding="utf-8")) == answer["changes"]
+    # The rows of its card are kept for its case's checks, and its grader is shown none.
+    assert json.loads((folder / "outputs" / "candidates.json").read_text(encoding="utf-8")) == answer["candidates"]
+    assert "data.you.multipliers" not in asked[0][1]
+
+
+def test_the_runner_hands_a_grade_run_the_candidates_of_its_answer():
+    from utk_curio.backend.app.agents.evaluation import grader_truth
+    from utk_curio.tools import skill_eval_runner
+
+    handed = {(skill, answer["case"], answer["name"]): answer.get("candidates", [])
+              for skill, answers in skill_eval_runner._answers().items() for answer in answers}
+    held = {(answer.skill, answer.case, answer.name): answer.candidates
+            for truth in grader_truth.shipped().values() for answer in truth.answers}
+    assert handed == held and any(held.values())

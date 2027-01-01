@@ -20,13 +20,13 @@ runs, so no sandbox either.
   it keeps only what the endpoint was found to do (:meth:`Worker._sign_in`);
   the model packages its test case names (``models``) added to the account
   first, as the Model Catalog's Add adds one, and the other dataflows it names
-  (``projects``) saved there; a fresh dataflow (the test
-  case's, or an empty one) under a
-  name that says nothing of the skill, its agent installed and attached, the
-  message sent to the chat route a browser sends it to, with the context a
-  browser's chat composes beside it (``evaluation/run_context.py``: the node
-  the agent is attached to, as the agent's reads say; the route adds the
-  dataflow's graph, as it does for a browser's), and the session read back.
+  (``projects``) saved there; a fresh dataflow (the test case's, or an empty
+  one) under a name that says nothing of the skill, its agent installed and
+  attached, the message sent to the chat route a browser sends it to, with
+  the context a browser's chat composes beside it
+  (``evaluation/run_context.py``: the node the agent is attached to, as the
+  agent's reads say; the route adds the dataflow's graph, as it does for a
+  browser's), and the session read back.
 - **Without the skill:** the run's skills leave it out wherever a run gets
   one (``skill_runs._pool``: its catalog, what it is handed, its
   instruction's and its capabilities' skills, the dataflow's packages'), and
