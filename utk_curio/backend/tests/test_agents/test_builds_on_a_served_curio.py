@@ -20,6 +20,7 @@ from utk_curio.backend.app.agents.evaluation import builds, live
 from utk_curio.backend.app.agents.evaluation.fixtures import FIXTURE_ROOT, load_fixture
 from utk_curio.backend.app.agents.evaluation.report import RunReport
 from utk_curio.backend.app.agents.infrastructure import providers
+from utk_curio.backend.tests._support import llm_deployment
 from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests._support.served_app import served
 from utk_curio.backend.tests.test_agents._reconstruction_driver import InProcessDriver
@@ -42,6 +43,8 @@ DOUBLED = "out = input_0.copy()\nout['n'] = out['n'] * 2\nreturn out"
 #: What each call of the scripted model uses: the cached tokens are among the input's.
 USED = {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 40}
 WIDGET = load_fixture(FIXTURE_ROOT / "dataflows" / "widget.prompt.json")
+#: The model each build's account is set to, one of this Curio's own.
+MODEL = "asked-model"
 
 
 class Model:
@@ -121,28 +124,32 @@ def app(tmp_curio, tmp_path):
 @pytest.fixture()
 def driven(app, sandbox, in_process_sandbox, monkeypatch):  # noqa: F811 - the fixtures above
     """The driver of a served Curio whose Solve and whose runs execute code in
-    this process, signed in as an account it made, as each build's is."""
+    this process, signed in as each build is: as an account it made, whose
+    agents answer with a model that is not this Curio's default."""
     from utk_curio.backend.app.execution import runner
 
+    llm_deployment.change_first(monkeypatch, models=("default-model", MODEL))
     monkeypatch.setattr(runner, "_http_exec", in_process_sandbox)
     monkeypatch.setattr(live, "POLL_S", 0.05)
     with served(app) as curio:
         address = f"http://127.0.0.1:{curio.port}"
-        yield Driven(address, live.new_account(address).token)
+        yield Driven(address, agent_eval._signs_up(address, MODEL)().token)
 
 
 def test_a_build_goes_from_its_request_to_a_dataflow_that_works(driven, monkeypatch):
     """Every run of an agent is counted once, the turn's own two calls and a
-    builder's for each node, and the cached tokens apart."""
+    builder's for each node, and the cached tokens apart, and each ran on the
+    model its account was set to, the agents the Builder handed work to too."""
     model = Model(monkeypatch, numbers=NUMBERS, doubled=DOUBLED)
-    record = driven.build()
+    record = driven.build(model=MODEL)
     assert record.error is None, record.error
-    assert (record.works, record.problems) == (True, [])
+    assert (record.works, record.problems) == (True, []), record.problems
     assert [(node["name"], node["status"], node.get("tries")) for node in record.nodes] == [
         ("Numbers", "ok", 1), ("Doubled", "ok", 1), ("Table", "forwarded", None)]
     assert model.calls == 4 and model.tries == {"numbers": 1, "doubled": 1}
     assert record.usage == {key: 4 * count for key, count in USED.items()}
-    assert {run["status"] for run in record.runs} == {"ok"} and len({run["model"] for run in record.runs}) == 1
+    assert {(run["status"], run["model"]) for run in record.runs} == {("ok", MODEL)}
+    assert len({run["coord"] for run in record.runs}) == 2, "the Builder handed no work to another agent"
     assert record.score is not None and record.digests.prompt_sha256 == WIDGET.prompt_sha256()
     assert "turns" in driven.asked and "solve/stream" in driven.asked
     assert not any(path.endswith(("stop", "cancel")) for path in driven.asked)
@@ -202,10 +209,11 @@ def test_a_turn_past_the_builds_time_is_stopped_and_nothing_is_solved(driven, mo
 
 def test_a_build_another_model_answered_part_of_is_not_judged(driven, monkeypatch):
     Model(monkeypatch, numbers=NUMBERS, doubled=DOUBLED)
-    record = driven.build(model="claude-opus-5-6")
-    [answered] = {run["model"] for run in record.runs}
-    assert record.works is None and record.error == f"claude-opus-5-6 was asked, and {answered} answered too"
+    record = driven.build(model="default-model")
+    assert record.works is None and record.error == f"default-model was asked, and {MODEL} answered too"
     assert record.usage["inputTokens"] == 400, "what it spent is counted all the same"
+    with pytest.raises(live.LiveEvalRefused, match="no endpoint of this Curio lists the model 'gone-model'"):
+        agent_eval._signs_up(driven.base_url, "gone-model")()
 
 
 def test_a_turn_that_failed_says_so_and_what_it_spent_is_counted(driven, monkeypatch):
