@@ -103,6 +103,19 @@ describe('PythonInterpreter', () => {
         expect(body.code).toBe('    x = 1\n    return x\n');
     });
 
+    test('tells what the node holds when its chips make the code another text, and nothing of it otherwise', async () => {
+        const reply = { ok: true, json: async () => ({ stdout: [], stderr: '', output: { path: 'abc', dataType: 'int' } }) };
+        const sent = async (holds: string, code: string) => {
+            (global.fetch as jest.Mock).mockResolvedValueOnce(reply);
+            interpreter.interpretCode(
+                holds, code, '', [], jest.fn(), NodeType.PYTHON_COMPUTATION, 'node-1', 'workflow-1', mockNodeExecProv);
+            await flushPromises();
+            return JSON.parse((global.fetch as jest.Mock).mock.calls.pop()[1].body);
+        };
+        expect(await sent('return [!! hours !!]', 'return 24')).toMatchObject({ code: '    return 24\n', content: 'return [!! hours !!]' });
+        expect(await sent('return 24', 'return 24')).not.toHaveProperty('content');
+    });
+
     test('names the wired circles, so the sandbox binds each edge to its input_k', async () => {
         const reply = {
             ok: true,

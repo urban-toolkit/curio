@@ -3,6 +3,8 @@ per-node, fail-open reads, and the `/process*Code` seam write."""
 
 from __future__ import annotations
 
+import pytest
+
 from utk_curio.backend.app.execution import runtime_journal
 from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -131,6 +133,29 @@ class TestExecutionSeamWrite:
         assert r.status_code == 200
         record = runtime_journal.read_record(_user_dir_key(user), "proj-1", "node-1")
         assert record["status"] == "ok" and record["stdoutTail"] == "ran"
+
+    @pytest.mark.parametrize("route", ["/processPythonCode", "/processJavaScriptCode"])
+    def test_a_failed_play_of_a_node_with_a_chip_is_about_what_the_node_still_holds(
+        self, client, user_and_token, tmp_curio, monkeypatch, route,
+    ):
+        """Its code is sent with the widget's value written in, and the node's
+        own text beside it. So Solve mends that text from the traceback, and
+        once someone changes the text, the failure is about another one."""
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+        self._fake_sandbox(monkeypatch, {"stdout": [], "stderr": "KeyError: 'rain'", "output": {"path": "", "dataType": "str"}})
+        holds, sent = "return input_0[[!! column !!]]", "    return input_0['rain']\n"
+        for told, is_it in (({"content": holds}, True), ({}, False), ({"content": 5}, False)):
+            answer = client.post(route, json={
+                "code": sent, "nodeType": "curio.builtin/python-computation", "input": None, "saveOutputDataset": False,
+                "nodeId": "node-7", "dataflowId": "proj-1", **told}, headers=_auth(token))
+            assert answer.status_code == 200, answer.get_data(as_text=True)
+            failure = runtime_journal.last_failure(_user_dir_key(user), "proj-1", "node-7")
+            assert runtime_journal.failure_matches(failure, holds) is is_it, told
+            # A page that says nothing of the text, as before: the code is known by itself.
+            assert runtime_journal.failure_matches(failure, sent) is not is_it, told
+            assert not runtime_journal.failure_matches(failure, holds + " * 2")
 
     def test_failed_execution_records_the_traceback(self, client, user_and_token, tmp_curio, monkeypatch):
         from utk_curio.backend.app.projects.services import _user_dir_key
