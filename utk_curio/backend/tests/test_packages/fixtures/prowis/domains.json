@@ -1,0 +1,19 @@
+{
+"three nested, 18 km": {"cell": 18000, "boxes": [[-50, -27.5, -38, -17], [-47.2, -25, -40.6, -20.3], [-44.6, -23.6, -41.6, -21.9]],
+"domains": [
+{"ref_lon": -44, "ref_lat": -22.4485, "nw_lon": -49.7767, "nw_lat": -17.0869, "se_lon": -38.2233, "se_lat": -27.6107, "e_we": 67, "e_sn": 66, "i_parent": 1, "j_parent": 1, "ref_x": 33.5, "ref_y": 33},
+{"ref_lon": -43.9125, "ref_lat": -22.6105, "nw_lon": -47.1509, "nw_lat": -20.2434, "se_lon": -40.674, "se_lat": -24.9376, "e_we": 112, "e_sn": 88, "i_parent": 16, "j_parent": 18},
+{"ref_lon": -43.0955, "ref_lat": -22.7454, "nw_lon": -44.5835, "nw_lat": -21.88, "se_lon": -41.6076, "se_lat": -23.6053, "e_we": 154, "e_sn": 97, "i_parent": 45, "j_parent": 26}
+]},
+"two nested, 18 km": {"cell": 18000, "boxes": [[-51.2, -28, -42.6, -20.1], [-48.5, -25.4, -45, -22.6]],
+"domains": [
+{"ref_lon": -46.9, "ref_lat": -24.1725, "nw_lon": -51.0684, "nw_lat": -20.1443, "se_lon": -42.7316, "se_lat": -28.0775, "e_we": 48, "e_sn": 50, "i_parent": 1, "j_parent": 1, "ref_x": 24, "ref_y": 25},
+{"ref_lon": -46.8113, "ref_lat": -24.0104, "nw_lon": -48.5851, "nw_lat": -22.6243, "se_lon": -45.0375, "se_lat": -25.3817, "e_we": 61, "e_sn": 52, "i_parent": 15, "j_parent": 18}
+]},
+"three nested, 9 km": {"cell": 9000, "boxes": [[2, 41, 14, 49], [5.1, 43.4, 10.7, 47.2], [6.8, 44.4, 8.9, 45.9]],
+"domains": [
+{"ref_lon": 8, "ref_lat": 45.2814, "nw_lon": 1.5732, "nw_lat": 49.1472, "se_lon": 14.4268, "se_lat": 41.133, "e_we": 113, "e_sn": 100, "i_parent": 1, "j_parent": 1, "ref_x": 56.5, "ref_y": 50},
+{"ref_lon": 7.9426, "ref_lat": 45.3623, "nw_lon": 5.1309, "nw_lat": 47.23, "se_lon": 10.7543, "se_lat": 43.4308, "e_we": 148, "e_sn": 142, "i_parent": 32, "j_parent": 28},
+{"ref_lon": 7.8661, "ref_lat": 45.1598, "nw_lon": 6.8141, "nw_lat": 45.9119, "se_lon": 8.9181, "se_lat": 44.3977, "e_we": 166, "e_sn": 169, "i_parent": 45, "j_parent": 36}
+]}
+}

@@ -293,9 +293,10 @@ return convert_raster(input_0, zoom=[!! zoom !!])
 ### A document of your own
 
 A node of your package can hold a document in your package's own words in place
-of code: the plan of a garden, or every run of a model with its settings. Your
-package brings the document's **grammar**, a file of rules and a Python
-function that takes the document:
+of code: the plan of a garden, or every run of a model with its settings, as in
+[Weather Simulations](../packages/curio.weather-simulations@1/README.md), which
+ships with Curio. Your package brings the document's **grammar**, a file of rules
+and a Python function that takes the document:
 
 ```
 packages/me.garden@1/

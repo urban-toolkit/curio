@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "An ensemble of WRF runs",
+  "type": "object",
+  "required": ["period", "domains", "boundaryData", "physics", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "period": { "$ref": "#/$defs/period" },
+    "domains": {
+      "type": "object",
+      "required": ["boxes"],
+      "additionalProperties": false,
+      "description": "Where the runs are, and how finely",
+      "properties": {
+        "boxes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "Up to three, each inside the one before",
+          "$comment": "The coarsest first, and each three times finer than the one before. Or a layer of areas that an input brings, the largest first",
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "West, south, east, north, in degrees",
+            "items": { "type": "number", "minimum": -360, "maximum": 360 }
+          }
+        },
+        "cellSize": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The cell of the first box, in m",
+          "$comment": "A layer of boxes can bring it, in a column resolution"
+        },
+        "levels": { "$ref": "#/$defs/levels" }
+      }
+    },
+    "boundaryData": { "$ref": "#/$defs/boundaryData" },
+    "physics": {
+      "$ref": "#/$defs/physics",
+      "required": ["microphysics", "cumulus", "boundaryLayer", "surfaceLayer", "landSurface"]
+    },
+    "output": { "$ref": "#/$defs/output" },
+    "namelist": { "$ref": "#/$defs/namelist" },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "description": "A line for each run, with what it changes",
+      "items": { "$ref": "#/$defs/run" }
+    },
+    "description": { "type": "string", "description": "What the ensemble is for" }
+  },
+  "$defs": {
+    "run": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "maxLength": 64,
+          "description": "Letters, digits, - and _, a letter or digit first",
+          "$comment": "The run's folder on the cluster and its output files have this name"
+        },
+        "from": {
+          "type": "string",
+          "description": "The run it comes from, whose settings it takes",
+          "$comment": "Without it, the run takes the settings that all the runs share"
+        },
+        "period": { "$ref": "#/$defs/period" },
+        "boundaryData": { "$ref": "#/$defs/boundaryData" },
+        "physics": { "$ref": "#/$defs/physics" },
+        "domains": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Levels of its own",
+          "$comment": "The boxes are those of the document, since the runs are compared cell by cell. Runs with other boxes need a document of their own",
+          "properties": { "levels": { "$ref": "#/$defs/levels" } }
+        },
+        "output": { "$ref": "#/$defs/output" },
+        "namelist": { "$ref": "#/$defs/namelist" },
+        "description": { "type": "string", "description": "What the run is for" }
+      }
+    },
+    "period": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When a run begins and how long it is",
+      "$comment": "Or a table that an input brings, with start, and end or hours, in its one row. In a run's line, only what differs: a later start keeps the end when the dates give one, and the length when they give hours",
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2})$",
+          "description": "The first hour, as 2030-01-31T00:00Z, or +01:00 in place of Z"
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 384,
+          "multipleOf": 3,
+          "description": "How long the run is, a multiple of 3"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?(Z|[+-]\\d{2}:\\d{2})$",
+          "description": "The last hour, as 2030-02-02T00:00Z, or +01:00 in place of Z"
+        }
+      },
+      "not": {
+        "required": ["hours", "end"],
+        "description": "hours and end say the same thing. Keep one of them"
+      }
+    },
+    "levels": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 150,
+      "default": 45,
+      "description": "Levels of air, from the ground up"
+    },
+    "boundaryData": {
+      "enum": ["GFS", "ECMWF"],
+      "enumDescriptions": [
+        "NOAA's Global Forecast System",
+        "the European Centre's, not yet in a run's script"
+      ],
+      "description": "The global forecast a run begins from",
+      "$comment": "It also holds the run at the edges of the first box"
+    },
+    "physics": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The schemes, one of each kind",
+      "properties": {
+        "microphysics": {
+          "enum": ["Kessler", "WSM3", "Eta (Ferrier)", "WSM6", "Goddard", "Thompson"],
+          "enumDescriptions": [
+            "warm rain alone, with no ice",
+            "WRF Single-Moment, three classes",
+            "Ferrier, of the Eta model",
+            "WRF Single-Moment, six classes, with graupel",
+            "with ice, snow, graupel and hail",
+            "with ice, snow and graupel"
+          ],
+          "description": "How cloud becomes rain"
+        },
+        "cumulus": {
+          "enum": ["Kain-Fritsch", "BMJ", "Grell-Freitas", "Grell-3D", "Grell-Devenyi"],
+          "enumDescriptions": [
+            "deep and shallow storms, by a flux of mass",
+            "Betts-Miller-Janjic, toward a well-mixed column",
+            "an ensemble that fades out in finer cells",
+            "an ensemble, for fine cells too",
+            "an ensemble of many closures"
+          ],
+          "description": "Storm clouds smaller than a cell"
+        },
+        "boundaryLayer": {
+          "enum": ["MYNN3", "YSU", "MYJ", "MRF", "BouLac"],
+          "enumDescriptions": [
+            "Mellor-Yamada-Nakanishi-Niino, level 3",
+            "Yonsei University",
+            "Mellor-Yamada-Janjic, only with the surface layer Janjic",
+            "Medium Range Forecast",
+            "Bougeault-Lacarrère"
+          ],
+          "description": "How the air near the ground mixes"
+        },
+        "surfaceLayer": {
+          "enum": ["MM5", "MM5 Old", "Janjic"],
+          "enumDescriptions": [
+            "of the MM5 model, as revised in 2012",
+            "of the MM5 model, before that",
+            "of the Eta model, with MYJ, MYNN3 or BouLac"
+          ],
+          "description": "What passes between the ground and the air"
+        },
+        "landSurface": {
+          "enum": ["Noah-MP", "5-layer"],
+          "enumDescriptions": ["soil water, snow and plants, in many options", "the soil's heat alone, in five layers"],
+          "description": "The soil and what grows on it"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How often the model writes",
+      "properties": {
+        "everyHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 1,
+          "description": "Hours from one file to the next"
+        }
+      }
+    },
+    "namelist": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Other settings of WRF, by section and name",
+      "$comment": "For all that the document has no word of its own for. Each section holds settings by WRF's own names: a value, or a list with one for each domain",
+      "properties": {
+        "physics": { "type": "object", "description": "Options of the schemes, radiation, the surface" },
+        "dynamics": { "type": "object", "description": "Advection, diffusion, damping" },
+        "domains": { "type": "object", "description": "The time step, the levels, nests" },
+        "time_control": { "type": "object", "description": "Restarts, and more streams of output" },
+        "bdy_control": { "type": "object", "description": "The edges of the first domain" },
+        "fdda": { "type": "object", "description": "Nudging toward analyses or observations" },
+        "noah_mp": { "type": "object", "description": "The options of Noah-MP" },
+        "stoch": { "type": "object", "description": "Random perturbations" },
+        "diags": { "type": "object", "description": "Output on levels of pressure or height" },
+        "afwa": { "type": "object", "description": "Weather diagnostics" },
+        "dfi_control": { "type": "object", "description": "A digital filter at the start" },
+        "fire": { "type": "object", "description": "Wildfire" },
+        "tc": { "type": "object", "description": "A tropical cyclone put in or taken out" },
+        "scm": { "type": "object", "description": "One column alone" },
+        "ideal": { "type": "object", "description": "Idealized cases" },
+        "cordex": { "type": "object", "description": "Output for regional climate studies" },
+        "wrf_cmaq": { "type": "object", "description": "Coupling with the air quality model CMAQ" },
+        "grib2": { "type": "object", "description": "Output in GRIB2" },
+        "pio_control": { "type": "object", "description": "Parallel reading and writing" },
+        "namelist_adios2": { "type": "object", "description": "Output in ADIOS2" }
+      }
+    }
+  }
+}

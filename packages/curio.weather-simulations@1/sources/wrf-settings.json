@@ -1,0 +1,16 @@
+{
+  "period": "[!! input_0 !!]",
+  "domains": { "boxes": "[!! input_1 !!]" },
+  "boundaryData": "GFS",
+  "physics": {
+    "microphysics": "Kessler",
+    "cumulus": "Kain-Fritsch",
+    "boundaryLayer": "MYNN3",
+    "surfaceLayer": "MM5",
+    "landSurface": "Noah-MP"
+  },
+  "runs": [
+    { "name": "root" },
+    { "name": "wsm6", "from": "root", "physics": { "microphysics": "WSM6" } }
+  ]
+}

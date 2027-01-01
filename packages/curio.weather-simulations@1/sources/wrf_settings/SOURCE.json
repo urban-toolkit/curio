@@ -1,0 +1,23 @@
+{
+  "paper": "https://doi.org/10.1109/TVCG.2023.3326514",
+  "upstream": "https://github.com/carolvfs/ProWis",
+  "commit": "9f6801a132fa11fd6c1c372bb5d1d06d07d6e87d",
+  "files": {
+    "vis/src/components/setupMap/SetupMap.jsx": "b1eed7f1f52cd52a758a8a779a9b4eb26562cce99dd65e7bca7b15780726b084",
+    "server/bin/NamelistsEditor.py": "f0c697357b766277fa548866d37a3d2f1e31439d2418b16533b6b248d56ca8e6",
+    "server/bin/consts.py": "5f3edcffd53384b0156b4bdc66acae2b8d4fa39c77ad293248dcd7124540639e",
+    "server/bin/Structure.py": "c0b9f4ba25b18448f7228044d4ba7d3763149ea0be2002be9433dc4ac76a5a34"
+  },
+  "model": {
+    "upstream": "https://github.com/wrf-model/WRF",
+    "version": "4.8.1",
+    "settings.json": "every setting that Registry/Registry.EM and the files it includes give namelist.input, written by scripts/build_wrf_settings.py"
+  },
+  "adaptations": [
+    "Everything is written anew in Python. domains.py follows setCoarseDomain and adjustNesting (SetupMap.jsx), which move a drawn box to the model's points, and gives their whole numbers. The layer shows each domain where the model puts it, which lies within about 1 km of the box ProWis draws.",
+    "namelists.py writes the settings that NamelistsEditor.py and consts.py write, in the words of WRF 4.8.1: MYNN3 is bl_pbl_physics = 5 with bl_mynn_closure = 3.0, and fractional_seaice is 0 with the 5-layer soil. Each hour of output is a file of its own, named after its run.",
+    "run-wrf.py is one script in place of six workflows: it picks the steps that Structure.py picks, by what differs between a run and the one it comes from, and takes the rest from that run's folder. It fetches no boundary data.",
+    "A run is a line of a document, and follows the run it comes from. In ProWis it is a form that starts as a copy of its parent's.",
+    "The surface layer Janjic, with which alone WRF runs MYJ, a box that leaves the one around it, and any other setting of WRF are not in ProWis."
+  ]
+}
