@@ -70,21 +70,21 @@ Change the settings of ONE node already on the canvas, as picking them in the no
 
 ## catalog.search
 
-Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, `installed`, and description. `installed` says whether this project uses the dataset: a row that says false is in the user's Data Catalog all the same. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`: node content loads the dataset by that line, by its id, which the sandbox resolves when the node runs. For a dataset of several files it loads them all; when the node needs one, load that one alone with `part`, as `files` says.
+Search the project's Data Catalog. Params (all optional): {"q": "<words>", "format": "<fmt>", "origin": "<origin>"}; each word of q must be in a dataset's title, description, source or tags, in any order, so fewer words find more. Returns dataset rows with id, name, format, origin, `installed`, and description. `installed` says whether this project uses the dataset: a row that says false is in the user's Data Catalog all the same. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`: node content loads the dataset by that line, by its id, which the sandbox resolves when the node runs. For a dataset of several files it loads them all; when the node needs one, load that one alone with `part`, as `files` says.
 
 ### Parameters
 
-- q: Text to search for.
+- q: Words to search for: each must be in a dataset's title, description, source or tags, in any order.
 - format: A dataset format.
 - origin: A dataset origin.
 
 ## models.search
 
-Search the Model Catalog: the trained models node code can run. Params (all optional): {"q": "<text>", "limit": <1 to {{models.search_max_rows}}>}; q matches a model's name, id, description and publisher. Returns model rows with id, name, task, runtime, origin, description, labels (the classes it answers, at most {{models.max_labels}}) and loader. Every row is a model this account has added, and so can run: origin "shipped" comes with Curio, "downloaded" is one of its own, added from the Discovery Catalog or imported. Copy the row's `loader` line into the node's code exactly as given (model = curio_load_model("<id>")); a model id that is not in these results does not run until the user adds it in the Model Catalog. Reads no network.
+Search the Model Catalog: the trained models node code can run. Params (all optional): {"q": "<words>", "limit": <1 to {{models.search_max_rows}}>}; each word of q must be in a model's name, id, description or publisher, in any order. Returns model rows with id, name, task, runtime, origin, description, labels (the classes it answers, at most {{models.max_labels}}) and loader. Every row is a model this account has added, and so can run: origin "shipped" comes with Curio, "downloaded" is one of its own, added from the Discovery Catalog or imported. Copy the row's `loader` line into the node's code exactly as given (model = curio_load_model("<id>")); a model id that is not in these results does not run until the user adds it in the Model Catalog. Reads no network.
 
 ### Parameters
 
-- q: Text to search for.
+- q: Words to search for: each must be in a model's name, id, description or publisher, in any order.
 - limit: The most rows to return, 1 to {{models.search_max_rows}}.
 
 ## examples.read
@@ -97,11 +97,11 @@ Read Curio's worked examples: shipped dataflows that show how nodes, code and sp
 
 ## scenarios.search
 
-Search the Scenario Catalog: the scenarios saved in this account's projects, this dataflow's own among them. Params (optional): {"q": "<text>"}; q matches a scenario's name, its description and its project's name. Returns scenario rows with key, name, description, project (the name of the project it is saved in), nodeCount and inThisDataflow (true for this dataflow's own scenarios); when it stops short, scenariosElided says how many rows it left out. A scenario of another project comes into this dataflow, with its saved results, when the user drags its card in from Scenario, Browse all: name the scenario and its project and tell the user so, rather than rebuilding it. Reads no network.
+Search the Scenario Catalog: the scenarios saved in this account's projects, this dataflow's own among them. Params (optional): {"q": "<words>"}; each word of q must be in a scenario's name, its description or its project's name, in any order. Returns scenario rows with key, name, description, project (the name of the project it is saved in), nodeCount and inThisDataflow (true for this dataflow's own scenarios); when it stops short, scenariosElided says how many rows it left out. A scenario of another project comes into this dataflow, with its saved results, when the user drags its card in from Scenario, Browse all: name the scenario and its project and tell the user so, rather than rebuilding it. Reads no network.
 
 ### Parameters
 
-- q: Text a scenario's name, its description or its project's name contains.
+- q: Words to search for: each must be in a scenario's name, its description or its project's name, in any order.
 
 ## discovery.sources
 
@@ -129,11 +129,11 @@ Propose downloading ONE resource from a connected data portal into the Data Cata
 
 ## packages.catalog
 
-List the Nodes Catalog's node packages with this project's install state. Params (optional): {"q": "<text>"} substring filter. Returns rows with dirName, packageId, name, description, installed, and builtin. Recommendation candidates must come from these results only; builtin packages are always present and are never proposed.
+List the Nodes Catalog's node packages with this project's install state. Params (optional): {"q": "<words>"}; each word of q must be in a package's name, id or description, in any order. Returns rows with dirName, packageId, name, description, installed, and builtin. Recommendation candidates must come from these results only; builtin packages are always present and are never proposed.
 
 ### Parameters
 
-- q: Text a package's name or description must contain.
+- q: Words to search for: each must be in a package's name, id or description, in any order.
 
 ## packages.resolve
 

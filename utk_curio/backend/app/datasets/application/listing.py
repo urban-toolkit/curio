@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.common.safe_paths import real_path_within
 from utk_curio.backend.app.datasets.domain.dedup import (
     catalog_facets,
@@ -370,24 +371,16 @@ class CatalogListing:
         if group_osm:
             items = collapse_layer_groups(items)
 
-        # Surrounding whitespace is not part of the needle (#231). Settled here,
-        # the single chokepoint, because the two callers disagreed: the HTTP route
-        # passes ``request.args`` through raw while the agent tool (``agents/tools
-        # .py::_param``) already strips. A whitespace-only query is therefore no
-        # query at all, rather than one that matches nothing.
-        needle = (q or "").strip().casefold()
-        if needle:
-            items = [
-                item for item in items
-                if needle in " ".join([
-                    item.get("title") or "",
-                    (item.get("fromDataflow") or {}).get("name") or "",
-                    item.get("description") or "",
-                    item.get("sourceLabel") or "",
-                    item.get("path") or "",
-                    " ".join(item.get("tags") or []),
-                ]).casefold()
-            ]
+        # Each word of the search is in one of these, in any order. White space
+        # alone holds no word, so it is no search, rather than one that
+        # matches nothing (#231).
+        items = [
+            item for item in items
+            if text_match.matches(
+                q, item.get("title"), (item.get("fromDataflow") or {}).get("name"), item.get("description"),
+                item.get("sourceLabel"), item.get("path"), *(item.get("tags") or []),
+            )
+        ]
 
         # Facet counts should reflect the same universe as search (q), not the
         # narrowed list after format/origin filters - otherwise rails show zeros

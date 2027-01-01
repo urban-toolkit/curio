@@ -6,7 +6,7 @@ portal for that reason. There is no bespoke API to reverse-engineer here: WFS
 is a standard, so one connector reaches every server that speaks it.
 
     search      GetCapabilities once, then filter and rank the feature-type
-                list locally, by ``domain/text_match.py``'s rule
+                list locally, by ``common/text_match.py``'s rule
     describe    DescribeFeatureType, plus the bbox and CRS from capabilities
     download    GetFeature with outputFormat=application/json
     check       GetCapabilities for its service section, for /monitor's
@@ -28,7 +28,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 
-from utk_curio.backend.app.discovery.domain import text_match
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.resource import (
     DownloadTarget,
