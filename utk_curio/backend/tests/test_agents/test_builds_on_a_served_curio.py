@@ -53,7 +53,8 @@ class Model:
     """A scripted model: its plan, its answer once the plan landed, then the
     code of the node each request names by its intent, one of *codes* by that
     word, or what it answers that node's try of a number with. *thinks* is
-    called before its plan."""
+    called before its plan. A call for a node ends as a real one does, once
+    the time of who waits for it is over (``providers.bounded``)."""
 
     def __init__(self, monkeypatch, *, thinks=lambda: None, **codes):
         self.codes, self.thinks, self.calls, self.tries = codes, thinks, 0, {}
@@ -79,7 +80,10 @@ class Model:
         return code(self.tries[word]) if callable(code) else code
 
     def run(self, config, messages, max_output_tokens=None, usage_out=None, **kwargs):
-        return providers.ChatTurn(text=self._reply(messages, usage_out))
+        text = self._reply(messages, usage_out)
+        if providers.bound_ended():
+            raise providers.CallEnded()
+        return providers.ChatTurn(text=text)
 
     def stream(self, config, messages, max_output_tokens=None, usage_out=None, *, finish=None, **kwargs):
         yield self._reply(messages, usage_out)
@@ -188,11 +192,11 @@ def test_what_a_solve_left_when_its_own_time_was_over_is_solved_in_the_next(driv
         time.sleep(4 if at == 1 else 0)
         return NUMBERS
 
-    Model(monkeypatch, numbers=slowly, doubled=DOUBLED)
+    model = Model(monkeypatch, numbers=slowly, doubled=DOUBLED)
     record = driven.build()
     assert record.error is None, record.error
     assert driven.asked.count("solve/stream") >= 2 and "solve/cancel" not in driven.asked
-    assert (record.works, record.problems) == (True, []), record.problems
+    assert model.tries["numbers"] >= 2 and (record.works, record.problems) == (True, []), record.problems
 
 
 def test_a_solve_past_the_builds_time_is_cancelled_and_the_build_does_not_work(driven, monkeypatch):
