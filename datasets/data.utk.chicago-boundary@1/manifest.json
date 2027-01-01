@@ -3,7 +3,7 @@
   "name": "Chicago Boundary",
   "version": "1.0.0",
   "format": "geojson",
-  "description": "GeoJSON boundary geometry for the City of Chicago.",
+  "description": "Chicago's ZIP code areas, which together cover the city: 61 polygons, each with its ZIP code in zip.",
   "publisher": "Data Catalog",
   "license": "Open Data",
   "tags": [
