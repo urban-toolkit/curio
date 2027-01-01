@@ -1,6 +1,8 @@
 /* A note while the canvas is zoomed out. 1em is 11 px on screen at any zoom, as
    in the other nodes' summaries (NodeSummary.module.css). */
 .summary {
+  /* How many whole lines its card has room for: set on the element (roomOf). */
+  --curio-note-lines: 1;
   position: absolute;
   inset: 0;
   box-sizing: border-box;
