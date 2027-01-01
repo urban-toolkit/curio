@@ -245,8 +245,9 @@ def _ended_html(record: dict) -> list[str]:
     """What kept a build from working, or from being judged, each with its
     error whole, and the views that are right to draw nothing."""
     escape, parts = html.escape, []
+    why = "It could not be judged" if record.get("works") is None else "Chrome did not show it"
     for said in filter(None, (record.get("error"), record.get("fault"))):
-        parts.append(f'<p class="bad">It could not be judged: {escape(str(said))}</p>')
+        parts.append(f'<p class="bad">{why}: {escape(str(said))}</p>')
     for problem in record.get("problems") or []:
         error = str(problem.get("error") or "")
         whole = f"<pre>{escape(error[-ERROR_CHARS:])}</pre>" if "\n" in error or len(error) > 200 else escape(error)

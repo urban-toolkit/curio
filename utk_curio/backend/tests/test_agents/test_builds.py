@@ -143,6 +143,8 @@ def test_nothing_is_said_of_what_a_dataflow_drew_when_no_browser_opened_it():
     assert _problems(shown=None) == []
     assert builds.parts_done([], ran=True, looked=False) == {"built": True, "ran": True, "drew": None}
     assert builds.parts_done([], ran=False, looked=False) == {"built": None, "ran": None, "drew": None}
+    # What is known to be wrong is said all the same: an empty dataflow was not built, and nothing of it ran.
+    assert builds.parts_done([{"part": "built"}], ran=False, looked=False) == {"built": False, "ran": None, "drew": None}
 
 
 def test_every_shipped_template_that_draws_says_so_in_its_manifest():
@@ -163,7 +165,8 @@ SHIPPED = json.loads(WIDGET.source_path.read_text(encoding="utf-8"))
 
 class Curio(live.HttpClient):
     """A Curio that runs whatever it holds: each request it was sent
-    (``asked``), its projects by id, and a run of two looks for each start."""
+    (``asked``), its projects by id, and a run of two looks for each start, in
+    which the nodes of ``failing`` fail. One that ``refuses`` starts none."""
 
     def __init__(self, token: str = "one", world: dict | None = None):
         super().__init__(base_url="http://localhost:1", token=token)
@@ -181,7 +184,11 @@ class Curio(live.HttpClient):
             return 200, {}
         if parts[:2] == ["api", "projects"] and len(parts) == 3:
             return 200, {"spec": projects[parts[2]]}
+        if method == "POST" and path.endswith("/cancel"):
+            return 202, {}
         if parts[:2] == ["api", "projects"] and parts[3:] == ["runs"] and method == "POST":
+            if self.world.get("refuses"):
+                return 400, {"error": "The dataflow has a cycle."}
             if self.world["busy"]:
                 self.world["busy"] -= 1
                 return 409, {"error": "This dataflow is already running."}
@@ -194,7 +201,8 @@ class Curio(live.HttpClient):
         raise AssertionError(f"it asked for {method} {path}")
 
     def start(self, project: str) -> dict:
-        steps = [_step(node["id"]) for node in builds.nodes_of(self.world["projects"][project])]
+        steps = [_step(node["id"], "error" if node["id"] in self.world.get("failing", ()) else "ok", stderrTail="KeyError: 'n'")
+                 for node in builds.nodes_of(self.world["projects"][project])]
         run = {"id": f"r{len(self.world['runs'])}", "project": project, "status": "running", "steps": steps, "error": None}
         self.world["runs"][run["id"]] = run
         return dict(run)
@@ -355,6 +363,32 @@ def test_a_tab_that_never_shows_the_dataflow_is_tried_once_more_and_says_nothing
     # A Run all that started no run shows what an earlier one left.
     [record] = _capture(tmp_path, curio, Tab(curio, starts=False)).report.attempts
     assert (record.works, record.fault) == (None, "the page's Run all started no run")
+    # Where the server's own run failed, no browser is needed to say so.
+    curio.world["failing"] = {builds.nodes_of(SHIPPED)[0]["id"]}
+    [record] = _capture(tmp_path, curio, Tab(curio, faults=2)).report.attempts
+    assert record.works is False and [one["error"] for one in record.problems] == ["KeyError: 'n'"]
+    assert record.parts == {"built": True, "ran": False, "drew": None} and record.fault
+
+
+def test_a_dataflow_that_could_not_start_or_never_ended_does_not_work_and_says_why(tmp_path, monkeypatch):
+    """A start Curio refuses on the server it refuses in the page too, which
+    then shows a run an agent made earlier, or none."""
+    for earlier in (False, True):
+        curio = Curio()
+        if earlier:
+            curio.world["projects"]["p0"] = SHIPPED
+            curio.start("p0")
+            curio.world["projects"].clear()  # the dataflow the capture makes is p0 again
+        curio.world["refuses"] = True
+        [record] = _capture(tmp_path, curio, Tab(curio, starts=False)).report.attempts
+        assert (record.works, record.fault) == (False, None)
+        assert [one["error"] for one in record.problems] == ["it did not start (400): The dataflow has a cycle."]
+    # One that goes on past its time is cancelled, and no page runs it once more.
+    monkeypatch.setattr(live, "RUN_S", -1)
+    curio = Curio()
+    tab = Tab(curio)
+    [record] = _capture(tmp_path, curio, tab).report.attempts
+    assert record.works is False and record.parts["drew"] is None and tab.calls == []
 
 
 # --- a Solve, followed ----------------------------------------------------------------

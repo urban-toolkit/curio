@@ -139,13 +139,13 @@ class AttemptRecord:
     tries: dict = field(default_factory=dict)
     #: How long the agents worked, in milliseconds, of the whole :attr:`latency_ms`.
     agents_ms: int = 0
-    #: Whether the dataflow was run, and whether a browser opened it: until
-    #: then nothing is said of whether it works.
+    #: Whether the dataflow was run, and whether a browser showed it: until
+    #: then it works for all anyone knows, so nothing is said of it.
     ran: bool = False
     looked: bool = False
     #: What the page's console said of what failed there.
     page_said: list = field(default_factory=list)
-    #: A browser that never came to show the dataflow, which says nothing of it.
+    #: Why a browser never came to show the dataflow, which says nothing of it.
     fault: str | None = None
     error: str | None = None
 
@@ -157,8 +157,9 @@ class AttemptRecord:
 
     @property
     def works(self) -> bool | None:
-        """Whether the dataflow works. None when it could not be judged."""
-        if self.error or self.fault or not self.looked:
+        """Whether the dataflow works: not when something is known to keep it
+        from it. None when it could not be judged."""
+        if self.error or not (self.problems or self.looked):
             return None
         return not self.problems
 

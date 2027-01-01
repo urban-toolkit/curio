@@ -335,7 +335,8 @@ class LiveRun:
                 record.transcript = self._transcript(project_id, attachment_id)
                 record.runs = self._agent_runs(project_id)
                 record.usage = builds.spent(record.runs)
-            others = {run["model"] for run in record.runs} - {self.model}
+            # A run that ended before it had a model names none, and none answered it.
+            others = {run["model"] for run in record.runs if run["model"]} - {self.model}
             if self.model and others:
                 raise LiveEvalRefused(f"{self.model} was asked, and {', '.join(sorted(others))} answered too")
             spec = self.client.json(f"/api/projects/{project_id}")["spec"]
@@ -410,17 +411,21 @@ class LiveRun:
         keeps it from working (``builds.problems``). *solved* is what the
         agents' Solve came to, which says why a node holds nothing."""
         spec = self.client.json(f"/api/projects/{project_id}")["spec"]
-        run, shown = self._run_dataflow(project_id), None
-        record.ran = True
-        if self.look is not None and builds.nodes_of(spec):
+        nodes, run, shown = builds.nodes_of(spec), self._run_dataflow(project_id), None
+        record.ran = bool(nodes)
+        # One that still ran at its time's end would go on as long in the page.
+        if self.look is not None and nodes and run.get("status") not in GOING:
             steps = {step["nodeId"]: step for step in run.get("steps") or []}
-            names = {node["id"]: builds.name_of(node, steps) for node in builds.nodes_of(spec)}
+            names = {node["id"]: builds.name_of(node, steps) for node in nodes}
+            before = run.get("id") or self._last_run(project_id)["id"]
             seen = self.look(record, project_id, self.client.token, names, lambda: self._last_run(project_id))
             shown, record.fault, record.page_said = seen.get("shown"), seen.get("fault"), list(seen.get("said") or [])
-            if shown is not None and seen["run"]["id"] == run.get("id"):
+            last = seen.get("run") or {}
+            if last.get("id") not in (None, before):
+                run = last
+            elif shown is not None and run.get("id"):  # where the server's run did not start either, it says why
                 shown, record.fault = None, "the page's Run all started no run"
-            run = seen.get("run") or run
-        record.looked = self.look is not None and not record.fault
+        record.looked = shown is not None
         meant = builds.meant_to_draw_nothing(
             spec, templates=self.templates, shown=shown, declared=fixture.draws_nothing)
         record.nodes = builds.states_of(spec, run=run, shown=shown, tries=record.tries, meant=meant)

@@ -101,6 +101,15 @@ def test_what_kept_a_build_from_being_measured_fails_the_run(tmp_path):
     assert "It could not be judged: the tab did not answer in 20 s" in page
 
 
+def test_a_build_known_not_to_work_says_so_though_chrome_never_showed_it(tmp_path):
+    _build(tmp_path, OPUS, "widget", works=False, fault="the tab did not answer in 20 s",
+           problems=[{"part": "ran", "node": "n", "name": "Load violations", "error": TRACE}])
+    _build(tmp_path, OPUS, "vega")
+    _, problems, _, page = _reported(tmp_path, [OPUS])
+    assert problems == [] and "Chrome did not show it: the tab did not answer in 20 s" in page
+    assert "It could not be judged" not in page
+
+
 @pytest.mark.parametrize("works, fails", [(True, []), (False, ["1 of the dataflows Curio ships do not work: vega"])])
 def test_a_capture_fails_for_a_shipped_dataflow_that_does_not_work(tmp_path, works, fails):
     _build(tmp_path, "no-model", "widget")

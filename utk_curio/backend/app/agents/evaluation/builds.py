@@ -202,8 +202,8 @@ def spent(runs: Iterable) -> dict:
 
 
 def parts_done(found: Iterable, *, ran: bool, looked: bool) -> dict:
-    """Whether each of :data:`PARTS` came out, from the :func:`problems`
-    *found*: None for a dataflow nobody *ran*, and, for what it drew, for one
-    no browser opened (*looked*)."""
+    """Whether each of :data:`PARTS` came out: not where the :func:`problems`
+    *found* name it. Else None for a dataflow nobody *ran*, and, for what it
+    drew, for one no browser showed (*looked*)."""
     wrong, known = {one["part"] for one in found}, {BUILT: ran, RAN: ran, DREW: looked}
-    return {part: part not in wrong if known[part] else None for part in PARTS}
+    return {part: False if part in wrong else known[part] or None for part in PARTS}

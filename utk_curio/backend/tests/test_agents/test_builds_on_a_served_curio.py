@@ -234,6 +234,26 @@ def test_a_build_another_model_answered_part_of_is_not_judged(driven, monkeypatc
         agent_eval._signs_up(driven.base_url, "gone-model")()
 
 
+def test_an_agent_that_never_had_a_model_is_no_other_model_answering(driven, monkeypatch):
+    """A delegate whose configuration does not resolve asks no model, and its
+    record names none: the build is judged by what it came to."""
+    from utk_curio.backend.app.agents.infrastructure import provider_config
+
+    resolve = provider_config.resolve_llm
+
+    def unresolved(*args, **kwargs):
+        if "as_a_helper" in kwargs:  # as a delegate's run asks
+            raise provider_config.ProviderConfigError("No LLM configuration answers this run.")
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(provider_config, "resolve_llm", unresolved)
+    monkeypatch.setattr(live, "WAITS_S", 1)
+    Model(monkeypatch, numbers=NUMBERS, doubled=DOUBLED)
+    record = driven.build(model=MODEL)
+    assert "" in {run["model"] for run in record.runs}, "every agent had a model, so this says nothing"
+    assert record.error is None and record.works is False
+
+
 def test_a_turn_that_failed_says_so_and_what_it_spent_is_counted(driven, monkeypatch):
     def fails():
         raise RuntimeError(f"502 from http://{SERVER}:8000/v1")
