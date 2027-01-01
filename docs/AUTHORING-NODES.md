@@ -308,8 +308,8 @@ packages/me.garden@1/
 ```
 
 The manifest names the two under `grammars`, which holds up to eight, and a
-template names the grammar in `grammarId`. Such a template has `"editor": "grammar"`, `"behavior": "code"`
-and `"engine": "python"`:
+template names the grammar in `grammarId`. Such a template has
+`"editor": "grammar"`, `"behavior": "code"` and `"engine": "python"`:
 
 ```json
 {
