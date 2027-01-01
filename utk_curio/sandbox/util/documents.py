@@ -139,17 +139,22 @@ def _order(document, path) -> tuple:
     return tuple(order)
 
 
+def _as_json(value) -> str:
+    """*value* as the editor writes it, and what is no JSON in it by its type's name."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=lambda other: type(other).__name__)
+
+
 def _quoted(value) -> str:
     """*value* as a mistake quotes it: a text in single quotes, any other value
     as JSON writes it, cut when it is long."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=lambda other: type(other).__name__)
+    text = value if isinstance(value, str) else _as_json(value)
     text = text if len(text) <= MOST_QUOTED else f"{text[:MOST_QUOTED]}..."
     return f"'{text}'" if isinstance(value, str) else text
 
 
 def _listed(values) -> str:
     """*values* in a row, a text without quotes, the first MOST_CHOICES of them."""
-    words = [value if isinstance(value, str) else json.dumps(value, ensure_ascii=False) for value in values]
+    words = [value if isinstance(value, str) else _as_json(value) for value in values]
     more = len(words) - MOST_CHOICES
     return ", ".join(words[:MOST_CHOICES]) + (f" and {more} more" if more > 0 else "")
 

@@ -294,7 +294,7 @@ def template_content_kind(template) -> str:
     (``DEC-076``'s rule, the same one ``template_is_executable`` follows):
 
     - ``code``    — an editable code surface the sandbox runs (``hasCode``);
-    - ``grammar`` — an authored DOCUMENT (``hasGrammar``; ``grammarId`` says
+    - ``grammar``: an authored DOCUMENT (``hasGrammar``; ``grammarId`` says
       which grammar), drawn in the page, or given to a function of its package
       as the node runs (``document_run``);
     - ``none``    — nothing is authored: the node renders or forwards its INPUT

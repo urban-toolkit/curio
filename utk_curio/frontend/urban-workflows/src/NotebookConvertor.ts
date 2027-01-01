@@ -1,11 +1,12 @@
 import { v4 as uuid } from "uuid";
 import { NodeType } from "./constants";
-import { isAutarkNodeType, isDataPoolNodeType, runsJavaScript } from "./registry/declaredNodes";
+import { documentRunOf, isAutarkNodeType, isDataPoolNodeType, runsJavaScript } from "./registry/declaredNodes";
 import { isVegaLiteNodeType } from "./registry/vegaLiteNodes";
 import { dataflowOrder } from "./utils/dataflowOrder";
 import { unversionedNodeType } from "./utils/flowNodeCanonicalType";
 import { inputSlotOf, slotHandleId } from "./utils/inputSlots";
-import { VEGA_LITE, inputNamesIn, resolveReferences, widgetLiteral } from "./utils/references/codeReferences";
+import { VEGA_LITE, inputNamesIn, widgetLiteral } from "./utils/references/codeReferences";
+import { nodeCode } from "./utils/references/documentCall";
 import { normalizeSelections } from "./utils/references/selectionTags";
 import { normalizeWidgets, type WidgetValue } from "./utils/widgets/widgetModel";
 import { INPUTS_DATASET, namesDataset, readsInputs, usesNamedDatasets } from "./utils/vegaDatasets";
@@ -503,11 +504,13 @@ function generateCells(
   const autarkNode = isAutarkNodeType(nodeType);
   // The code the canvas runs: its widget, input, column, selection and scenario
   // references resolved, as the browser does before posting it (#662), each
-  // input labelled by the box its node is in.
+  // input labelled by the box its node is in. A document that a function of
+  // the node's package takes is that call, with no check of Curio's in it.
+  const run = documentRunOf(node.type)?.run;
   const language = vegaChart || autarkNode
     ? "json"
-    : runsJavaScript(nodeType) ? "javascript" : "python";
-  const content = resolveReferences(
+    : runsJavaScript(nodeType) ? "javascript" : run ? "document" : "python";
+  const content = nodeCode(
     node.content ?? "",
     {
       widgets: normalizeWidgets(node.metadata?.widgets),
@@ -518,7 +521,7 @@ function generateCells(
       selections: normalizeSelections(node.metadata?.selections),
     },
     language,
-    vegaChart ? VEGA_LITE : undefined,
+    { grammar: vegaChart ? VEGA_LITE : undefined, run, checked: false },
   ).code;
   const outVar = outputVarName(node);
   const heading = markdownCell(nodeHeading(node, inputNodes));

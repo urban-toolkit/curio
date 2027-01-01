@@ -84,15 +84,43 @@ export function asCall(document: string, run: string, checked = true): { code: s
   return { code: `from ${run.slice(0, colon)} import ${name}\n\nreturn ${name}(${given})`, mistake: null };
 }
 
+/** A step into a document: a name in an object, or a place in a list, from 0. */
+export type DocumentStep = string | number;
+
+/** What starts at a place of a document: a name of an object, whose *path* is
+ * the object's, or a value, each with what it says, a value's as JSON reads it. */
+export interface DocumentPlace {
+  kind: "name" | "value";
+  path: DocumentStep[];
+  said: unknown;
+}
+
+/** What starts at *offset* in *document*, or null: nothing does, it is a list
+ * or an object, or the text before it is no JSON. */
+export function placeAt(document: string, offset: number): (DocumentPlace & { kind: "name"; said: string }) | (DocumentPlace & { kind: "value" }) | null {
+  let found: DocumentPlace | null = null;
+  try {
+    asPython(document, (at, place) => {
+      if (at === offset) found = place();
+    });
+  } catch (mistake) {
+    if (!(mistake instanceof Mistake)) throw mistake;
+  }
+  return found;
+}
+
 type Chips = Map<number, CodeReference & { text: string }>;
 
-/** *text*, JSON with chips, as a Python literal laid out as it is. */
-function asPython(text: string): string {
+/** *text*, JSON with chips, as a Python literal laid out as it is. *tell* is
+ * told of each name, and of each value that holds no other, where it starts. */
+function asPython(text: string, tell: (at: number, place: () => DocumentPlace) => void = () => undefined): string {
   const chips: Chips = new Map(findReferences(text).map((ref) => [ref.start, { ...ref, text: text.slice(ref.start, ref.end) }]));
   const starts = [...chips.keys()];
   const out: string[] = [];
-  /** The brackets open, each with the names its object holds so far. */
-  const opened: { bracket: string; names: Set<string> }[] = [];
+  /** The brackets open, each with the names its object holds so far, and the
+   * name or the place in its list of the value read now. */
+  const opened: { bracket: string; names: Set<string>; step: DocumentStep }[] = [];
+  const path = () => opened.map(({ step }) => step);
   let wants = "value";
   let at = 0;
   const afterAValue = () => (opened.length > 0 ? "comma" : "end");
@@ -113,6 +141,8 @@ function asPython(text: string): string {
         const { names } = opened[opened.length - 1];
         if (names.has(said)) throw new Mistake(at, `${JSON.stringify(said)} is there twice`);
         names.add(said);
+        tell(at, () => ({ kind: "name", path: path().slice(0, -1), said }));
+        opened[opened.length - 1].step = said;
         out.push(written);
         wants = "colon";
         at = end;
@@ -131,7 +161,9 @@ function asPython(text: string): string {
     } else if (wants === "comma") {
       if (char === ",") {
         out.push(char);
-        wants = opened[opened.length - 1].bracket === "{" ? "name" : "item";
+        const holder = opened[opened.length - 1];
+        wants = holder.bracket === "{" ? "name" : "item";
+        if (typeof holder.step === "number") holder.step += 1;
         at += 1;
         continue;
       }
@@ -143,14 +175,15 @@ function asPython(text: string): string {
       at = chip.end;
       continue;
     } else if (char === '"') {
-      const { written, end } = stringAt(text, at, chips, starts, false);
+      const { said, written, end } = stringAt(text, at, chips, starts, false);
+      tell(at, () => ({ kind: "value", path: path(), said }));
       out.push(written);
       wants = afterAValue();
       at = end;
       continue;
     } else if ("{[".includes(char)) {
       if (opened.length === MAX_DEPTH) throw new Mistake(at, `it is nested more than ${MAX_DEPTH} deep`);
-      opened.push({ bracket: char, names: new Set() });
+      opened.push({ bracket: char, names: new Set(), step: char === "{" ? "" : 0 });
       out.push(char);
       wants = char === "{" ? "first name" : "first item";
       at += 1;
@@ -163,6 +196,7 @@ function asPython(text: string): string {
           ",:]}".includes(char) ? "a value is missing before this" : "this is no value: a text stands in double quotes",
         );
       }
+      tell(at, () => ({ kind: "value", path: path(), said: JSON.parse(found) }));
       out.push(PYTHON_WORDS[found] ?? found);
       wants = afterAValue();
       at += found.length;

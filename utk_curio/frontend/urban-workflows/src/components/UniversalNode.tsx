@@ -248,7 +248,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   // watch: till then the tab may be an invited editor's. A spec or controls
   // that only such an interface reads have no Play at all.
   const resultOnly = storedResultOnly(data.nodeType, canvasRole(viewerMode, collab));
-  const specOnly = !!adapter.editor && !editorTabs.code;
+  const specOnly = !!adapter.editor && !editorTabs.code && !descriptor.document;
   const asksNothing = resultOnly && (!!descriptor.backendHandler || !adapter.editor || specOnly);
   const disablePlay = playDisabledByTemplate
     || (asksNothing && (specOnly || !surelyWatches(viewerMode, collab, ownedByCurio)));

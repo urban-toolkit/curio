@@ -22,6 +22,8 @@ export const CURIO_FUNCTIONS = "Curio";
 /** The line a function's hover ends with, and its tag's text tooltip. */
 export const FUNCTION_HOW = "Click to insert the call at the cursor";
 export const FUNCTION_HOW_IMPORT = "Click to insert the call at the cursor, with its import when the code lacks it";
+/** That line for the function that takes the node's document, whose call nobody writes. */
+export const FUNCTION_TAKES_DOCUMENT = "It takes this document as the node runs";
 
 /** The groups a node's list makes: each module that offers a function, in
  * the list's order, then Curio's. */

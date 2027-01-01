@@ -17,7 +17,7 @@
  */
 import { inputTableName } from "../../contracts/autkGrammar";
 import type { CodeLanguage, IndexLevels, InputScope, LayerScope } from "./codeReferences";
-import { isReferenceableColumn, isReferenceableLayer } from "./codeReferences";
+import { isReferenceableColumn, isReferenceableLayer, runsAsPython } from "./codeReferences";
 import { namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../inputSlots";
@@ -187,9 +187,9 @@ function levelsOf(table: PreviewTable): IndexLevels {
 
 /**
  * What an editor in *language* shows of its node's inputs (*inputs*, as
- * useInputScope reads them) and of what they hold (*previews*). A Python node
- * holds a DataFrame's index levels as its index, so its tags, chips and
- * previews mark them. A JavaScript node gets them as fields of its rows, and
+ * useInputScope reads them) and of what they hold (*previews*). A Python node,
+ * and a function that takes a document, hold a DataFrame's index levels as its
+ * index, so their tags, chips and previews mark them. A JavaScript node gets them as fields of its rows, and
  * a Vega-Lite or Autark spec reads them as fields, so theirs show each as a
  * column. The same objects for Python; else copies that name no index level.
  */
@@ -198,7 +198,7 @@ export function editorInputs(
     inputs: InputScope[],
     previews: Record<number, InputPreviewState>,
 ): { inputs: InputScope[]; previews: Record<number, InputPreviewState> } {
-    if (language === "python") return { inputs, previews };
+    if (runsAsPython(language)) return { inputs, previews };
     return {
         inputs: inputs.map((input) => {
             const shown = withoutLevels(input);

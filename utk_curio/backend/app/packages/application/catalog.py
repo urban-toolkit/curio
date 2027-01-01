@@ -6,6 +6,7 @@ parse, call and serialize and carry no rules; every function keeps its body.
 
 from __future__ import annotations
 
+import json
 import logging
 
 from utk_curio.backend.app.agents.domain import skills as skill_format
@@ -67,13 +68,15 @@ def _listing_payload(manifest: PackageManifest, folder) -> dict:
 def _with_its_grammars(payload: dict, manifest: PackageManifest, folder) -> dict:
     """*payload* with ``grammars``, for a package that brings some: by id, the
     function that takes a document of each (``run``) and its rules, by which
-    the page's editor suggests and checks. A grammar whose rules cannot be
-    read, which an install refuses, is left without them."""
+    the page's editor suggests and checks, as JSON text, which keeps the order
+    their author gave the names. A grammar whose rules cannot be read, which
+    an install refuses, is left without them."""
     grammars = {}
     for grammar in manifest.grammars.values():
         grammars[grammar.grammar_id] = {"run": grammar.run}
         try:
-            grammars[grammar.grammar_id]["rules"] = packages_grammars.rules(folder, grammar)
+            rules = packages_grammars.rules(folder, grammar)
+            grammars[grammar.grammar_id]["rules"] = json.dumps(rules, ensure_ascii=False, separators=(",", ":"))
         except (packages_grammars.GrammarsError, OSError) as exc:
             log.warning("The editor goes without the rules of %s's grammar %s: %s", folder, grammar.grammar_id, exc)
     return {**payload, "grammars": grammars} if grammars else payload

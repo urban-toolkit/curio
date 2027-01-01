@@ -273,7 +273,7 @@ def classify_node(node_type: str) -> str:
     """Classify a workflow node type string into a test category.
 
     Categories:
-        "code"     – the sandbox runs it: has a Monaco code editor, of its code
+        "code"     : the sandbox runs it: has a Monaco code editor, of its code
                      or of a document a function of its package takes, and a
                      play button
         "grammar"  – has a JSON / grammar editor and a play button

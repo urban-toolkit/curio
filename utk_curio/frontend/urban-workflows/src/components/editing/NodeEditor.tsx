@@ -31,7 +31,7 @@ import { useNodeHeaderSlot } from "./nodeHeaderSlot";
 import { normalizeWidgets, type WidgetDef, type WidgetValue } from "../../utils/widgets/widgetModel";
 import { readsAWidget } from "../../utils/widgets/datasetWidgets";
 import { registerNodeSettingWriter, withWidgetValues } from "../../utils/nodeSettingsWriters";
-import { goesByTabs, isAutarkNodeType, runsJavaScript } from "../../registry/declaredNodes";
+import { documentRunOf, goesByTabs, isAutarkNodeType, runsJavaScript } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import { isEmptySpecBuffer } from "../../utils/starterSpec";
 import {
@@ -44,6 +44,7 @@ import {
     type CodeLanguage,
     type ReferenceScope,
 } from "../../utils/references/codeReferences";
+import { nodeCode } from "../../utils/references/documentCall";
 import { useInputScope } from "../../hook/useInputScope";
 import { editorInputs } from "../../utils/references/inputScope";
 import { useSelectionViews } from "../../hook/useSelectionViews";
@@ -310,11 +311,19 @@ function NodeEditor({
     const views = useSelectionViews(data.nodeId);
     const nodeIdsKey = (Array.isArray(flowNodes) ? flowNodes : []).map((n: any) => n.id).join("\u0000");
     const nodeIds = useMemo(() => new Set(nodeIdsKey ? nodeIdsKey.split("\u0000") : []), [nodeIdsKey]);
-    const widgetLanguage: CodeLanguage = grammar
-        ? "json"
-        : runsJavaScript(nodeType)
-            ? "javascript"
-            : "python";
+    // How the document of its package's grammar that the node holds runs, when
+    // it holds one: as a code node's code does, in the same editor, on its
+    // Grammar tab.
+    const documentRun = documentRunOf(nodeType);
+    const run = documentRun?.run;
+    const codePane = documentRun ? "grammar" : "code";
+    const widgetLanguage: CodeLanguage = documentRun
+        ? "document"
+        : grammar
+            ? "json"
+            : runsJavaScript(nodeType)
+                ? "javascript"
+                : "python";
     // A Vega-Lite chart's spec, the built-in node's or a package template's
     // (registry/vegaLiteNodes): its references write a column's name escaped
     // where Vega-Lite reads a field.
@@ -324,7 +333,7 @@ function NodeEditor({
     // and its selection tags. Input, layer, column and selection tags sit above
     // its code or spec.
     const { inputs: readInputs, emptyInputs, loadColumns, previews: readPreviews, loadPreview, readEvery } = useInputScope(
-        data, isAutarkNodeType(nodeType), code && !grammar && !goesByTabs(nodeType),
+        data, isAutarkNodeType(nodeType), (documentRun !== null || (code && !grammar)) && !goesByTabs(nodeType),
     );
     // A DataFrame's index levels are the next node's index in Python alone:
     // a JavaScript node gets them as fields of its rows, and a spec reads them
@@ -395,8 +404,8 @@ function NodeEditor({
     // Whether the value a widget of the node reads is on its way: a run waits
     // for it (`sendRun`), so it goes by what its inputs hold now.
     const valuesOnTheWay = inputs.some((input) => input.reading);
-    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter, valuesOnTheWay });
-    runScopeRef.current = { scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter, valuesOnTheWay };
+    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, run, editorResolves, choosingStarter, valuesOnTheWay });
+    runScopeRef.current = { scope, emptyInputs, referenceGrammar, run, editorResolves, choosingStarter, valuesOnTheWay };
     // The code last handed to the widgets, its chips unresolved, and what the
     // last resolution came from, so a grammar node's spec can be written again
     // for new scenario labels.
@@ -517,8 +526,8 @@ function NodeEditor({
             // markersDirty has no listener and CodeEditor's interpretCode is
             // never reached: the play spinner spins forever. Resolve here
             // instead, with the same table, so chips work in those nodes too.
-            const { scope: runScope, emptyInputs: waiting, referenceGrammar: runGrammar } = runScopeRef.current;
-            const resolved = resolveReferences(String(code ?? ""), runScope, widgetLanguage, runGrammar);
+            const { scope: runScope, emptyInputs: waiting, referenceGrammar: runGrammar, run: taker } = runScopeRef.current;
+            const resolved = nodeCode(String(code ?? ""), runScope, widgetLanguage, { grammar: runGrammar, run: taker });
             if (waiting.length > 0) resolveError(describeEmptyInputs(waiting, runScope.inputs));
             else if (resolved.problems.length > 0) resolveError(describeReferenceProblems(resolved.problems));
             else sendReplacedCode(resolved.code);
@@ -593,10 +602,10 @@ function NodeEditor({
         contentComponentBypass.current = true;
     }, [contentComponent]);
 
-    // Which package a node needs is said under its code: a run that ends so
-    // shows it, whichever tab it was asked for on.
+    // Which package a node needs is said under its code, or its document that
+    // runs: a run that ends so shows it, whichever tab it was asked for on.
     useEffect(() => {
-        if (output?.code === NEEDS_PACKAGE && code) setActiveTab("code");
+        if (output?.code === NEEDS_PACKAGE && (code || documentRun)) setActiveTab(codePane);
     }, [output]);
 
     useEffect(() => {
@@ -893,9 +902,9 @@ function NodeEditor({
                                     </Tab.Pane>
                                 ) : null}
 
-                                {code ? (
+                                {code || documentRun ? (
                                     <Tab.Pane
-                                        eventKey="code"
+                                        eventKey={codePane}
                                         style={paneStyle}
                                     >
                                         <CodeEditor
@@ -919,9 +928,10 @@ function NodeEditor({
                                             stripInputs={inputs}
                                             onLoadColumns={loadColumns}
                                             widgetLanguage={widgetLanguage}
+                                            documentRun={documentRun}
                                             chipPreviews={chipPreviews}
                                             restoredCode={restoredCode}
-                                            showsEditor={showsEditor("code")}
+                                            showsEditor={showsEditor(codePane)}
                                         />
                                     </Tab.Pane>
                                 ) : null}
@@ -963,6 +973,7 @@ function NodeEditor({
                                                 onValueChange={() => requestAutoRun?.([data.nodeId])}
                                                 language={widgetLanguage}
                                                 grammar={referenceGrammar}
+                                                run={run}
                                                 onResolveError={resolveError}
                                                 inputs={inputs}
                                                 onReadInputs={readEvery}
@@ -976,7 +987,7 @@ function NodeEditor({
                                     </Tab.Pane>
                                 ) : null}
 
-                                {grammar ? (
+                                {grammar && !documentRun ? (
                                     <Tab.Pane
                                         eventKey="grammar"
                                         style={paneStyle}

@@ -47,6 +47,7 @@ import {
   indexLevelRead,
   indexLevelsOf,
   inputName,
+  isJson,
   layerCall,
   menuChoices,
   parseReference,
@@ -495,7 +496,7 @@ function holdingOf(name: string, preview: InputPreview, language: CodeLanguage):
     return {
       body: (
         <>
-          <Line>{language === "json" ? holds : `${holds} Read them in code as ${inWords(names)}.`}</Line>
+          <Line>{isJson(language) ? holds : `${holds} Read them in code as ${inWords(names)}.`}</Line>
           {preview.parts.slice(0, SHOWN_PARTS).map((part, i) =>
             "table" in part ? (
               <Table
@@ -1234,10 +1235,18 @@ export function ChipPreview(props: ChipPreviewProps) {
 /**
  * What a function under the header's Functions is, as its hover shows it, in
  * a chip's preview's look: its name and the module it comes from (Curio's own
- * need no import), its call, the first paragraph of its docstring, and what a
- * click writes.
+ * need no import), its call, the first paragraph of its docstring, and, at its
+ * foot, *how* the node uses it: what a click writes, unless it says otherwise.
  */
-export function FunctionPreview({ fn, module }: { fn: OfferedFunctionPayload; module: string | null }) {
+export function FunctionPreview({
+  fn,
+  module,
+  how = module ? FUNCTION_HOW_IMPORT : FUNCTION_HOW,
+}: {
+  fn: OfferedFunctionPayload;
+  module: string | null;
+  how?: string;
+}) {
   return (
     <div className={styles.preview} style={{ maxHeight: PREVIEW_MAX_HEIGHT }} data-chip-preview="function">
       <Head chip={fn.name} chipClass={styles.chipFunction}>
@@ -1253,7 +1262,7 @@ export function FunctionPreview({ fn, module }: { fn: OfferedFunctionPayload; mo
         ) : null}
       </div>
       <div className={styles.foot} data-preview-foot="true">
-        {module ? FUNCTION_HOW_IMPORT : FUNCTION_HOW}
+        {how}
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import { describeError } from "../../adapters/node/autkRunSettlement";
 import { ReferenceStrip } from "./widgets/WidgetTag";
 import { insertReference, useCodeReferences } from "./widgets/monacoCodeReferences";
 import { useEditorTooltip } from "./useEditorTooltip";
+import { checkJson } from "./documentRules";
 import type { ChipPreviewSource } from "./widgets/chipPreviewSource";
 import type { CodeLanguage, InputScope, ReferenceScope } from "../../utils/references/codeReferences";
 import { NOTEBOOK_SPEC_EDITOR_MAX, useNotebookEditorHeight } from "./useNotebookEditorHeight";
@@ -154,39 +155,7 @@ export default function GrammarEditor({
     runNodeRef.current = () => playNodesUpTo(nodeId);
 
     const handleEditorMount = (editor: any, monaco: Monaco) => {
-        // Vega-Lite specs carry `$schema: "https://.../v6.json"` (~2 MB). Monaco's
-        // built-in JSON support will fetch and validate against that URL on first
-        // tab-switch into the editor, which freezes the main thread while it
-        // resolves the schema graph. Disable URL fetching and clear the schema
-        // list so Monaco only does the cheap structural JSON parse.
-        try {
-            // monaco-editor's core typings stub `languages.json` as
-            // `{ deprecated: true }`; the real declarations ship with the JSON
-            // language contribution, whose .d.ts is an empty `export {}`. The
-            // API exists at runtime once that contribution is loaded, so this
-            // states the one call being made rather than reaching for `any`.
-            const jsonLanguage = monaco.languages.json as unknown as {
-                jsonDefaults: {
-                    setDiagnosticsOptions(options: {
-                        validate?: boolean;
-                        enableSchemaRequest?: boolean;
-                        schemaRequest?: "error" | "warning" | "ignore";
-                        schemas?: unknown[];
-                    }): void;
-                };
-            };
-            jsonLanguage.jsonDefaults.setDiagnosticsOptions({
-                validate: true,
-                enableSchemaRequest: false,
-                // With fetching off, a `$schema` that cannot be loaded is not a
-                // problem with the spec; left unset, Monaco reported it as a
-                // warning squiggle under every valid Vega-Lite URL (#494).
-                schemaRequest: "ignore",
-                schemas: [],
-            });
-        } catch {
-            // Defensive: older Monaco builds without languages.json — no-op.
-        }
+        checkJson(monaco);
         attachEditor(editor);
         setWidgetEditor({ editor, monaco });
         editorHeight.attach(editor, monaco);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 
-import { NodeTemplateId } from "../../registry/types";
+import type { DocumentRun, NodeTemplateId } from "../../registry/types";
 // A JavaScript node runs on the JavaScript interpreter, a package's too: on
 // the Python one the sandbox raises a SyntaxError on its source.
 import { goesByTabs, runsJavaScript, storedResultOnly } from "../../registry/declaredNodes";
@@ -50,6 +50,7 @@ import type { CodeLanguage, InputScope, ReferenceScope } from "../../utils/refer
 import { NOTEBOOK_CODE_EDITOR_MAX, useNotebookEditorHeight } from "./useNotebookEditorHeight";
 import { nodeEditorLook } from "./nodeEditorLook";
 import { NODE_EDITOR_SCROLLING } from "./nodeEditorScrolling";
+import { DOCUMENT_SUGGESTIONS, documentPath, useDocumentRules } from "./documentRules";
 
 /** In a notebook cell the output takes its own height up to this, then scrolls. */
 const NOTEBOOK_OUTPUT_MAX = 320;
@@ -75,6 +76,9 @@ type CodeEditorProps = {
     /** Read an input's columns for its tags. */
     onLoadColumns?: (slot: number) => void;
     widgetLanguage?: CodeLanguage;
+    /** How the node's document runs, when it holds one of its package's
+     *  grammar and no code: its editor is that grammar's (documentRules). */
+    documentRun?: DocumentRun | null;
     /** What its chips' and tags' hovers preview (chipPreviewSource). */
     chipPreviews?: ChipPreviewSource | null;
     /** A run's code put back from the provenance drawer; each new one is
@@ -146,6 +150,7 @@ function CodeEditor({
     stripInputs = NO_INPUTS,
     onLoadColumns,
     widgetLanguage = "python",
+    documentRun = null,
     chipPreviews = null,
     restoredCode = null,
     showsEditor = true,
@@ -158,7 +163,12 @@ function CodeEditor({
     const [execCount, setExecCount] = useState<number>(0);
     // #662: the mounted editor, for the reference tags and chips.
     const [widgetEditor, setWidgetEditor] = useState<{ editor: any; monaco: any } | null>(null);
-    useCodeReferences(widgetEditor?.editor, widgetEditor?.monaco, references, widgetLanguage);
+    useCodeReferences(widgetEditor?.editor, widgetEditor?.monaco, references, widgetLanguage, {
+        hideJsonMarkers: documentRun !== null,
+        rules: documentRun?.rules,
+    });
+    const path = documentRun ? documentPath(data.nodeId) : undefined;
+    useDocumentRules(widgetEditor?.monaco, path, documentRun);
     // Its hovers, Monaco's own being off, in the Curio tooltip.
     useEditorTooltip(widgetEditor?.editor, widgetEditor?.monaco, references, widgetLanguage, chipPreviews);
     // In a notebook cell the editor is as tall as its lines and the output
@@ -226,7 +236,8 @@ function CodeEditor({
 
     // dev/117: a credential-shaped literal in the code gets a hint — never a
     // block. Typing is scanned after a short pause; content that arrives whole
-    // (dataset drop, LLM apply, collab, provenance) is scanned at once.
+    // (dataset drop, LLM apply, collab, provenance) is scanned at once. Not a
+    // document, which can read no saved key as the hint says to.
     const codeLanguage = runsJavaScript(nodeType) ? "javascript" : "python";
     const [credentialFindings, setCredentialFindings] = useState<CredentialFinding[]>([]);
     const [credentialHost, setCredentialHost] = useState<string | null>(null);
@@ -236,7 +247,7 @@ function CodeEditor({
     const monacoRef = useRef<Monaco | null>(null);
     const editorInstanceRef = useRef<any>(null);
     const scanNow = (value: string) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || documentRun) return;
         const found = credentialLiterals(value, codeLanguage);
         setCredentialFindings(found);
         setCredentialHost(found.length ? firstHostInCode(value) : null);
@@ -600,7 +611,9 @@ function CodeEditor({
                 language={widgetLanguage}
                 disabled={readOnly}
                 onInsert={(inner) => insertReference(widgetEditor?.editor, inner)}
-                onInsertFunction={(fn, module) => insertFunctionCall(widgetEditor?.editor, fn, module)}
+                onInsertFunction={documentRun
+                    ? undefined
+                    : (fn, module) => insertFunctionCall(widgetEditor?.editor, fn, module)}
                 onLoadColumns={onLoadColumns}
                 previews={chipPreviews}
             />
@@ -613,8 +626,9 @@ function CodeEditor({
                 {showsEditor ? (
                     <Editor
                         height="100%"
-                        language={codeLanguage}
+                        language={documentRun ? "json" : codeLanguage}
                         theme="vs"
+                        path={path}
                         onChange={handleCodeChange}
                         onMount={handleEditorMount}
                         options={{
@@ -636,6 +650,7 @@ function CodeEditor({
                             // zoom scales it: the Curio tooltip shows it instead
                             // (useEditorTooltip), on a dashboard tile too.
                             hover: { enabled: false },
+                            ...(documentRun ? DOCUMENT_SUGGESTIONS : {}),
                         }}
                     />
                 ) : null}

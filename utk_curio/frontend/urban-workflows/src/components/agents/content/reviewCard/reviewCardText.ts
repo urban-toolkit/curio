@@ -175,25 +175,27 @@ export const MADE_BEFORE_DIRECT_EDITS =
 /**
  * dev/119 (DEC-076): can the sandbox run a node.create's kind? The roster's
  * own flag rides the proposal (`pins.executable`); a part minted before that
- * flag falls back to the installed registry descriptor (`hasCode`); a kind
- * the registry has never seen answers null — the card then says nothing.
+ * flag falls back to the installed registry descriptor (`hasCode`, or a
+ * document that runs); a kind the registry has never seen answers null, and
+ * the card then says nothing.
  */
 export function nodeKindExecutable(pins: AgentProposalPart["pins"] | undefined): boolean | null {
   if (typeof pins?.executable === "boolean") return pins.executable;
   const nodeType = pins?.nodeType;
   if (typeof nodeType !== "string" || !nodeType) return null;
   const descriptor = tryGetNodeDescriptor(nodeType);
-  return descriptor ? Boolean(descriptor.hasCode) : null;
+  return descriptor ? Boolean(descriptor.hasCode || descriptor.document) : null;
 }
 
 /** Whether a node of *nodeType* runs code, as the server's roster derives it
- * (`template_is_executable`): an editable code surface, and no package backend
- * handler, which runs instead. A kind the registry has never seen runs none,
+ * (`template_is_executable`): an editable code surface, or a document that a
+ * function of its package takes, and no package backend handler, which runs
+ * instead. A kind the registry has never seen runs none,
  * as the server's runner takes an unknown kind. The upstream rule holds a node
  * back on one that runs code and holds none (`upstreamWaitOf`). */
 export function nodeRunsCode(nodeType: string): boolean {
   const descriptor = tryGetNodeDescriptor(nodeType);
-  return Boolean(descriptor?.hasCode) && !descriptor?.backendHandler;
+  return Boolean(descriptor?.hasCode || descriptor?.document) && !descriptor?.backendHandler;
 }
 
 /** A node kind as its template names it ("Data Loading"), else its id. */
