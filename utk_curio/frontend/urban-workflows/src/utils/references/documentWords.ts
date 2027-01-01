@@ -65,7 +65,7 @@ function near(word: unknown, words: readonly unknown[]): string {
     const away = distance(low, other.toLowerCase());
     if (away < least) [found, least] = [other, away];
   }
-  if (least > Math.max(1, Math.floor(word.length / 3))) {
+  if (least > Math.floor(word.length / 3)) {
     const starting = texts.filter((other) => other.toLowerCase().startsWith(low));
     found = starting.length === 1 ? starting[0] : undefined;
   }

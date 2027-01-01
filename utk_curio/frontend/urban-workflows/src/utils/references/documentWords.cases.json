@@ -6,6 +6,7 @@
     { "name": "the start of one choice alone", "value": "Kain", "choices": ["Kain-Fritsch", "Tiedtke", "Grell"], "says": "'Kain' is not one of its choices. Did you mean Kain-Fritsch? It takes Kain-Fritsch, Tiedtke, Grell" },
     { "name": "the start of two", "value": "Kain", "choices": ["Kain-Fritsch", "Kain-Fritsch old"], "says": "'Kain' is not one of its choices. It takes Kain-Fritsch, Kain-Fritsch old" },
     { "name": "the nearest of two that are near", "value": "Onion", "choices": ["Union", "Onions"], "says": "'Onion' is not one of its choices. Did you mean Union? It takes Union, Onions" },
+    { "name": "one letter, which is near no other", "value": "b", "choices": ["a", "c"], "says": "'b' is not one of its choices. It takes a, c" },
     { "name": "no word near", "value": "Carrots", "choices": ["Beans", "Maize"], "says": "'Carrots' is not one of its choices. It takes Beans, Maize" },
     { "name": "a text with nothing in it", "value": "", "choices": ["Beans"], "says": "'' is not one of its choices. It takes Beans" },
     { "name": "a number among texts", "value": 3, "choices": ["Beans", "Maize"], "says": "3 is not one of its choices. It takes Beans, Maize" },

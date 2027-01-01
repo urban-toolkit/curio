@@ -1910,6 +1910,34 @@ def test_an_infinite_loop_is_killed_and_the_sandbox_survives(isolated):
     assert following["stderr"] == "", following["stderr"]
 
 
+def test_a_pattern_of_a_grammar_that_runs_for_years_ends_with_its_node(isolated, workspace):
+    """A package's rules can hold a pattern whose search of a short text never
+    ends (``util/documents.py``). The node's own process works through it and
+    nobody else: it ends at the node's deadline, as an endless loop does, and
+    another node runs meanwhile."""
+    import copy
+    import threading
+
+    # Short, to keep the test quick, and longer than a node that returns takes.
+    config = copy.copy(isolated)
+    config.wall_timeout = 15
+    sources = workspace / "sources"
+    sources.mkdir()
+    (sources / "greetings.py").write_text("def greet(document):\n    return len(document)\n", encoding="utf-8")
+    answer = {}
+    code = "    from greetings import greet\n    return greet(checked({'name': '" + "a" * 60 + "!'}))\n"
+    thread = threading.Thread(target=lambda: answer.update(run_isolated(
+        config, code, package_modules={"root": str(sources), "names": ["greetings"]},
+        document_rules={"properties": {"name": {"pattern": "^(a+)+$"}}},
+    )))
+    thread.start()
+    beside = run_isolated(isolated, "    return 1\n")
+    assert beside["stderr"] == "", beside["stderr"]
+    assert thread.is_alive(), f"the pattern ended by itself: {answer}"
+    thread.join(timeout=90)
+    assert "stopped after" in answer["stderr"], answer["stderr"][:300]
+
+
 def test_a_spawned_grandchild_does_not_survive_the_timeout(isolated, workspace):
     """proc.kill() on the child alone would leave this running.
 

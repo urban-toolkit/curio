@@ -177,7 +177,7 @@ def _near(word, words) -> str:
         return ""
     words, low = [other for other in words if isinstance(other, str)], word.lower()
     found = min(words, key=lambda other: _distance(low, other.lower()), default=None)
-    if found is not None and _distance(low, found.lower()) > max(1, len(word) // 3):
+    if found is not None and _distance(low, found.lower()) > len(word) // 3:
         starting = [other for other in words if other.lower().startswith(low)]
         found = starting[0] if len(starting) == 1 else None
     return f" Did you mean {found}?" if found is not None else ""
