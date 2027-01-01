@@ -103,7 +103,8 @@ _CARET_JS = """({ nodeId, after }) => {""" + _EDITOR_JS + """
   return editor.hasTextFocus();
 }"""
 #: The suggestions on screen, from the top: each one's word, what stands beside
-#: it, and whether it is there to be seen, under nothing and cut by nothing.
+#: it, the first font that is in and the line under the word, and whether the
+#: row is there to be seen, under nothing and cut by nothing, with the whole of both.
 _SUGGESTED_JS = """(nodeId) => {""" + _EDITOR_JS + """
   const list = editor && editor.getDomNode().querySelector(".suggest-widget.visible");
   if (!list) return [];
@@ -111,9 +112,13 @@ _SUGGESTED_JS = """(nodeId) => {""" + _EDITOR_JS + """
     .map((row) => ({ row, box: row.getBoundingClientRect() }))
     .sort((a, b) => a.box.top - b.box.top)
     .map(({ row, box }) => {
-      const words = (name) => (row.querySelector(name)?.textContent || "").trim();
+      const [word, means] = [row.querySelector(".label-name"), row.querySelector(".details-label")];
       const ends = [box.left + 4, box.right - 12].map((x) => document.elementFromPoint(x, box.top + box.height / 2));
-      return { word: words(".label-name"), means: words(".details-label"), seen: ends.every((el) => el && row.contains(el)) };
+      const whole = [word.closest(".left"), means].every((part) => part.scrollWidth <= part.clientWidth);
+      return {
+        word: word.textContent.trim(), means: means.textContent.trim(), seen: whole && ends.every((el) => el && row.contains(el)),
+        font: getComputedStyle(means).fontFamily.split(",")[0].replace(/["']/g, ""), line: getComputedStyle(word).textDecorationLine,
+      };
     });
 }"""
 #: What the editor marks: each mark's message, the text under it, and its severity (8 is an error).
@@ -234,6 +239,7 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     _type_at(page, GARDEN, '"south", "crop": ', '"')
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
+    assert {(row["font"], row["line"]) for row in shown} == {("Rubik", "none")}
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
@@ -298,7 +304,7 @@ def test_a_visitor_picks_another_season_on_the_dashboard(garden, app_frontend, c
         visitor.opens(hosted, project)
         visitor.waits_for("the saved table", lambda: _a_cell_reads(visitor.page, "spring"))
         tile = node_locator(visitor.page, GARDEN)
-        season = tile.get_by_label("Season", exact=True)
+        season = tile.locator("[data-node-controls]").get_by_label("Season", exact=True)
         visitor.waits_for("the node's Season on its tile", lambda: expect(season).to_be_enabled(timeout=10000))
         expect(tile.locator(".monaco-editor")).to_have_count(0)
         season.select_option("fall")
