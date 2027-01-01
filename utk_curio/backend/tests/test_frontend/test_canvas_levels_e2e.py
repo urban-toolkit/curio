@@ -9,7 +9,9 @@ gestures is checked here:
    its name over its card and nothing over the chart. One that stands close under
    another has its name on a line between the two, which reaches neither chart. A
    name is whole where the canvas beside its card is free, and lies over no node.
-   A folded node keeps its icon, as large.
+   A note shows whole lines alone, and one too small for its text its heading,
+   which goes on over the free canvas as a chart's name does. A folded node keeps
+   its icon, as large.
 2. The name over a chart is the node's: a click selects it, a drag moves it, a
    right-click opens its menu and a double-click zooms onto it.
 3. A wheel past 50% while somebody types keeps their editor, what they typed and
@@ -60,6 +62,8 @@ LOADER, CODE, CHART, NOTE, FOLDED = "levels-loader", "levels-code", "levels-char
 BELOW = "levels-chart-below"
 #: A chart 1000 px wide, whose name is longer than a name goes past a card, and what it is besides.
 WIDE, WIDE_NAME = "levels-chart-wide", "How much shade each hour of the day has"
+#: A note too small for its text far out, with nothing to its right.
+SMALL, SMALL_NAME = "levels-note-small", "1. A park at lunchtime"
 #: Where a card's own strip ends, over its chart: its padding, its header and the gap under it.
 STRIP = 42
 #: A card's box in the canvas's own px, and the gap between two.
@@ -84,12 +88,16 @@ def _dataflow() -> dict:
         _node(CODE, "curio.builtin/python-computation", "Only the mornings", (STEP, 0), "return input_0[input_0.hour < 12]\n"),
         _node(CHART, "curio.builtin/vis-vega", "Shade by hour", (2 * STEP, 0), BARS),
         _node(BELOW, "curio.builtin/vis-vega", "The same hours", (2 * STEP, HEIGHT + 80), BARS),
-        _node(NOTE, "curio.builtin/note", "Why mornings", (0, 450), "- The park closes at noon."),
+        _node(NOTE, "curio.builtin/note", "Why mornings", (0, 450),
+              "- The park closes at noon.\n- Its east side lies in the shade of the towers until ten.\n"
+              "- The benches stand along its north path.\n- The lunch stands open at eleven."),
+        _node(SMALL, "curio.builtin/note", SMALL_NAME, (3 * STEP, 450), "How much sun its benches get at noon."),
         {**_node(FOLDED, "curio.builtin/python-computation", "Folded away", (STEP, 450), "return [1]\n"), "minimized": True},
         _node(WIDE, "curio.builtin/vis-vega", WIDE_NAME, (STEP, 900), BARS),
     ]
     for node in nodes:
         node.update(width=1000 if node["id"] == WIDE else WIDTH, height=HEIGHT)
+    next(node for node in nodes if node["id"] == SMALL).update(width=420, height=180)
     return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), *(_edge(CODE, chart) for chart in (CHART, BELOW, WIDE))])
 
 
@@ -185,6 +193,27 @@ def _name_between_two_charts(page, zoom: float) -> None:
     assert lower["whole"] and lower["over"] == [], f"at {zoom:.0%} {lower}"
 
 
+# The lines of node *id*'s summary of which a part shows and a part is cut away: each line's text runs, and how much of them shows.
+_CUT_LINES_JS = """(id) => {
+    const root = document.querySelector(`.react-flow__node[data-id="${id}"] [data-curio-node-summary]`);
+    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), cut = [];
+    while (texts.nextNode()) {
+        const text = texts.currentNode, range = document.createRange();
+        range.selectNodeContents(text);
+        for (const line of range.getClientRects()) {
+            let [top, bottom] = [line.top, line.bottom];
+            for (let el = text.parentElement; el; el = el === root ? null : el.parentElement) {
+                if (getComputedStyle(el).overflowY === 'visible') continue;
+                const box = el.getBoundingClientRect();
+                [top, bottom] = [Math.max(top, box.top), Math.min(bottom, box.bottom)];
+            }
+            const shows = bottom - top;
+            if (shows > 1.5 && shows < line.height - 1.5) cut.push([text.textContent.trim(), shows, line.height]);
+        }
+    }
+    return cut;
+}"""
+
 # How wide a folded node's icon is on screen.
 _CHIP_ICON_JS = """(id) =>
     document.querySelector(`.react-flow__node[data-id="${id}"] .curio-node-chip [data-curio-node-icon]`).getBoundingClientRect().width"""
@@ -239,6 +268,12 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
         assert shown["icon"] and shown["name"] == name and abs(shown["text"] - TEXT_PX) < 0.6, shown
         assert shown["plays"] == [] and shown["status"] is None and shown["facts"] == [], shown
         assert shown["whole"] and shown["over"] == [], shown
+    # A card of 67 by 29 px: a note's heading alone, on a line that goes on past it.
+    small = _shown(page, SMALL)
+    (left, top, right, bottom), stand = small["card"], small["stand"]
+    assert small["name"] == SMALL_NAME and small["whole"] and small["over"] == [], small
+    assert abs(small["text"] - TEXT_PX) < 0.6 and stand[2] > right + 20, small
+    assert stand[0] >= left - 1 and stand[1] >= top - 1 and stand[3] <= bottom + 1, small
     _name_between_two_charts(page, 0.16)
     assert page.evaluate(_TOP_DOT_UNDER_JS, BELOW), "the dot on the lower chart's top edge is drawn over its name"
     assert 20 <= page.evaluate(_CHIP_ICON_JS, FOLDED) <= 24
@@ -254,6 +289,13 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     code = _shown(page, CODE)
     assert code["icon"] and code["whole"] and code["name"] == "Only the mornings", code
     assert abs(code["text"] - TEXT_PX) < 0.6, code
+
+    # No line of a note is cut through, whatever its card has room for.
+    cut = {}
+    for zoom in (0.1, 0.13, 0.16, 0.2, 0.25, 0.3, 0.35, 0.42):
+        _at(page, zoom)
+        cut.update({(zoom, node_id): lines for node_id in (NOTE, SMALL) if (lines := page.evaluate(_CUT_LINES_JS, node_id))})
+    assert not cut, cut
 
     # Nearer, everything has room: what the node gives, and how its run went.
     _at(page, 0.48)
@@ -374,12 +416,12 @@ def test_far_out_a_name_can_be_typed_and_no_corner_resizes_a_chart(
     _enter(page, app_frontend, current_server, "levels_far_rename")
     run_all_and_wait(page)
     wait_for_node_done(page, CHART, node_type="vis-vega")
-    # A card of 42 by 28 px: its icon alone, or its name over it.
-    for node_id, name in ((CODE, "Mornings"), (CHART, "Shade")):
+    # A card of 42 by 28 px: its icon alone, or its name over it; and a note of 34 by 14 px.
+    for node_id, name in ((CODE, "Mornings"), (CHART, "Shade"), (SMALL, "1. Noon")):
         _at(page, 0.08, node_id)
         left, top, right, _bottom = _shown(page, node_id)["card"]
         # Its card's top edge, or the name over it.
-        at = ((left + right) / 2, top + 3) if node_id == CODE else ((left + right) / 2, _shown(page, node_id)["stand"][3] - 6)
+        at = ((left + right) / 2, _shown(page, node_id)["stand"][3] - 6) if node_id == CHART else ((left + right) / 2, top + 3)
         page.mouse.click(*at, button="right")
         node_menu(page).get_by_role("menuitem", name="Rename", exact=True).click()
         field = page.get_by_role("textbox", name="Node title")

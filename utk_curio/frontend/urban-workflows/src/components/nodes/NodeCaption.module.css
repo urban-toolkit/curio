@@ -1,24 +1,30 @@
 /* The name of a chart, a map or images while the canvas is zoomed out, in free
    room alone (NodeCaption). 1em is 11 px on screen at any zoom, as in a
    summary (NodeSummary.module.css). */
-.over,
-.line {
-  /* Each set on the element, in the canvas's px (Place). */
-  --curio-caption-over: 0px;
+
+/* How wide a name can be: as its card at least. Past it, where the canvas is free
+   (roomBeside), up to 26em, and to 7em past the right-most node: a fit of the whole
+   canvas leaves as much there. A small note's is so too (NoteSummary). */
+.beside {
+  /* Each set on the element, in the canvas's px. */
   --curio-caption-wide: 0px;
   --curio-caption-card: 0px;
   --curio-caption-edge: 0px;
-  --curio-caption-lift: 0px;
-  position: absolute;
-  left: 0;
-  box-sizing: border-box;
   width: max-content;
-  /* As wide as its card at least. Past it, where the canvas is free, up to 26em, and
-     to 7em past the right-most node: a fit of the whole canvas leaves as much there. */
   max-width: min(
     var(--curio-caption-wide),
     max(var(--curio-caption-card), min(26em, var(--curio-caption-edge) + 7em))
   );
+}
+
+.over,
+.line {
+  /* Each set on the element, in the canvas's px (Place). */
+  --curio-caption-over: 0px;
+  --curio-caption-lift: 0px;
+  position: absolute;
+  left: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   font-family: var(--curio-font-family);

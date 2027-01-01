@@ -446,8 +446,8 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
     0 0 0 calc(4.5px / var(--curio-zoom)) var(--curio-node-accent) !important;
 }
 
-/* A picture's name stands over its card (NodeCaption), and a name's field has its
-   width though the card is a small one. */
+/* A picture's name stands over its card (NodeCaption), a small note's goes on past
+   its own, and a name's field has its width though the card is a small one. */
 .curio-node-card:has(> [data-curio-caption-of]),
 [data-curio-far] .curio-node-card:has([data-curio-node-summary] input) {
   overflow: visible;

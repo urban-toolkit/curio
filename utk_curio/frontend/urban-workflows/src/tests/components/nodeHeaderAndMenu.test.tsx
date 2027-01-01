@@ -818,6 +818,42 @@ describe("zoomed out", () => {
     expect(summary()).toBeNull();
   });
 
+  // A node to the right of this one, at *x* and *y*; this one's card ends at 525, and starts at 1000.
+  const beside = (x: number, y: number, more = {}) => ({
+    id: "n3", position: { x, y }, width: 525, height: 350, data: {}, ...more,
+  });
+  const CHART = { data: { nodeType: HEAT } };
+
+  describe("a note", () => {
+    const note = () => document.querySelector<HTMLElement>("[data-curio-node-summary]")!;
+    const drawNote = () => {
+      draw({ nodeType: NOTE, title: "1. A park", code: "The sun of one day." }, { disablePlay: true });
+      zoom(0.3);
+    };
+
+    test.each([[0.45, "10"], [0.16, "3"]])("at %d has as many whole lines as its card holds, and keeps to it", (at, lines) => {
+      canvas = { around: [], zoom: at };
+      drawNote();
+      expect(note().style.getPropertyValue("--curio-note-lines")).toBe(lines);
+      expect(note()).not.toHaveAttribute("data-curio-caption-of");
+    });
+
+    test.each([
+      ["nothing beside it", [], [], 100000],
+      ["a node beside it", [beside(700, 1000)], [], 684],
+      ["a chart lower down, whose name can stand beside it", [beside(700, 1400, CHART)], [], 684],
+      ["a node lower down, which no name stands over", [beside(700, 1400)], [], 100000],
+      ["the header of a scenario, too small to be drawn", [], [{ x: 900, y: 1100, width: 195, height: 20 }], 100000],
+    ])("too small for its text, with %s, its heading goes on over the free canvas", (_what, around, headers, wide) => {
+      canvas = { around, headers, zoom: 0.1 };
+      drawNote();
+      expect(note().style.getPropertyValue("--curio-note-lines")).toBe("1");
+      expect(note()).toHaveAttribute("data-curio-caption-of", "n1");
+      expect(note().style.getPropertyValue("--curio-caption-wide")).toBe(`${wide}px`);
+      expect(note().querySelector("[data-curio-summary-name]")).toHaveTextContent("1. A park");
+    });
+  });
+
   describe("the name of a chart, a map or images", () => {
     const caption = () => document.querySelector<HTMLElement>("[data-curio-caption-of]");
     const name = () => caption()!.querySelector("[data-curio-summary-name]")!;
@@ -873,17 +909,14 @@ describe("zoomed out", () => {
       expect(caption()!.querySelectorAll("[data-curio-summary-icon], [data-curio-summary-type]")).toHaveLength(place === "over" ? 2 : 0);
     });
 
-    // A node to its right, at *x* and *y*; its own card ends at 525 and starts at 1000.
-    const beside = (x: number, y: number, more = {}) => ({
-      id: "n3", position: { x, y }, width: 525, height: 350, data: {}, ...more,
-    });
     test.each([
       ["nothing beside it", 0.3, [], 100000],
       ["a node beside it", 0.3, [beside(700, 1000)], 684],
       ["two beside it", 0.3, [beside(1500, 1000, { id: "n4" }), beside(700, 1000)], 684],
       ["one that touches its card", 0.3, [beside(530, 1000)], 525],
-      ["one lower down, whose own name can stand as high", 0.3, [beside(700, 1080)], 684],
-      ["one well under it", 0.3, [beside(700, 1400)], 100000],
+      ["a chart lower down, whose own name can stand as high", 0.3, [beside(700, 1080, CHART)], 684],
+      ["a node lower down, which no name stands over", 0.3, [beside(700, 1080)], 100000],
+      ["a chart well under it", 0.3, [beside(700, 1400, CHART)], 100000],
       ["one well over it", 0.3, [beside(700, 400)], 100000],
       ["one that is hidden", 0.3, [beside(700, 1000, { hidden: true })], 100000],
       ["one beside its line", 0.16, [above(80), beside(700, 1000)], 684],

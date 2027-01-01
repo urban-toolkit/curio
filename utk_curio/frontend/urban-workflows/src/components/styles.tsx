@@ -1048,7 +1048,7 @@ export const NodeContainer = ({
                         {held ? null : inPicture ? (
                             <NodeCaption {...standIn} nodeId={nodeId} />
                         ) : isNoteType(data.nodeType) ? (
-                            <NoteSummary {...standIn} data={data} />
+                            <NoteSummary {...standIn} nodeId={nodeId} data={data} />
                         ) : (
                             <NodeSummary
                                 {...standIn}
