@@ -1104,6 +1104,37 @@ class TestNodeBuilderPackages:
         procedure = _section(builtin.read_prompt_text(self.COORD, "instruction"), "## Procedure")
         assert "node type ladder" in procedure
 
+    def test_a_package_the_user_asks_for_outright_is_written(self):
+        # One request skips the ladder, and it is asked for in so many words:
+        # a package of the user's own, or their own node or code as one.
+        # Whoever wants a node still gets a template, or a package to add.
+        from utk_curio.backend.app.agents.application.turns.delegates import _build_request_contract
+
+        text = _holds(self.COORD)
+        rule = _section(text, "## Reuse first").split("\n### ", 1)[0]
+        assert ("with one exception: a user who asks for a package of their own, or for their own node or code as a "
+                "package, gets it written (rung 3), though a listed template runs the same code") in rule
+        assert ("Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it "
+                "takes the ladder.") in rule
+        two, three = _section(text, "### The node type ladder").split("\n2. ", 1)[1].split("\n3. ", 1)
+        assert "only when NO listed template can adequately hold the task" in two
+        assert "only when neither list offers a usable template, or the user asked for a package of their own" in three
+        # The writing mode sees nothing of the chat but what it is handed.
+        assert '"packageIntent" says so and names the template that comes closest' in three
+        assert "the inputs hold their code whole" in three
+        opening = builtin.read_prompt_text(self.COORD, "instruction").split("\n## ", 1)[0]
+        assert ("A user who asks for a package of their own, or for their own node or code as a package, gets one "
+                "written.") in opening
+        for capability in ("package.build", "package.extend", "node.kind.author"):
+            held = _holds(self.COORD, capability)
+            assert 'and "packageIntent" does not say that the user asked for a package of their own' in held, capability
+            assert ('unless "packageIntent" says that the user asked for a package of their own: that one you write, '
+                    "though a template already runs the same code") in held, capability
+        contract = _build_request_contract()
+        assert ("and inputs.packageIntent does not say that the user asked for a package of their own, author NOTHING"
+                ) in contract["insteadOfAuthoring"]
+        assert "the justification then says they asked, and names the template that comes closest" in contract["rules"][0]
+
     def test_the_writing_mode_justifies_each_node_type_it_adds(self):
         # The delegate writes the draft, so it is taught the justification
         # and the label rule both in its prompt and in the build-request
