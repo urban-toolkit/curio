@@ -38,7 +38,7 @@ shown of a run, in the shapes ``skill_eval_worker.py`` writes them: ``reply``
 ``changes`` (``outputs/changes.json``: ``changed``, ``cards`` and
 ``awaiting_review``) and ``calls`` (``outputs/calls.json``). One whose reply
 offers a candidates card also holds ``candidates``, its rows
-(``outputs/candidates.json``), which the checks read and no grader is shown.
+(``outputs/candidates.json``), which the checks and the grader read.
 :func:`write_outputs` writes them as a run folder holds them, so
 ``checks.RunRecord.of`` reads an answer as it reads a run.
 

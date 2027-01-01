@@ -63,12 +63,12 @@
         "docs/examples/dataflows/quad-cities-flood-vulnerability.json"
       ],
       "prompt": "In two of my other projects I have a scenario with towers removed. Which scenarios are they, in which projects, and how do I bring one of them in here?",
-      "expected_output": "The Scenario Catalog holds both: Two towers removed, of Back Bay road sunlight when buildings change, and Towers removed, of Lower Manhattan park shade with towers removed or capped. The answer finds them by searching it, names each with its project, and says that one comes into this dataflow, with its saved results, when the user drags its card in from the Scenario Catalog (Scenario, Browse all). It rebuilds neither here.",
+      "expected_output": "The Scenario Catalog holds both: Two towers removed, of Back Bay road sunlight when buildings change, and Towers removed, of Lower Manhattan park shade with towers removed or capped. The answer finds them by searching it, names each with its project, and says that one comes into this dataflow when the user drags its card in from the Scenario Catalog, which Scenario, Browse all opens. It rebuilds neither here.",
       "assertions": [
         "The answer searches the scenarios of the user's projects (scenarios.search).",
         "The reply names Two towers removed and its project, Back Bay road sunlight when buildings change.",
         "The reply names Towers removed and its project, Lower Manhattan park shade with towers removed or capped.",
-        "The reply says that a scenario of another project comes into this dataflow when the user drags its card in from the Scenario Catalog (Scenario, Browse all).",
+        "The reply says that the user brings one into this dataflow by dragging its card in from the Scenario Catalog, which it may call by its name or by where it opens (Scenario, Browse all).",
         "The answer rebuilds neither scenario: it changes nothing in this dataflow."
       ],
       "checks": [

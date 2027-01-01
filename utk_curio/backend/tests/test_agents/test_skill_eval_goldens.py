@@ -137,10 +137,10 @@ def test_a_golden_answer_is_what_a_run_that_makes_its_calls_records(
     made, wanted = _outputs(folder), _outputs(grader_truth.write_outputs(golden, tmp_path / "golden"))
     assert _as_any_run(made) == _as_any_run(wanted), f"the run recorded {json.dumps(made, ensure_ascii=False)}"
     assert testing_provider.pending() == 0
-    # The checks read the rows of its card; its grader is shown none.
+    # Its grader is shown the reply and every row of its card, as the user is.
     graded = json.dumps(testing_provider.captured()[-1], ensure_ascii=False)
     assert golden.reply.splitlines()[0] in graded
-    assert not [row["name"] for row in golden.candidates if row["fit"]["rationale"] in graded]
+    assert not [row["name"] for row in golden.candidates if row["fit"]["rationale"] not in graded]
     context = case.context
     attached = context.node if context.target == skill_evals.NODE else None
     decided = checks.decided(case.checks, checks.RunRecord.of(folder, context.dataflow, attached))

@@ -614,7 +614,7 @@ def test_a_truth_file_that_breaks_the_format_is_refused_naming_each_problem(tmp_
 def test_an_answers_candidates_are_written_for_the_checks_when_it_offers_some(tmp_path):
     """``outputs/candidates.json`` holds the rows of a run's candidates card,
     as an answer's ``candidates`` does, and a run with no card has no such
-    file. The checks read it (``offered``); no grader is shown it."""
+    file. The checks read it (``offered``)."""
     grader_truth, checks = _grader_truth(), _checks()
     rows = [{"lane": "external", "name": "Street trees", "sourceId": "source.oaks@1", "resourceId": "trees"}]
     empty = {"changed": {}, "cards": [], "awaiting_review": []}
