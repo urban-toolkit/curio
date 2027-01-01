@@ -174,6 +174,7 @@ export function descriptorToTemplateDraft(
     sourceCode: code,
     // A copy of a node that loads a dataset loads it too (`loadsData`).
     ...(desc.loadsDataset ? { loadsDataset: true } : {}),
+    ...(desc.dataIconRefs ? { dataIconRefs: desc.dataIconRefs } : {}),
     ...(desc.opensOnControls ? { opensOnControls: true } : {}),
     ...(desc.iconRef ? { iconRef: desc.iconRef } : {}),
   };
@@ -358,6 +359,7 @@ function packageTemplatePayloadToTemplateDraft(template: PackageTemplatePayload,
     // #662: a Save As keeps the widgets the existing template declares.
     ...(normalizeWidgets(template.widgets).length > 0 ? { widgets: normalizeWidgets(template.widgets) } : {}),
     ...(template.loadsDataset ? { loadsDataset: true } : {}),
+    ...(template.dataIconRefs ? { dataIconRefs: template.dataIconRefs } : {}),
     ...(template.opensOnControls ? { opensOnControls: true } : {}),
   };
 }

@@ -305,7 +305,8 @@ test.each([
   const { data } = await openTheMap({ data: [STREETS], ...draws("streets") }, opened);
 
   expect(grammarRuns).toHaveLength(1);
-  expect(data.output).toEqual({ ...OPENED, runKey: key(data.code) });
+  // It shows what it opened with again a moment after its drawing ends.
+  await waitFor(() => expect(data.output).toEqual({ ...OPENED, runKey: key(data.code) }));
   expect(data.executedCode).toBe(key(data.code));
 });
 

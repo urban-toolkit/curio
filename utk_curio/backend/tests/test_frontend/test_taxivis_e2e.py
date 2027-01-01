@@ -339,15 +339,20 @@ class TestTaxiVis:
         page, edit = workflow_page, node_locator(workflow_page, EDITOR)
 
         def open_layer(action: str, layer: str) -> None:
-            frame_nodes(page, [EDITOR, QUERY_MAP])
+            frame_nodes(page, [EDITOR])
             dismiss_toasts(page)
             _open_layer(page, EDITOR, action, layer)
 
-        def click(corner: tuple[float, float]) -> None:
-            at = page.evaluate(_SCREEN_AT_JS, {"id": QUERY_MAP, "xy": list(corner), "by": [0, 0]})
-            assert at, f"the map shows no {corner}"
-            page.mouse.click(at["x"], at["y"])
-            page.wait_for_timeout(250)
+        def click(*corners: tuple[float, float]) -> None:
+            """Click the map at each corner, then go back to the Map Editor. A window that holds both shows them under 50%,
+            where the Map Editor is a summary."""
+            frame_nodes(page, [QUERY_MAP])
+            for corner in corners:
+                at = page.evaluate(_SCREEN_AT_JS, {"id": QUERY_MAP, "xy": list(corner), "by": [0, 0]})
+                assert at, f"the map shows no {corner}"
+                page.mouse.click(at["x"], at["y"])
+                page.wait_for_timeout(250)
+            frame_nodes(page, [EDITOR])
 
         # Chelsea moves into one of the four groups. The form offers their names, and nothing else.
         open_layer("edit", "places")
@@ -362,8 +367,7 @@ class TestTaxiVis:
 
         def draw(layer: str, corners: list[tuple[float, float]], query: str = "") -> None:
             open_layer("add", layer)
-            for corner in corners:
-                click(corner)
+            click(*corners)
             edit.get_by_test_id("interaction-finish").click()
             form = edit.get_by_test_id("interaction-property-form")
             form.wait_for(state="visible", timeout=15000)

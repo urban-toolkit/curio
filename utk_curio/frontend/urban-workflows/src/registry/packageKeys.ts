@@ -15,9 +15,9 @@
  * The pre-installed package every Curio ships with.
  *
  * Lives here rather than in ``packagesClient`` because the rules that key off
- * it -- "always in the palette regardless of the project lockfile", "no PACKAGE
- * pill" -- are read by modules ``packagesClient`` imports, which cannot import
- * it back. This module has no imports of its own, so it is safe from anywhere.
+ * it -- "always in the palette regardless of the project lockfile", "a node of
+ * its own is named by its category" -- are read by modules ``packagesClient``
+ * imports, which cannot import it back. This module has no imports of its own, so it is safe from anywhere.
  */
 export const BUILTIN_PACKAGE_ID = 'curio.builtin';
 

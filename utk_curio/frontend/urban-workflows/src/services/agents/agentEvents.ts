@@ -83,7 +83,7 @@ export type AgentCanvasMutation = AgentCanvasMutationBody & { landed?: boolean; 
 
 type AgentCanvasMutationBody =
   | {
-      /** The dashboard's tiles, as the pin in a node's header and the
+      /** The dashboard's tiles, as a node's menu and the
        * dashboard's Save layout change them. */
       kind: "dashboard-pins-applied";
       tiles: AgentDashboardTile[];

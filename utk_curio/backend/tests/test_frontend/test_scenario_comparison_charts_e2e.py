@@ -72,6 +72,7 @@ from .utils import (
     run_all_and_wait,
     sandbox_base_url,
     save_node_closeup,
+    settled_viewport,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
 )
@@ -307,6 +308,21 @@ def _with_dots(spec: dict) -> dict:
     return spec
 
 
+# The names over charts on a canvas zoomed out, the scenarios' headers that show, and each pair whose boxes meet.
+_NAMES_THAT_MEET_A_HEADER_JS = """() => {
+    const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
+    const shown = (el) => getComputedStyle(el).visibility === 'visible' && el.getClientRects().length > 0;
+    const names = [...document.querySelectorAll('[data-curio-caption-of] :is([data-curio-summary-icon], [data-curio-summary-name])')].filter(shown);
+    const headers = [...document.querySelectorAll('[data-scenario-header], [data-shared-header]')].filter(shown);
+    const meet = [];
+    for (const name of names) for (const header of headers) {
+        const [l, t, r, b] = box(name), [l2, t2, r2, b2] = box(header);
+        if (l < r2 && r > l2 && t < b2 && b > t2) meet.push([name.textContent, header.textContent]);
+    }
+    return {names: names.filter((el) => el.textContent).length, headers: headers.length, meet};
+}"""
+
+
 def test_the_nine_charts_draw_their_scenarios_with_no_network(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
@@ -394,6 +410,15 @@ def test_the_nine_charts_draw_their_scenarios_with_no_network(
     # The nine charts show whole in their nodes, axes and legends included
     # (#1097). The dots, which this test adds, are not the dataflow's.
     assert_vega_charts_fit(page, DATAFLOW.name, [chart["id"] for _dataset_id, chart in rows], every=False)
+    # Zoomed out, each chart keeps its name, which meets no scenario's header:
+    # those are drawn over the nodes, and most charts have one over their corner.
+    for zoom in (0.32, 0.2):
+        page.evaluate("(zoom) => window.__curio_reactFlow.setCenter(3400, 2600, {zoom, duration: 0})", zoom)
+        settled_viewport(page)
+        page.wait_for_timeout(200)
+        found = page.evaluate(_NAMES_THAT_MEET_A_HEADER_JS)
+        assert found["names"] == len(rows) + 1 and (found["headers"] > 0) == (zoom > 0.25), (zoom, found)
+        assert found["meet"] == [], (zoom, found)
 
     # 4. One scenario of each chart recolored: each chart draws the new color
     # through its chips, and draws it with no run. The stacked bars and the

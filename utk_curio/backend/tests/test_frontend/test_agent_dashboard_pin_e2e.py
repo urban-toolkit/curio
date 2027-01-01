@@ -25,6 +25,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    NODE_PINNED,
     api_json,
     assert_vega_canvas_rendered,
     node_locator,
@@ -59,8 +60,6 @@ CHART_SPEC = json.dumps({
         "y": {"field": "count", "type": "quantitative"},
     },
 }, indent=2)
-#: A pinned node's header offers to unpin it.
-PINNED = '[data-tooltip="Unpin from dashboard"]'
 
 
 def _node(node_id: str, node_type: str, x: int, content: str = "") -> dict:
@@ -200,7 +199,7 @@ def test_the_view_analyst_pins_a_chart_a_second_tab_shows_it_and_the_dashboard_d
     wait_for_node_done(owner, CHART, node_type="vis-vega", timeout_ms=180000)
     assert_vega_canvas_rendered(owner, CHART, timeout=60000)
     for page in (owner, editor):
-        expect(node_locator(page, CHART).locator(PINNED)).to_have_count(0)
+        expect(node_locator(page, CHART).locator(NODE_PINNED)).to_have_count(0)
     assert dataflow.saved()["outputs"] == [], "an output was saved before anything was pinned"
 
     # Ana asks in the View Analyst's chat; its scripted model pins the chart.
@@ -219,8 +218,8 @@ def test_the_view_analyst_pins_a_chart_a_second_tab_shows_it_and_the_dashboard_d
     expect(panel.get_by_text("The chart is on the dashboard.")).to_be_visible(timeout=30000)
 
     # Ben's tab shows the chart pinned, and so does Ana's.
-    expect(node_locator(editor, CHART).locator(PINNED)).to_have_count(1, timeout=30000)
-    expect(node_locator(owner, CHART).locator(PINNED)).to_have_count(1, timeout=30000)
+    expect(node_locator(editor, CHART).locator(NODE_PINNED)).to_have_count(1, timeout=30000)
+    expect(node_locator(owner, CHART).locator(NODE_PINNED)).to_have_count(1, timeout=30000)
     _wait_until(
         lambda: next(n for n in dataflow.saved()["spec"]["dataflow"]["nodes"] if n["id"] == CHART)
         .get("dashboardPinned") is True,

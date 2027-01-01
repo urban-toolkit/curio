@@ -535,10 +535,14 @@ export function normalizeWidgets(raw: unknown): WidgetDef[] {
  *
  * `playNodesUpTo` compares this with the key recorded when the node last
  * succeeded, so a node whose widget value changed runs again. Without widgets
- * the key is the code itself, as it was before widgets were saved.
+ * the key is the code itself, as it was before widgets were saved. Its line ends
+ * are read as one kind: Python and JavaScript read them so, and an editor writes
+ * its own over a file's, which would leave a node nobody edited out of date.
+ * A node with no code at all, as a map nobody has written, has none here either.
  */
 export function nodeRunKey(code: string, widgets?: unknown): string {
   const list = normalizeWidgets(widgets);
-  if (list.length === 0) return code;
-  return code + "\u0000" + JSON.stringify(list.map((w) => [w.name, effectiveValue(w)]));
+  const lines = code?.replace(/\r\n?/g, "\n");
+  if (list.length === 0) return lines;
+  return lines + "\u0000" + JSON.stringify(list.map((w) => [w.name, effectiveValue(w)]));
 }

@@ -13,7 +13,9 @@ import { ReactFlowProvider, useStoreApi } from "reactflow";
 jest.mock("../../providers/FlowProvider", () => ({ useFlowContext: () => ({}) }));
 jest.mock("../../components/scenarios/useScenarioActions", () => ({ useScenarioActions: () => ({}) }));
 
-import { ScenarioLayers, boxLayout, groupBoxLayout, scenarioLayersExtent } from "../../components/scenarios/ScenarioLayers";
+import { ScenarioLayers, boxLayout, groupBoxLayout, scenarioHeaders, scenarioLayersExtent } from "../../components/scenarios/ScenarioLayers";
+import { scenarioHeadersOf } from "../../components/scenarios/scenarioHeaders";
+import { CanvasLevelContext, createCanvasLevel } from "../../providers/flow/canvasLevel";
 import type { ScenarioBox, ScenarioCanvasView, SharedGroup } from "../../utils/scenarios/scenarioCanvasView";
 
 const scenario = { id: "tall", name: "Twice as tall", color: "#e86a3c", nodes: ["a", "map"], collapsed: true };
@@ -329,5 +331,65 @@ describe("what the layers draw beside the nodes", () => {
 
   test("is nothing on a canvas with no scenarios", () => {
     expect(scenarioLayersExtent(view({ boxes: [] }), new Map() as any)).toEqual([]);
+  });
+});
+
+// The headers are drawn over the nodes, so a name over a chart stands clear of
+// them (NodeCaption), by the geometry they are drawn with.
+describe("the headers of the frames and the shared boxes", () => {
+  const drawn = view({
+    boxes: [],
+    frames: [{ scenario: { ...scenario, collapsed: false }, members: ["a", "map"] }],
+    groups: [
+      { ...outcomes, key: "group:park:context", kind: "context", nodes: ["pool"], collapsed: false },
+      outcomes,
+    ],
+  });
+  const internals: any = new Map(measured.map((n) => [n.id, { ...n, positionAbsolute: n.position }]));
+  const headers = () => Array.from(document.querySelectorAll<HTMLElement>("[data-scenario-header], [data-shared-header]"));
+
+  test("stand where a name over a chart is told they do, a longer name's wider", () => {
+    renderMeasured(drawn);
+    const told = scenarioHeaders(drawn, internals);
+    expect(told).toHaveLength(3);
+    expect(told.map(({ x, y }) => [`${x}px`, `${y}px`])).toEqual(headers().map(({ style }) => [style.left, style.top]));
+    const wide = (name: string) => scenarioHeaders(
+      view({ boxes: [], frames: [{ scenario: { ...scenario, name, collapsed: false }, members: ["a"] }] }), internals,
+    )[0].width;
+    expect(wide("Twice as tall as the towers")).toBeGreaterThan(wide("Tall") + 100);
+  });
+
+  test("are worked out again only once the scenarios or a node changed", () => {
+    let now = drawn;
+    const headersOf = scenarioHeadersOf(() => now);
+    const first = headersOf(internals);
+    expect(headersOf(internals)).toBe(first);
+    expect(headersOf(new Map(internals))).not.toBe(first);
+    now = view({ boxes: [] });
+    expect(headersOf(internals)).toEqual([]);
+  });
+
+  function At({ zoom }: { zoom: number }) {
+    const store = useStoreApi();
+    React.useLayoutEffect(() => store.setState({ transform: [0, 0, zoom] }), [store, zoom]);
+    return null;
+  }
+  test.each([
+    ["at 30%, zoomed out", 0.3, true, true],
+    ["at 20%, where their letters are too small", 0.2, true, false],
+    ["at 20% where nothing is zoomed out, as on a dashboard", 0.2, false, true],
+  ])("%s", (_when, zoom, far, shown) => {
+    const level = createCanvasLevel();
+    if (far) level.moved(zoom, false);
+    render(
+      <CanvasLevelContext.Provider value={level}>
+        <ReactFlowProvider>
+          <Measured nodes={measured} />
+          <At zoom={zoom} />
+          <ScenarioLayers view={drawn} editable labelOf={(id) => id} statusOf={() => ({ text: "", tone: "none" })} onCollapse={jest.fn()} onMoveBox={jest.fn()} />
+        </ReactFlowProvider>
+      </CanvasLevelContext.Provider>,
+    );
+    expect(headers().map(({ style }) => style.visibility)).toEqual(Array(3).fill(shown ? "" : "hidden"));
   });
 });

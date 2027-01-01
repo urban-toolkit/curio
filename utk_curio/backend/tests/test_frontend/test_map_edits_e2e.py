@@ -90,6 +90,7 @@ from .utils import (
     autark_map_framing,
     canvas_painted_at_shown_zoom,
     changed_pixels,
+    choose_in_node_menu,
     dismiss_toasts,
     drawing_kept,
     dump_browser_log,
@@ -818,9 +819,9 @@ def _commit(page, edit_id: str, saved: list[str], drawn: list[str], *, below: in
 
 
 def _open_provenance(page, node_id: str):
-    """The node's Provenance drawer, opened from the button in its header, once
-    it has read the node's history, which the server keeps."""
-    node_locator(page, node_id).locator('.nav-link[data-rr-ui-event-key="provenance"]').first.click()
+    """The node's Provenance drawer, opened from its menu, once it has read the
+    node's history, which the server keeps."""
+    choose_in_node_menu(page, node_id, "Provenance")
     expect(page.get_by_role("dialog", name="Node provenance")).to_be_visible(timeout=20000)
     await_drawer_at_rest(page)
     panel = page.locator(PROVENANCE_PANEL)

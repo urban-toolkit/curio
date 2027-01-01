@@ -21,7 +21,10 @@ const files = fs
 const read = (file: string) => fs.readFileSync(path.join(SRC, file), 'utf8');
 
 const named: string[] = shippedManifests()
-  .flatMap((manifest) => manifest.templates.map((template: { iconRef?: string }) => template.iconRef))
+  .flatMap((manifest) => manifest.templates.flatMap(
+    (template: { iconRef?: string; dataIconRefs?: Record<string, string> }) =>
+      [template.iconRef, ...Object.values(template.dataIconRefs ?? {})],
+  ))
   .filter((ref): ref is string => typeof ref === 'string');
 
 describe("a node's icon", () => {
@@ -39,6 +42,23 @@ describe("a node's icon", () => {
       ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@fortawesome\/free-[a-z]+-svg-icons[^'"]*['"]/g),
     ].map(([, names]) => names.trim());
     expect(imported).toEqual(['faCube']);
+  });
+
+  it('is imported by nothing that draws it: a node\'s tile, and the rows of the palettes', () => {
+    // The tile's own marks, of how a node's last run went, are no node's icon.
+    const marks = ['faCheck', 'faClock', 'faExclamation', 'faSpinner', 'faXmark'];
+    const inCode = (ref: string) => 'fa' + ref.split(':')[1].split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join('');
+    expect(inCode('fa-solid:circle-nodes')).toBe('faCircleNodes');
+    expect(named.filter((ref) => marks.includes(inCode(ref)))).toEqual([]);
+    const own: Record<string, string[]> = {
+      [path.join('components', 'nodes', 'NodeIconTile.tsx')]: marks,
+      [path.join('components', 'menus', 'nodes', 'toolsMenuPackagePalette', 'PackagePaletteRows.tsx')]: [],
+      [path.join('components', 'menus', 'nodes', 'modelsPalette', 'ModelPaletteRow.tsx')]: [],
+    };
+    for (const [file, icons] of Object.entries(own)) {
+      expect(files).toContain(file);
+      expect([file, [...new Set(read(file).match(/\bfa[A-Z][A-Za-z0-9]*\b/g) ?? [])]]).toEqual([file, icons]);
+    }
   });
 
   it('is the cube until its package loads, a built-in node too', () => {

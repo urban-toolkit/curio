@@ -49,7 +49,7 @@ of what the product does with them rather than because they were forgotten:
 * ``#pkg-meta-runtime`` (``compatibility.curioRuntime``) is write-only in the UI.
   ``PackageMetadataModal`` initialises it blank on every open and never reads it
   back out of the payload, so a reopened modal cannot show it.
-* The ``Provenance button`` checkbox stays on the canvas node it is set on: a
+* The ``Provenance`` checkbox stays on the canvas node it is set on: a
   saved node's template declares its own (``palettePackageFactoryDraft.ts``,
   ``behaviorOfTheCopy``), whatever the box says.
   ``nodeTemplateConfigModal.test.tsx`` covers the box, and
@@ -73,8 +73,8 @@ from playwright.sync_api import expect
 from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     _wait_for_reactflow_ready,
-    activate_header_icon,
     api_json,
+    choose_in_node_menu,
     click_package_summary_action,
     open_tools_palette,
     save_workflow_test_screenshot,
@@ -281,10 +281,7 @@ def _enter_dataflow(page, app_frontend, current_server, *, username: str):
 # ---------------------------------------------------------------------------
 
 def _open_node_settings(page):
-    node_el = page.locator(f'.react-flow__node[data-id="{NODE_ID}"]')
-    # The gear activates on pointerdown/pointerup and swallows the native click
-    # (useHeaderIconDragClick), so a plain .click() does nothing.
-    activate_header_icon(node_el.locator('button[aria-label^="Node settings for"]'))
+    choose_in_node_menu(page, NODE_ID, "Node settings")
     expect(page.get_by_role("heading", name="Node settings")).to_be_visible(
         timeout=10000
     )

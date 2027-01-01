@@ -50,8 +50,8 @@ export function revealRectInView(reactFlow: ReactFlowInstance, rect: Rect): bool
 
 /**
  * Exclusively select every canvas node matching ``isLinked`` and frame them in
- * view. Shared by the dataset and model palette rows and the node
- * DATASET/OUTPUT chip so all of them highlight the same set of linked nodes.
+ * view. Shared by the dataset and model palette rows. A node's DATASET or
+ * OUTPUT pill selects the same nodes and moves no view (DatasetMetaHeader).
  * Returns the number of matches (0 → nothing selected, caller may surface a
  * toast). The selection is React Flow's own, by node id (`selectOnly`), made
  * in *flowStore*, React Flow's store of the same canvas (`useStoreApi()`).

@@ -52,6 +52,7 @@ from .utils import (
     accept_confirm_dialog,
     activate_header_icon,
     api_json,
+    choose_in_node_menu,
     click_package_summary_action,
     close_tools_palette,
     connect_nodes,
@@ -243,8 +244,7 @@ def _rename_node(page, node_id, label):
 def _save_into_package(page, node_id, *, new_package: str | None = None,
                        existing: str | None = None) -> str:
     """Save one canvas node as a package kind; return the package's dirName."""
-    node_el = page.locator(f'.react-flow__node[data-id="{node_id}"]')
-    activate_header_icon(node_el.locator('button[aria-label^="Node settings for"]'))
+    choose_in_node_menu(page, node_id, "Node settings")
     expect(page.get_by_role("heading", name="Node settings")).to_be_visible(
         timeout=10000
     )

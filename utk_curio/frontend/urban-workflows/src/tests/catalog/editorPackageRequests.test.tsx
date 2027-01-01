@@ -14,7 +14,7 @@
  *   agent's package install has: its name, version, publisher and what it may
  *   do, and what her Apply does; her canvas tells her of it. Her Apply first
  *   opens the review her own Add opens, and only its confirm applies it;
- * - the PACKAGE pill of a node of it says it waits for her, on his canvas and
+ * - the WAITING pill of a node of it says it waits for her, on his canvas and
  *   on hers.
  *
  * The canvas reads the requests through `fetch`, which answers here. Code main
@@ -70,6 +70,7 @@ import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteC
 import { clearCurrentProject, setCurrentProject } from "../../registry/projectPackagesStore";
 import { registryLoadSettled, registryLoadStarted } from "../../registry/registryReadiness";
 import { invalidateDatasetCatalogCache } from "../../services/datasetCatalog";
+import { requestFor, useHeldEditorRequests } from "../../services/editorRequests";
 import { endModelCardDrag, writeModelCardDrag, type PackageKind, type PackagePayload } from "../../services/packages";
 import { template } from "../_support/modelPackages";
 
@@ -392,8 +393,21 @@ describe("bob's request in alice's review", () => {
 });
 
 describe("a node of bob's package", () => {
-  // `nodeId` is a prop main's pill does not take.
-  const Header = PackageMetaHeader as unknown as React.FC<Record<string, unknown>>;
+  const BUS_COUNTS = { packageId: "test.bus-counts", major: 1, version: "1.0.0", name: "Bus counts" };
+
+  /** The pill as the node draws it, once a request names its package. */
+  function Pill() {
+    const { requests, viewer } = useHeldEditorRequests();
+    const request = requestFor(requests, { dirName: "test.bus-counts@1", nodeId: "bus-node" });
+    return request ? (
+      <PackageMetaHeader
+        descriptor={{ id: "test.bus-counts/bus-counts@1", package: BUS_COUNTS }}
+        request={request}
+        viewer={viewer}
+        suggestionActive={false}
+      />
+    ) : null;
+  }
 
   test.each([
     ["editor", "Waits for the dataflow's owner to add Bus counts to it."],
@@ -403,13 +417,7 @@ describe("a node of bob's package", () => {
     const view = render(
       <PackagePaletteProvider>
         <DatasetCatalogDrawerProvider>
-          <Header
-            pkg={{ packageId: "test.bus-counts", major: 1, version: "1.0.0", name: "Bus counts" }}
-            nodeType="test.bus-counts/bus-counts@1"
-            category="computation"
-            suggestionActive={false}
-            nodeId="bus-node"
-          />
+          <Pill />
         </DatasetCatalogDrawerProvider>
       </PackagePaletteProvider>,
     );
@@ -417,32 +425,6 @@ describe("a node of bob's package", () => {
     const pill = await waitFor(() => {
       const waiting = view.container.querySelector('[data-curio-waits-for-owner="true"]');
       expect(waiting?.getAttribute("data-tooltip") ?? "").toContain(says);
-      return waiting as HTMLElement;
-    });
-    expect(pill).toHaveTextContent("WAITING");
-    view.unmount();
-  });
-
-  test("a compact header keeps the pill's WAITING whole", async () => {
-    on("editor");
-    const view = render(
-      <PackagePaletteProvider>
-        <DatasetCatalogDrawerProvider>
-          <Header
-            pkg={{ packageId: "test.bus-counts", major: 1, version: "1.0.0", name: "Bus counts" }}
-            nodeType="test.bus-counts/bus-counts@1"
-            category="computation"
-            suggestionActive={false}
-            nodeId="bus-node"
-            compact
-          />
-        </DatasetCatalogDrawerProvider>
-      </PackagePaletteProvider>,
-    );
-
-    const pill = await waitFor(() => {
-      const waiting = view.container.querySelector('[data-curio-waits-for-owner="true"]');
-      expect(waiting).not.toBeNull();
       return waiting as HTMLElement;
     });
     expect(pill).toHaveTextContent("WAITING");

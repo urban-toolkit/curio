@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import pytest
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
 from utk_curio.common.tile_grid import Tile
 
@@ -60,6 +60,7 @@ from .utils import (
     _LIT_MARKS_JS,
     frame_nodes,
     keep_drawing,
+    leave_every_node,
     lit_marks,
     mark_point,
     save_interaction_frame,
@@ -85,12 +86,23 @@ from .utils import (
     wait_for_node_settled,
     wait_for_node_still,
     wait_for_run_guard_released,
+    wait_for_tab_offered,
     watch_brush,
+    ZOOMED_OUT,
+    zoom_in_on,
 )
 from .utils import _OUTPUT_ARTIFACT_JS, frame_node, node_locator
 from .runner_split import TORCH_RE
 from .test_player_linked_by_time_e2e import _KEEP_CANVAS_JS, _SAME_CANVAS_JS, _SEEK_JS
 from .workflow_spec import NodeSpec, CODE_EDITOR_TYPES, parse_workflow
+
+#: The canvas's smallest node, by its box: framed alone it is whole, and so is every other.
+_SMALLEST_NODE_JS = """() => window.__curio_reactFlow.getNodes()
+    .reduce((least, node) => (node.width * node.height < least.width * least.height ? node : least)).id"""
+
+#: The names over charts and maps that run out of the window, on a canvas zoomed out.
+_NAMES_PAST_THE_WINDOW_JS = """() => [...document.querySelectorAll('[data-curio-caption-of]')]
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth).map((el) => el.textContent)"""
 
 """
 This test file is to test the loading of workflow files in the frontend.
@@ -1059,6 +1071,7 @@ class TestWorkflowCanvas:
 
             # if Pool node, wait for its data table to show
             if node.type == "DATA_POOL":
+                zoom_in_on(self.page, node.id)
                 data_table = node_el.locator("td.MuiTableCell-root")
                 # The pool shows data from an upstream node; for autk-grammar
                 # examples that data section parses city-scale PBFs server-side,
@@ -1116,12 +1129,14 @@ class TestWorkflowCanvas:
             # counter, so this only applies to "code" category nodes (their
             # success is already proven by the status attribute above).
             if node.category == "code":
+                zoom_in_on(self.page, node.id)
                 # A loader with a menu opens on its Widgets tab, and its output
                 # shows on its Code tab, which test_node_type_and_content
                 # leaves open when it runs first.
                 code_tab = node_el.locator('.nav-link[data-rr-ui-event-key="code"]')
                 if node.type in CODE_EDITOR_TYPES and "active" not in (code_tab.get_attribute("class") or ""):
-                    code_tab.click(force=True)
+                    # On the tab itself: a forced click can land on the tool rail over it.
+                    code_tab.dispatch_event("click")
                 output_area = node_el.locator("[data-curio-node-output]").filter(
                     has_text=re.compile(r"\[\d+\]:")
                 ).first
@@ -1243,6 +1258,7 @@ class TestWorkflowCanvas:
                 )
                 
                 if node.type in CODE_EDITOR_TYPES:
+                    zoom_in_on(self.page, node.id)
                     # 2. Check if the code tab is rendered
                     code_tab = node_el.locator(
                         '.nav-link[data-rr-ui-event-key="code"]'
@@ -1255,8 +1271,9 @@ class TestWorkflowCanvas:
                     # 3. Click on the code tab (if not already active) and wait for the editor
                     is_active = "active" in (code_tab.get_attribute("class") or "")
                     if not is_active:
-                        code_tab.click(force=True)
+                        # On the tab itself: a forced click can land on the tool rail over it.
                         code_tab.wait_for(state="visible", timeout=3000)
+                        code_tab.dispatch_event("click")
                     editor = node_el.locator(".monaco-editor")
                     editor.first.wait_for(state="visible", timeout=5000)
                     assert editor.count() >= 1, (
@@ -1351,6 +1368,7 @@ class TestWorkflowCanvas:
                     f'[id="grammarJsonEditor{node.id}"], '
                     f'[id="vega-editor_{node.id}"]'
                 )
+                zoom_in_on(self.page, node.id)
                 grammar_editor.first.wait_for(state="visible", timeout=15000)
                 assert grammar_editor.count() >= 1, (
                     f"Grammar node {node.id} ({node.type}) is missing its "
@@ -1429,6 +1447,14 @@ class TestWorkflowCanvas:
         # idle first, as the captures do; a node that never stops fails here,
         # named, and any node still running is noted in the report.
         _wait_for_no_node_running(self.page, report_as="running after the last Play")
+        # The node whose tab a click opened last is still selected. It can fill
+        # the window, which then has no empty canvas to click: the whole
+        # dataflow first. Then every node whole, its header and its output there
+        # to read, the pointer on none of them.
+        _wait_for_reactflow_ready(self.page)
+        leave_every_node(self.page)
+        frame_nodes(self.page, [self.page.evaluate(_SMALLEST_NODE_JS)])
+        expect(self.page.locator(ZOOMED_OUT)).to_have_count(0)
 
         # A batched Autark compute reads every feature of its layer.
         # autk-grammar logs "[autk-grammar] batched compute ..." only when it
@@ -1513,7 +1539,7 @@ class TestWorkflowCanvas:
                 output_tab = node_el.locator(
                     '.nav-link[data-rr-ui-event-key="output"]'
                 )
-                output_tab.first.wait_for(state="visible", timeout=10000)
+                wait_for_tab_offered(self.page, node.id, "output")
                 assert output_tab.count() >= 1, (
                     f"Grammar node {node.id} ({node.type}) is missing its "
                     f"output tab"
@@ -1679,6 +1705,9 @@ class TestWorkflowCanvas:
         # Each map that draws its image as map tiles has every one its view needs.
         assert _wait_for_map_tiles(self.page), "a map never got every map tile its view needs"
         self._save_screenshot(request)
+        # The frame fits the whole dataflow, zoomed out when it is large: no
+        # name over a chart or a map runs out of the window.
+        assert self.page.evaluate(_NAMES_PAST_THE_WINDOW_JS) == []
 
         # Each Vega-Lite chart shows whole in its node, nothing past the node's
         # right or bottom edge. A chart whose spec sets its own size keeps it,
@@ -1814,8 +1843,10 @@ class TestWorkflowCanvas:
         # Before the gesture, while the pointer may still move: an error toast
         # stays until it is closed (example 17's two refusing nodes leave one
         # each, over the bar chart), and the frames never sweep, so that a
-        # held hover is not let go.
+        # held hover is not let go. With no node selected, the gesture's own
+        # selection of the source leaves the target's header as it is.
         dismiss_toasts(page)
+        leave_every_node(page)
         frame_nodes(page, [step.source, step.target])
         _wait_for_no_node_running(page)
         for node_id in (step.source, step.target):
@@ -1930,6 +1961,7 @@ class TestWorkflowCanvas:
         try:
             with canvas_painted_at_shown_zoom(page):
                 dismiss_toasts(page)
+                leave_every_node(page)
                 frame_nodes(page, [step.source, step.target])
                 _wait_for_no_node_running(page)
                 for node_id in (step.source, step.target):

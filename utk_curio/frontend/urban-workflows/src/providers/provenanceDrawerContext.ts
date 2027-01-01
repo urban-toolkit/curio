@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-/** A node's runs, as its Provenance pill opens them. */
+/** A node's runs, as Provenance in its menu opens them. */
 export interface NodeProvenanceTarget {
   nodeId: string;
   /** The node's name, as its header shows it. */
@@ -20,7 +20,7 @@ export interface NodeProvenanceTarget {
 export type ProvenanceDrawerContextValue = {
   /** The dataflow's versions: View > Provenance. */
   openDataflowProvenance: () => void;
-  /** A node's runs: its Provenance pill. */
+  /** A node's runs: Provenance in its menu. */
   openNodeProvenance: (target: NodeProvenanceTarget) => void;
   closeProvenance: () => void;
   isProvenanceOpen: boolean;

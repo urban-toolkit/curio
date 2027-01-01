@@ -389,6 +389,9 @@ class TemplateManifest:
     # where a selection of it names the fields it is keyed by (``keyFields``).
     # None when the template declares no view.
     view: tuple[str, ...] | None = None
+    # ``dataIconRefs``: the icon of each type of data a node of this template
+    # can load, named as ``icon_ref`` names the template's. None when it names none.
+    data_icon_refs: dict[str, str] | None = None
 
     @classmethod
     def from_json(cls, raw: object, *, where: str) -> "TemplateManifest":
@@ -455,6 +458,12 @@ class TemplateManifest:
         opens_on_controls_raw = raw.get("opensOnControls", False)
         if not isinstance(opens_on_controls_raw, bool):
             raise ManifestError(f"{where}.opensOnControls must be a boolean when present")
+        data_icon_refs_raw = raw.get("dataIconRefs")
+        if data_icon_refs_raw is not None and not (
+            isinstance(data_icon_refs_raw, dict)
+            and all(isinstance(ref, str) and ref for ref in data_icon_refs_raw.values())
+        ):
+            raise ManifestError(f"{where}.dataIconRefs must name an icon for each type of data when present")
         dataflow_categories = _parse_dataflow_categories(raw.get(DATAFLOW_CATEGORIES), where=where)
         view = _parse_view(raw, where=where)
         return cls(
@@ -490,6 +499,7 @@ class TemplateManifest:
             loads_dataset=loads_dataset_raw,
             opens_on_controls=opens_on_controls_raw,
             view=view,
+            data_icon_refs=data_icon_refs_raw,
         )
 
 

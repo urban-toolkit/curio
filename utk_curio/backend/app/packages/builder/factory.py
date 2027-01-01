@@ -202,7 +202,7 @@ def preserve_unedited_sources(
 # template's place has none of what its draft leaves out of these; any other key
 # left out is the package's own, such as a badge, and stays.
 _OF_A_NODE = frozenset({
-    "source", "widgets", "loadsDataset", "opensOnControls", "starterIsContent",
+    "source", "widgets", "loadsDataset", "dataIconRefs", "opensOnControls", "starterIsContent",
     "behavior", "grammarId", "bidirectional", "view", "containerStyle", "hasProvenance",
     "backendHandler",
 })

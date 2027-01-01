@@ -16,6 +16,7 @@ from utk_curio.backend.app.datasets.domain.catalog_item import (
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import iso_from_timestamp, stable_id
 from utk_curio.backend.app.datasets.infrastructure.data_size import data_size_bytes
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.datasets.domain.manifest import DatasetManifest
 
 
 def listed_by_the_owner(owner_key: str, project_id: str, *, spec: dict | None = None) -> set[str]:
@@ -93,6 +94,25 @@ def _manifest_id(store_key: str, folder: str) -> str | None:
         return None
     dataset_id = manifest.get("id") if isinstance(manifest, dict) else None
     return str(dataset_id) if dataset_id else None
+
+
+def _in_the_data_catalog(folder: str) -> DatasetManifest | None:
+    """The manifest the Data Catalog has of the dataset its folder *folder*
+    holds; None when it has none, or *folder* names no dataset's folder."""
+    from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
+    from utk_curio.backend.app.datasets.infrastructure.storage import DatasetId, catalog_root
+
+    try:
+        DatasetId.parse_dir(folder)
+        return load_dataset_manifest(catalog_root() / folder)
+    except (ManifestError, OSError, ValueError):
+        return None
+
+
+def _format_said(known: str | None) -> dict[str, Any]:
+    """An item's format: *known*, or the table a dataset nobody knows is listed
+    as, marked as a guess, which nothing else repeats."""
+    return {"format": known} if known else {"format": "csv", "formatGuessed": True}
 
 
 class InstalledDatasetRepository:
@@ -281,14 +301,16 @@ class InstalledDatasetRepository:
                         item["publishedToHub"] = True
                     items.append(item)
                 except (InstallerError, ManifestError, OSError, ValueError):
-                    # Dataset not on disk or manifest unreadable – show a
-                    # placeholder so the user can see it's broken.
+                    # Dataset not on disk or manifest unreadable: show a
+                    # placeholder so the user can see it's broken, with the
+                    # title and the format the Data Catalog has for it.
+                    known = _in_the_data_catalog(dir_name)
                     items.append(base_item(
                         id=ref.get("datasetId") or ref.get("id") or dir_name,
-                        title=dir_name,
+                        title=known.name if known else dir_name,
                         description="Dataset is not installed on this machine.",
                         origin=ref.get("origin") or "imported",
-                        format=ref.get("format") or "csv",
+                        **_format_said(ref.get("format") or (known and known.format)),
                         uri=f"curio://datasets/{dir_name}",
                         dirName=dir_name,
                         producerNodeId=ref.get("producerNodeId"),
@@ -299,13 +321,13 @@ class InstalledDatasetRepository:
                 continue
 
             # Legacy fat refs (no dirName): reconstruct from the ref's stored fields.
-            fmt = ref.get("format") or "csv"
+            said = _format_said(ref.get("format"))
             items.append(base_item(
                 id=ref.get("datasetId") or ref.get("id") or stable_id("installed", ref.get("uri", "")),
                 title=ref.get("title") or "Installed dataset",
                 description=ref.get("description") or "Dataset installed in this project.",
                 origin=ref.get("origin") or "imported",
-                format=fmt,
+                **said,
                 uri=ref.get("uri") or "",
                 path=ref.get("path"),
                 dirName=ref.get("dirName"),
@@ -323,7 +345,7 @@ class InstalledDatasetRepository:
                     else "Imported"
                 ),
                 license=ref.get("license"),
-                tags=ref.get("tags") or [fmt],
+                tags=ref.get("tags") or [said["format"]],
                 installed=True,
             ))
         return items

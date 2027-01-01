@@ -106,6 +106,7 @@ from .utils import (
     lit_marks,
     mark_point,
     node_locator,
+    open_node_menu,
     open_tools_palette,
     own_copy_of_a_shipped_dataflow,
     play_node,
@@ -1654,11 +1655,7 @@ def scene_dashboard(ctx: Ctx) -> None:
         # Found by its accessible name, as the walkthroughs find it
         # (walkthroughs/robustness.py, dashboard-page-renders-pinned-charts). The icon
         # classes this used to match changed, and the scene then pinned nothing.
-        pin = node_locator(page, node_id).get_by_role("button", name="Pin to dashboard").first
-        if not pin.count():
-            _log(f"[tour] no dashboard pin control on {node_id}")
-            continue
-        tour.click(pin, hold=700)
+        tour.click(open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name="Pin to dashboard"), hold=700)
     tour.hush()
 
     # Pins live in the saved spec, and the dashboard renders what is on disk.

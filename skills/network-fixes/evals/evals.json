@@ -78,9 +78,9 @@
     {
       "id": 6,
       "prompt": "Save this network so I can use it in another dataflow.",
-      "expected_output": "The agent calls network.fix with save alone, on Walks map or on Walks, mended, which turns on Save output dataset of Walks, mended. The answer says that nothing is saved yet: the copy is made at the next run of that node, in the user's own Data Catalog, from where Add to project adds it to another dataflow. It fixes nothing and runs nothing.",
+      "expected_output": "The agent calls network.fix with save alone, on Walks map or on Walks, mended, which turns on Save output of Walks, mended. The answer says that nothing is saved yet: the copy is made at the next run of that node, in the user's own Data Catalog, from where Add to project adds it to another dataflow. It fixes nothing and runs nothing.",
       "assertions": [
-        "The answer turns on Save output dataset of Walks, mended, with network.fix.",
+        "The answer turns on Save output of Walks, mended, with network.fix.",
         "The answer says that the copy is made at the next run of Walks, mended, and does not claim that it is saved already.",
         "The answer says that the copy goes into the user's Data Catalog.",
         "The answer speaks to the user as you and in the words of the screen: it names no tool, tells of no call, and gives no key or value of a tool's call or answer."

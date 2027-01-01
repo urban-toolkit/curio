@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { ReactFlowProvider } from "reactflow";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+import { ReactFlowProvider, useReactFlow, useStoreApi } from "reactflow";
 import { DatasetMetaHeader } from "../../components/datasets/DatasetMetaHeader";
 import { photoDownloadedWhole, photoOfTiles } from "../_support/photoDatasets";
 
@@ -58,6 +58,39 @@ describe("DatasetMetaHeader", () => {
     render(<DatasetMetaHeader source={source} variant="producer" />, { wrapper: ReactFlowProvider });
     clickBadge(screen.getByRole("button"));
     expect(mockSetDatasetRevealId).toHaveBeenCalledWith("computed.node-a");
+  });
+
+  test("clicking selects the nodes linked to the dataset where they are: the canvas does not move", () => {
+    let store: ReturnType<typeof useStoreApi>;
+    let flow: ReturnType<typeof useReactFlow>;
+    const fitView = jest.fn();
+    const Probe = () => {
+      store = useStoreApi();
+      flow = useReactFlow();
+      return null;
+    };
+    render(
+      <>
+        <Probe />
+        <DatasetMetaHeader source={source} />
+      </>,
+      { wrapper: ReactFlowProvider },
+    );
+    const addSelectedNodes = jest.fn();
+    act(() => {
+      const node = (id: string, data: object) => ({ id, data, position: { x: 0, y: 0 } });
+      store!.getState().setNodes([
+        node("loader", { datasetSource: source }),
+        node("other", {}),
+        node("second-loader", { datasetSource: source }),
+      ]);
+      store!.setState({ addSelectedNodes, fitView } as any);
+    });
+    const before = flow!.getViewport();
+    clickBadge(screen.getByRole("button"));
+    expect(addSelectedNodes.mock.calls).toEqual([[["loader", "second-loader"]]]);
+    expect(fitView).not.toHaveBeenCalled();
+    expect(flow!.getViewport()).toEqual(before);
   });
 
   test("applies the vibrant class only when the node is selected", () => {

@@ -63,11 +63,11 @@ const PINS_SHOWN_LOOKS = 50;
  * - ``node-settings-applied`` → `FlowProvider.applyNodeSettings`, which hands
  *   each setting to the node's own setter (`utils/nodeSettingsWriters`).
  * - ``node-save-output-applied`` → the node's Save output into its data, as
- *   the toggle in its header sets it. The node's next run keeps its output:
+ *   Save output in its menu sets it. The node's next run keeps its output:
  *   the one it holds now, made before the change, is not recorded.
  * - ``dashboard-pins-applied`` → each tile's place and size into its node's
- *   data, then its pin through `FlowProvider.setPinForDashboard`, as the pin
- *   in its header takes it. On a canvas the doc binds too, the tab that asked
+ *   data, then its pin through `FlowProvider.setPinForDashboard`, as Pin to
+ *   dashboard in its menu does. On a canvas the doc binds too, the tab that asked
  *   for it, or pressed its Undo, records the outputs the tiles read once its
  *   nodes show the pins, as a pin does (`recordOutputsSoon`, which records
  *   only on the owner's canvas).
@@ -218,7 +218,7 @@ export function useAgentCanvasMutations(): void {
 
   // The dashboard's tiles on a canvas no doc binds: each tile's place and
   // size into its node's data, a field the Undo took out taken out here too,
-  // then its pin as the pin in its header takes it, which records the outputs
+  // then its pin as Pin to dashboard in its menu sets it, which records the outputs
   // the tiles read, on the owner's canvas alone (`setPinForDashboard`).
   const placeTiles = (tiles: AgentDashboardTile[]) => {
     const live = new Map(getNodes().map((n) => [n.id, n]));
