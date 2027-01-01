@@ -664,7 +664,8 @@ def run_through_node(
             )
         except CodeReferenceError as exc:
             resolved, code_problem = content_text, str(exc)
-        seeded = seed_node_code(resolved, seed)
+        # The seed is written in Python: a JavaScript node's code goes as it is.
+        seeded = seed_node_code(resolved, seed) if is_py else resolved
         payload = {
             "code": textwrap.indent(seeded, "    "),
             "file_path": file_path,

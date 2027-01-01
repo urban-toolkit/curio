@@ -625,7 +625,9 @@ class TestTheRunner:
         assert report["ok"] is True
         endpoint, payload = rec.calls[0]
         assert endpoint == "/execJs"
-        assert "return true;" in payload["code"]
+        # And nothing else: the seed a Python node's code starts with is Python,
+        # which no JavaScript node runs, so Solve could build none.
+        assert payload["code"].strip() == "return true;"
 
     def test_an_old_marker_fails_the_node_without_the_sandbox(self, tmp_curio):
         rec = _RecordingExec()
