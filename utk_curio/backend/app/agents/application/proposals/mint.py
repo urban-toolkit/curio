@@ -317,20 +317,52 @@ def _reuse_twin(template: dict, existing: list[dict]) -> dict | None:
     return None
 
 
-def _new_template_code(request, template: dict) -> list[tuple[str, str, str]]:
-    """``(where, code, engine)`` for the code a new template brings, when its
-    nodes hold code (derived from the manifest's own facts, never from a list
-    of names): its source file and the content of each node the draft
-    creates from it. A template the manifest rules refuse brings none here:
-    its build refuses it."""
+def _code_template(template: dict):
+    """*template*, as a draft's manifest writes it, read by the manifest's
+    rules when its nodes hold code (derived from the manifest's own facts,
+    never from a list of names), else None. A template those rules refuse is
+    None here too: its build refuses it."""
     from utk_curio.backend.app.packages import service as packages_services
     from utk_curio.backend.app.packages.domain.manifest import TemplateManifest
 
     try:
         parsed = TemplateManifest.from_json(template, where=f"template {template['id']!r}")
     except packages_services.ManifestError:
-        return []
-    if packages_services.template_content_kind(parsed) != packages_services.CONTENT_KIND_CODE:
+        return None
+    return parsed if packages_services.template_content_kind(parsed) == packages_services.CONTENT_KIND_CODE else None
+
+
+def _opens_empty(user_key: str, request, added: list[dict]) -> str:
+    """What to add so that a new node of each template in *added* opens with
+    its code, a line per template whose nodes hold code and would open empty,
+    or ``""``. A node opens with the file its template's ``source`` names
+    (``packages/application/starters.py``), one of the draft's or, in an
+    extend, of those its installed target keeps. A model package's template
+    that names none opens with the cell Curio writes for its model."""
+    from utk_curio.backend.app.packages import service as packages_services
+
+    files = set(request.files)
+    if request.mode == "extend":
+        root = packages_services.package_dir(user_key, request.target)
+        files |= {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+    lines = []
+    for parsed in filter(None, map(_code_template, added)):
+        template_id = repr(parsed.template_id)
+        if parsed.source and parsed.source not in files:
+            lines.append(agent_text.message("mint.template-source-missing", template_id=template_id,
+                                            source=repr(parsed.source)))
+        elif not parsed.source and request.manifest.get("kind") != "model":
+            path = f"sources/{parsed.template_id}.{'js' if parsed.engine == 'javascript' else 'py'}"
+            lines.append(agent_text.message("mint.template-names-no-source", template_id=template_id, path=path))
+    return "\n".join(lines)
+
+
+def _new_template_code(request, template: dict) -> list[tuple[str, str, str]]:
+    """``(where, code, engine)`` for the code a new template brings, when its
+    nodes hold code (:func:`_code_template`): its source file and the content
+    of each node the draft creates from it."""
+    parsed = _code_template(template)
+    if parsed is None:
         return []
     pieces: list[tuple[str, str, str]] = []
     source = request.files.get(parsed.source or "")
@@ -349,7 +381,7 @@ def _new_template_checks(
     """What every template a package draft adds must pass before it is built,
     since a draft is the one way an agent makes a node type: a justification
     the user judges on the review card, a label no available template has,
-    and code that reads only grounded sources.
+    the code its nodes open with, and code that reads only grounded sources.
 
     Returns ``(refusal, justification, source)``: the mint's refusal, or None
     with the reviewed justification (empty when the draft adds no template)
@@ -385,6 +417,9 @@ def _new_template_checks(
                     twin_label=repr(twin['label']),
                 )
             ), "", None
+    empty = _opens_empty(user_key, request, added)
+    if empty:
+        return agents_tool_rounds._refuse_params(agent_text.message("mint.draft-opens-empty", listed=empty)), "", None
     refs: list[dict] = []
     for template in added:
         for where, code, engine in _new_template_code(request, template):

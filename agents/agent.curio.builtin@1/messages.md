@@ -408,6 +408,20 @@ the node template registry is unavailable: {exc}
 
 the new template {template_id} matches the existing template {twin_id} ({twin_label}): that is reuse territory. Use {twin_id} instead of a new node type; when it cannot do the job, give the new template a label no existing template has, and say in the justification why {twin_id} is inadequate
 
+## mint.draft-opens-empty
+
+every new node of these templates would open empty, with none of its code:
+{listed}
+No other key of a template holds code, and "nodes" only adds nodes to this dataflow
+
+## mint.template-names-no-source
+
+- {template_id} names no "source": in the manifest, give it "source": "{path}", and add that file to "files", with the whole code
+
+## mint.template-source-missing
+
+- {template_id} names {source} as its "source", which "files" lacks: add that file, with the whole code
+
 ## mint.new-template-ungrounded
 
 the new template {template_id}, {where}: {refusal}

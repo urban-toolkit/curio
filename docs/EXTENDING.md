@@ -704,8 +704,9 @@ repo's build list:
    `scripts/` is builder-owned: agents ship behavior **source**; the service compiles it.
    Every template the draft adds needs the draft's `justification` (the closest existing
    templates and why each is inadequate) and a label no template of the dataflow has, and
-   when its nodes hold code, that code reads only sources Curio can ground. A draft that
-   misses one of these is refused before it is built, with what to change.
+   when its nodes hold code, a `source` that names the file they open with, whose code reads
+   only sources Curio can ground. A draft that misses one of these is refused before it is
+   built, with what to change.
 2. JS dependencies resolve against the operator's approved registry only (pinned versions,
    SRI-verified, SBOM'd); the deployment-pinned compiler (`CURIO_BUILD_ESBUILD`) bundles them
    offline and externalizes React/ReactDOM/ReactFlow to the §5 host globals - the same

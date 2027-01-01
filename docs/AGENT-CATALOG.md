@@ -178,7 +178,7 @@ Each agent's prompts, by the key its manifest gives them:
 
 1. The chat runs with `node_build_instruction.md`. No template on the dataflow does this and no catalog package fits, so the model asks for its package-writing mode, naming the templates it considered and why each falls short.
 2. The writing mode runs: the preamble and `package_build_instruction.md`, with no tools. Curio hands it the packages you have and the shape of a draft, and it replies in JSON with a package draft and a justification: the closest existing templates and why each is inadequate.
-3. Before building the draft, Curio checks each template it adds: the draft carries the justification, the template's label is not the label of a template the dataflow can use, and its code reads only files and web addresses Curio can ground. A draft that fails a check goes back to the writing mode with what to change.
+3. Before building the draft, Curio checks each template it adds: the draft carries the justification, the template's label is not the label of a template the dataflow can use, each new node opens with its code, and that code reads only files and web addresses Curio can ground. A draft that fails a check goes back to the writing mode with what to change.
 4. Curio builds the package, and the review card shows the justification first, then the files, dependencies and preview. The package installs, with the nodes the draft asks for, when you apply the card.
 
 **Researcher on a failed node: "why did this node fail?"**

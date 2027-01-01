@@ -3428,13 +3428,14 @@ An agent copies a scenario on the canvas with `scenario.duplicate` (`proposals/d
 
 ### Package drafts
 
-A package draft (`package.draft.apply`) is the one way an agent makes a node type. `proposals/mint._mint_package_draft_apply` parses the build request, then holds every template the draft adds (each template of a create; in an extend, each one the installed target does not declare) to three checks before anything is built (`_new_template_checks`):
+A package draft (`package.draft.apply`) is the one way an agent makes a node type. `proposals/mint._mint_package_draft_apply` parses the build request, then holds every template the draft adds (each template of a create; in an extend, each one the installed target does not declare) to four checks before anything is built (`_new_template_checks`):
 
 - **A justification.** The request's `justification` names the closest existing templates and why each is inadequate, in at most `_JUSTIFICATION_MAX_CHARS` (2,000) characters. It is review prose, not build input: it never reaches the build request or its digest, and the review card shows it before the draft's details.
 - **No reuse territory.** A new template whose label is the label of a template the project can use (`available_templates`), or whose label's slug (`template_slug`) is that template's id, is refused with that template named.
+- **Code to open with.** A new template whose nodes hold code (`template_content_kind` is `code`) names in `source` the file a new node opens with, one of the draft's files or, in an extend, one its target keeps (`_opens_empty`). Nothing else of a draft fills a node dropped later: its `nodes` are added to this dataflow alone. A model package's template may name none, since it opens with the cell Curio writes for its model. The refusal lists each such template with the file to add.
 - **Grounded code.** A new template whose nodes hold code (`template_content_kind` is `code`) passes the [source-grounding gate](#source-grounding) with its source file and the content of each node the draft creates from it. No path this dataflow's nodes read grounds it (`_gate_generated_content`'s `for_a_package`), since the package is for other dataflows too. Its `source` block rides the card.
 
-Each refusal names what to change and is a free correction. A draft the Node Builder's writing mode returns takes the same mint (`turns/delegates._mint_package_draft_from_delegate`), so a refusal goes back to the mode as a correction round. The mode learns the justification and the label rule from its prompt and from the build-request contract in its inputs.
+Each refusal names what to change and is a free correction. A draft the Node Builder's writing mode returns takes the same mint (`turns/delegates._mint_package_draft_from_delegate`), so a refusal goes back to the mode as a correction round. The mode learns what these checks ask from its prompt and from the build-request contract in its inputs.
 
 ### Agents by default
 

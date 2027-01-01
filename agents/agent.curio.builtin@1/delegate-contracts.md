@@ -30,11 +30,6 @@ own words on a row's coordinate.
         "major": 1
       },
       "permissions": [],
-      "dependencies": {
-        "packages": {},
-        "python": {},
-        "js": {}
-      },
       "templates": [
         {
           "id": "<kebab-case template id>",
@@ -42,6 +37,7 @@ own words on a row's coordinate.
           "category": "visualization",
           "engine": "python | javascript",
           "editor": "code | widgets | grammar | none",
+          "source": "sources/<name>.py",
           "behavior": "<the behavior key your source registers (custom looks only)>",
           "hasCode": false,
           "hasWidgets": false,
@@ -62,9 +58,19 @@ own words on a row's coordinate.
       }
     },
     "files": {
+      "sources/<name>.py": {
+        "text": "<the whole code a new node of the template opens with>"
+      },
       "sources/<name>.tsx": {
         "text": "<complete file body>"
       }
+    },
+    "dependencies": {
+      "python": {
+        "<library>": ">=<the lowest version the code needs>"
+      },
+      "js": {},
+      "packages": {}
     },
     "behaviorEntries": ["sources/<name>.tsx"],
     "previewTemplates": ["<each template id with a custom behavior>"],
@@ -81,7 +87,9 @@ own words on a row's coordinate.
   },
   "rules": [
     "every template the draft adds (all of a create's, the new ones of an extend) needs the top-level justification, which the user reads first on the review card, and a label no existing template has: a template that already does the job is reused (insteadOfAuthoring), never drafted again",
-    "a presentation-only template is engine 'javascript', editor 'none', hasCode false, empty ports",
+    "a template whose nodes run code (hasCode true) names in its source the file of files that a new node of it opens with, and that file holds the whole code. With no source every new node opens empty: no other key of a template holds code, and nodes only adds nodes to this dataflow",
+    "dependencies, beside the manifest and never in it, is the one place the build reads versions: every library and package the draft needs, in an extend the target's own too. Give a Python library the lowest version its code needs, such as '>=2.1': it must fit the version Curio runs on",
+    "a presentation-only template is engine 'javascript', editor 'none', hasCode false, empty ports, no source",
     "the behavior source registers EXACTLY the template's behavior key: window.curio.registerBehavior(key, (data, nodeState) => ({ contentComponent: <React element> })). Import react normally, render React elements only, never raw HTML",
     "field contract: the note text arrives as data.code (data.content is an equivalent alias), the title as data.title, the per-instance color as data.appearance.backgroundColor (also nodeState.appearance.backgroundColor). Read THESE fields, never invented ones",
     "prefer ZERO JS dependencies: write small rendering logic yourself",
