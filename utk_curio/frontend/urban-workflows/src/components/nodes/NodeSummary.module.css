@@ -109,19 +109,53 @@
   margin-bottom: -0.3em;
 }
 
-.facts > .fact,
-.facts > .does {
+.facts > .fact {
   width: 100%;
 }
 
-/* What the node does, over as many lines as it needs: whole, or out of sight. */
+/* What the node does, over its state, in the room its head leaves. That room is a
+   container of its own: by its height, as many whole lines of the text show as
+   fit over the state, three at most, and the last ends in an ellipsis where the
+   text goes on. */
+.rest {
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+}
+
 .does {
   flex: none;
+  display: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   overflow-wrap: break-word;
 }
 
+@container (height >= 2.9em) {
+  .does {
+    display: -webkit-box;
+  }
+}
+
+@container (height < 5.5em) {
+  .does {
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container (height < 4.2em) {
+  .does {
+    -webkit-line-clamp: 1;
+  }
+}
+
 /* The last line shares its row with Play. */
-.inner:has(.play) > .fact {
+.inner:has(.play) > .fact,
+.inner:has(.play) > .rest > .fact {
   padding-right: 3em;
 }
 
@@ -162,7 +196,8 @@
   }
 
   .facts,
-  .fact,
+  .rest,
+  .inner > .fact,
   .type,
   .play {
     display: none;

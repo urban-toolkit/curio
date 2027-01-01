@@ -68,6 +68,11 @@ export function NodeSummary({
   useSized(box);
   const dataType = loads && dataTypeVisual(loads.dataType);
   const said = does ? [] : facts();
+  const lastRun = status ? (
+    <span className={`${styles.fact} curio-node-status-${status.tone}`} data-curio-summary-status="true">
+      {status.text}
+    </span>
+  ) : null;
   return (
     <div ref={box} className={styles.summary} {...{ [SUMMARY_ATTR]: "true" }}>
       <div className={styles.inner}>
@@ -94,10 +99,11 @@ export function NodeSummary({
           </span>
         </div>
         {does ? (
-          <div className={styles.facts}>
-            <span className={styles.does} data-curio-summary-does="true">
+          <div className={styles.rest}>
+            <span className={styles.does} data-curio-summary-does="true" data-tooltip={does}>
               {does}
             </span>
+            {lastRun}
           </div>
         ) : null}
         {said.length > 0 ? (
@@ -109,11 +115,7 @@ export function NodeSummary({
             ))}
           </div>
         ) : null}
-        {status ? (
-          <span className={`${styles.fact} curio-node-status-${status.tone}`} data-curio-summary-status="true">
-            {status.text}
-          </span>
-        ) : null}
+        {does ? null : lastRun}
         {run ? (
           <span className={styles.play}>
             <NodeRunControls {...run} part="play" />

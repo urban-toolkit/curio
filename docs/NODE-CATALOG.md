@@ -300,6 +300,13 @@ A template whose nodes load a dataset into the dataflow declares `"loadsDataset"
 
 A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`, as the Vega-Lite and Autark nodes, the Vega-Lite package's charts and Media's Mosaic Map do, with `keyFields`, where the node's document names the fields a selection of the view is keyed by. The agents see such a node's view with `view.picture` and select in it with `view.select`, by the first of those fields, or in a Vega-Lite or Autark node as its grammar's selections name it ([Agent tools](AGENT-TOOLS.md#the-tools)); a view that names none takes no selection. The package ships a views skill for a view its own behavior draws; Curio's own skills serve one a built-in behavior draws ([Extending Curio](EXTENDING.md#9-writing-a-skill)).
 
+A template's `"iconRef"` names its icon, any solid or brands icon of Font Awesome, as `fa-solid:<name>` or `fa-brands:<name>`. The palette and the node show it. A template whose nodes load a dataset can also name an icon for each type of data with `"dataIconRefs"`, as Data Loading does, and a node's icon carries the one of its data as a small badge:
+
+```json
+"iconRef": "fa-solid:upload",
+"dataIconRefs": { "csv": "fa-solid:file-csv", "geojson": "fa-solid:draw-polygon" }
+```
+
 A template can say in one short text, of at most 80 characters, what its nodes do. On a canvas that is [zoomed out](USAGE.md#zoomed-out), they show it under their name, in the place of their first two settings and of what they give. Leave it out where the settings say more.
 
 ```json
