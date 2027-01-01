@@ -79,7 +79,10 @@ describe("the one setting of the page", () => {
 });
 
 describe("what it suggests in a document", () => {
-  const model = (path: string) => ({ uri: { path: `/${path}` } }) as any;
+  const model = (path: string, line = "") => ({
+    uri: { path: `/${path}` },
+    getValueInRange: ({ startColumn, endColumn }: any) => line.slice(startColumn - 1, endColumn - 1),
+  }) as any;
   const given = [
     { label: '"Maize"', documentation: "tall, in the middle of a bed", insertText: '"Maize"' },
     { label: '"Beans"', documentation: "climb on maize, and feed the soil", insertText: '"Beans"' },
@@ -114,6 +117,22 @@ describe("what it suggests in a document", () => {
     expect((await ask(alike)).suggestions.map(({ label }: any) => label.description)).toEqual(["", ""]);
     expect((await ask(alike.slice(0, 1))).suggestions[0].label.description).toBe("When the beds are planted");
     expect((await ask([{ label: "{}" }])).suggestions[0].label).toEqual({ label: "{}", description: "" });
+  });
+
+  test.each([
+    ["a quote just typed before a bracket", '{ "crop": "| }', '"', 15],
+    ["a word with no closing quote", '{ "crop": "Ma| }', '"Ma', 17],
+    ["a quote that belongs to the text and closes nothing", '{ "crop": "Ma|\\"', '"Ma', 16],
+    ["a text with both quotes", '{ "crop": "|Ma" }', '"Ma"', 15],
+    ["an empty text", '{ "crop": "|" }', '""', 13],
+    ["no text at all", '{ "crop": tr|e }', "tre", 14],
+  ])("a pick takes the place of what was typed alone: %s", async (_what, marked, takes, end) => {
+    const column = marked.indexOf("|") + 1;
+    const line = marked.replace("|", "");
+    const range = { startLineNumber: 1, startColumn: 11, endLineNumber: 1, endColumn: end };
+    const { suggestions } = await (withMeanings(provider([{ ...given[0], range }]))
+      .provideCompletionItems(model(documentPath("a"), line), { lineNumber: 1, column } as any, {} as any, {} as any) as Promise<any>);
+    expect(model("", line).getValueInRange(suggestions[0].range)).toBe(takes);
   });
 
   test("a chart's suggestions are Monaco's, as they come", async () => {

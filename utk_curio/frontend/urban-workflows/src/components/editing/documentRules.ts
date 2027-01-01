@@ -12,7 +12,7 @@
  * its editor's model.
  */
 import { useEffect } from "react";
-import type { languages } from "monaco-editor";
+import type { editor, languages, Position } from "monaco-editor";
 import type { DocumentRun } from "../../registry/types";
 import type { Rules } from "../../utils/references/documentWords";
 
@@ -70,11 +70,23 @@ export function useDocumentRules(monaco: any, path: string | undefined, document
     }, [monaco, path, rules]);
 }
 
+/** *range*, what a pick takes the place of, up to the caret when the text there
+ * has no closing quote yet: Monaco reads such a text to the end of its line,
+ * and the pick would take the brackets after it too. */
+function upToTheCaret(
+    model: editor.ITextModel, caret: Position, range: languages.CompletionItem["range"],
+): languages.CompletionItem["range"] {
+    if (!range || !("endColumn" in range) || range.endLineNumber !== caret.lineNumber) return range;
+    const text = model.getValueInRange(range);
+    return text.startsWith('"') && !/[^\\]"$/.test(text) ? { ...range, endColumn: caret.column } : range;
+}
+
 /**
  * *provider*, Monaco's suggestions in JSON, as this page has them: in a
  * document, each name and choice with what it means beside it, where Monaco
  * keeps that for a panel of its own, and in the order the rules give them,
- * where Monaco sorts them by letter.
+ * where Monaco sorts them by letter. A pick takes the place of what was typed,
+ * and of nothing after it.
  */
 export function withMeanings(provider: languages.CompletionItemProvider): languages.CompletionItemProvider {
     return {
@@ -94,6 +106,7 @@ export function withMeanings(provider: languages.CompletionItemProvider): langua
                         description: alike ? "" : meanings[at],
                     },
                     sortText: String(at).padStart(5, "0"),
+                    range: upToTheCaret(model, position, suggestion.range),
                 })),
             };
         },

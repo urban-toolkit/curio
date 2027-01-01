@@ -92,19 +92,24 @@ _EDITOR_JS = """
   const node = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
   const editor = ((window.monaco && window.monaco.editor.getEditors()) || []).find((one) => node && node.contains(one.getDomNode()));
 """
-#: The caret right after the first *after* in the editor, which has the focus then.
-_CARET_JS = """({ nodeId, after }) => {""" + _EDITOR_JS + """
+#: The caret right after the first *after* in the editor, which has the focus
+#: then, two frames later: Monaco tells the browser's input where the caret is as
+#: it draws a frame, and a key pressed before is typed without Monaco's own care,
+#: such as the quote that closes the one typed.
+_CARET_JS = """async ({ nodeId, after }) => {""" + _EDITOR_JS + """
   const model = editor && editor.getModel();
   const at = model ? model.getValue().indexOf(after) : -1;
   if (at < 0) return false;
   editor.setPosition(model.getPositionAt(at + after.length));
   editor.revealPositionInCenter(editor.getPosition());
   editor.focus();
+  await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
   return editor.hasTextFocus();
 }"""
 #: The suggestions on screen, from the top: each one's word, what stands beside
-#: it, the first font that is in and the line under the word, and whether the
-#: row is there to be seen, under nothing and cut by nothing, with the whole of both.
+#: it, the first font that is in, the line under the word and where the word
+#: begins, and whether the row is there to be seen, under nothing and cut by
+#: nothing, with the whole of both.
 _SUGGESTED_JS = """(nodeId) => {""" + _EDITOR_JS + """
   const list = editor && editor.getDomNode().querySelector(".suggest-widget.visible");
   if (!list) return [];
@@ -118,6 +123,7 @@ _SUGGESTED_JS = """(nodeId) => {""" + _EDITOR_JS + """
       return {
         word: word.textContent.trim(), means: means.textContent.trim(), seen: whole && ends.every((el) => el && row.contains(el)),
         font: getComputedStyle(means).fontFamily.split(",")[0].replace(/["']/g, ""), line: getComputedStyle(word).textDecorationLine,
+        left: word.getBoundingClientRect().left,
       };
     });
 }"""
@@ -254,6 +260,10 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
     assert {(row["font"], row["line"]) for row in shown} == {("Rubik", "none")}
+    # Each below the quote it begins with, which Monaco closed.
+    assert '"south", "crop": "" }' in read_node_code(page, GARDEN)
+    typed = page.evaluate(_TEXT_BOX_JS, {"nodeId": GARDEN, "text": '"" }'})
+    assert all(abs(row["left"] - typed["left"]) < 2 * typed["width"] for row in shown), (shown, typed)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
