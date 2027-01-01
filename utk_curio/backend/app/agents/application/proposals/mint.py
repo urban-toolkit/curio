@@ -720,7 +720,7 @@ def _mint_node_content_write(
     # Before the gate, which may probe a source: a reference the node's run
     # would refuse. The tool declares no widget, so writing the code again
     # could never mend the node; a Solve's code declares its own.
-    unresolved = agents_grounding._reference_problems(proposed, current, engine, chips)
+    unresolved = agents_grounding._reference_problems(proposed, current, engine, chips, run=(entry or {}).get("runs"))
     if unresolved:
         return agents_tool_rounds._refuse_params(
             agent_text.message("mint.content-references-no-widgets", problems="\n".join(unresolved),
@@ -995,6 +995,7 @@ def _create_references_refusal(code: str, engine: str | None, entry: dict, widge
     unresolved = agents_grounding._reference_problems(
         code, "", engine, {"widgets": widgets, "inputs": _template_circles(code, entry), "selections": [],
                            "widgetsTab": widgets_tab},
+        run=entry.get("runs"),
     )
     if not unresolved:
         return None

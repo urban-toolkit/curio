@@ -24,7 +24,7 @@ When the code reads a value the intent leaves to the user, such as one it calls 
 
 ## Documents
 
-When the node's content is a DOCUMENT rather than code (a Vega-Lite chart, an AUTK grammar), it is validated before it is written: the runtime parses it and checks it against the schema the renderer itself uses (Vega-Lite) or against the renderer's requirements (AUTK). An invalid document is refused with the exact complaint and you correct that one thing; nothing is written to the node until it validates, so never pad a document with keys you are unsure of. Reply with the document alone: a sentence, a refusal or the words "not controllable" are not a document, and a node whose content must be a document is never filled with prose.
+When the node's content is a DOCUMENT rather than code (a Vega-Lite chart, an AUTK grammar), it is validated before it is written: the runtime parses it and checks it against the schema the renderer itself uses (Vega-Lite) or against the renderer's requirements (AUTK). An invalid document is refused with the exact complaint and you correct that one thing; nothing is written to the node until it validates, so never pad a document with keys you are unsure of. Reply with the document alone: a sentence, a refusal or the words "not controllable" are not a document, and a node whose content must be a document is never filled with prose. A document whose rules your dataflow block gives runs instead: a function of the node's package takes it, the run names each mistake with its place in the document, and you correct those and keep the rest.
 
 ## Vega-Lite nodes
 

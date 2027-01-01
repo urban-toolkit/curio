@@ -54,12 +54,15 @@ ROSTER_GRANTS = frozenset({
 
 
 def _template_line(entry: dict, *, suffix: str = "") -> str:
-    """One template, its description cut to the roster's length, and the
-    widgets a package template declares (a plan sets their values by name)."""
+    """One template, its description cut to the roster's length, the widgets
+    a package template declares (a plan sets their values by name), and that
+    it holds a document, when a function of its package takes one."""
     desc = (entry.get("description") or "")[:_TEMPLATES_BLOCK_DESC_CHARS]
     widgets = entry.get("widgets") or []
     if widgets:
         suffix = f" (widgets: {', '.join(widgets)})" + suffix
+    if entry.get("runs"):
+        suffix = f" ({_frame('template-document')})" + suffix
     return f"- {entry['id']} ({entry['label']})" + (f": {desc}" if desc else "") + suffix
 
 

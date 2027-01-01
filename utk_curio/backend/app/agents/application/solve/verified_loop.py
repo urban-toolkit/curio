@@ -330,6 +330,7 @@ class VerifiedRounds:
                 "engine": row.get("engine") or "python",
                 "contentKind": row.get("contentKind") or "none",
                 **({"grammar": row["grammar"]} if row.get("grammar") else {}),
+                **({"runs": row["runs"]} if row.get("runs") else {}),
             } for tid, row in available.items()}
             if available else None
         )
@@ -703,7 +704,7 @@ class VerifiedRounds:
         """The content builder may answer in one line instead of writing code,
         as its content mode and every refusal of a round offer. That line is
         read here, before any gate or the sandbox, on every node whose content
-        is code: a data-loading node's answer declines, naming what its source
+        runs: a data-loading node's answer declines, naming what its source
         needs, and any other node's says why the node cannot be done, such as
         two inputs that cannot be joined. Either ends the loop. The code on
         the node, which round 0 may run, is the user's own and never an
@@ -711,7 +712,7 @@ class VerifiedRounds:
         :meth:`_document_check`."""
         if self.use_current:
             return None
-        if workflow_spec.content_kind(self.node_type, self.loop_templates) != workflow_spec.CONTENT_KIND_CODE:
+        if not workflow_spec.runs_what_it_holds(self.node_type, self.loop_templates):
             return None
         answered = agents_rounds._one_line_answer(self.candidate, data_loading=self.is_data_loading)
         if answered is None:
@@ -836,7 +837,7 @@ class VerifiedRounds:
         """The widgets the round's reply declares beside its code
         (``content.declared_widgets``), judged before the sandbox as a created
         node's are (``widget_grammar.content_widgets``), and, on a node whose
-        content is code, each widget the code reads that the node neither
+        content runs, each widget the code reads that the node neither
         holds nor declares: either fails the round, whose correction is told
         to declare the widget, never to ask the user for it. Those that pass
         are the round's (:attr:`widgets`): its run reads them and its code
@@ -856,7 +857,7 @@ class VerifiedRounds:
             entry, self.declared, held,
             [] if widget_grammar.declares_none(self.declared) else template_widgets(self.user_key, self.project_id, entry),
         )
-        code = workflow_spec.content_kind(self.node_type, self.loop_templates) == workflow_spec.CONTENT_KIND_CODE
+        code = workflow_spec.runs_what_it_holds(self.node_type, self.loop_templates)
         alone = bool(problems) and not (entry.get("hasWidgets") and code)
         if not problems and entry.get("hasWidgets") and code:
             names = {w.get("name") for w in [*held, *widgets]}

@@ -9,7 +9,10 @@ turn, since a package's text can come from anyone. It holds:
 - the account's Node code keys, by name, each with the line that reads it,
   never a value;
 - the template of the node being written: its whole description, its starter,
-  and the functions its code can import, listed under it.
+  and the functions its code can import, listed under it. One that holds a
+  document of its package's grammar has that grammar's rules in place of the
+  functions, with the one that takes the document, beside the block's
+  :data:`MAX_CHARS`: cut short, they would say a wrong document is right.
 
 :func:`layout` writes the block from those rows, each a line kept whole. When
 they do not all fit, it keeps them in this order and leaves the rest out: the
@@ -39,8 +42,10 @@ PAGE = "dataflow-block.md"
 FRAME_SECTION = "dataflow-block"
 #: The most characters a block holds, its frame and its last part included.
 MAX_CHARS = 8_000
+#: The most characters of a document's rules it holds beside them: longer ones are left out.
+MAX_RULES_CHARS = 24_000
 #: The kinds of item a block can leave out, in the order its last part names them.
-KINDS = ("description", "starter", "keys", "models", "datasets", "files", "functions")
+KINDS = ("description", "rules", "starter", "keys", "models", "datasets", "files", "functions")
 #: The tool that lists every item of a kind, named to a run that holds it.
 LISTED_BY = {"datasets": "catalog.search", "files": "catalog.search", "models": "models.search",
              "functions": "packages.resolve"}
@@ -111,8 +116,11 @@ class Template:
     starter: str | None = None
     #: The language its starter is written in, which the starter's fence names.
     language: str = ""
-    #: The functions its code can import, its own package's first.
+    #: The functions its code can import, its own package's first; for one
+    #: with *rules*, the one that takes its document.
     functions: tuple[Function, ...] = ()
+    #: The rules of the document it holds, a JSON Schema, when it holds one.
+    rules: str | None = None
 
 
 def words() -> Mapping[str, str]:
@@ -259,6 +267,17 @@ def _keep_starter(budget: _Budget, part: _Part, template: Template) -> None:
         part.items.append(line)
 
 
+def _keep_rules(part: _Part, template: Template) -> None:
+    """Keep the function that takes the template's document, then the
+    document's rules in a fenced block, or how long they are when they are
+    longer than :data:`MAX_RULES_CHARS`."""
+    part.items += [_function_line(f) for f in template.functions]
+    if len(template.rules or "") > MAX_RULES_CHARS:
+        part.left_out = len(template.rules or "")
+    else:
+        part.items += ["```json", template.rules or "", "```"]
+
+
 def _keep_files(budget: _Budget, part: _Part, datasets: list[Dataset]) -> int:
     """Add to each dataset's line *part* kept what is said of its files, while
     it fits; for how many of them it did not."""
@@ -303,8 +322,9 @@ def layout(
     template: Template | None = None,
     tools: Iterable[str] = (),
 ) -> str | None:
-    """The block, at most :data:`MAX_CHARS` characters, or None when it would
-    hold nothing. *tools* are the run's granted tools: the last part names a
+    """The block, at most :data:`MAX_CHARS` characters and the rules of the
+    template's document (:func:`_keep_rules`), or None when it would hold
+    nothing. *tools* are the run's granted tools: the last part names a
     tool that lists what was left out only when the run holds it."""
     datasets, models, keys = list(datasets), list(models), list(keys)
     if not (datasets or models or keys or template):
@@ -312,7 +332,7 @@ def layout(
     found = words()
     frame = _word(found, "frame")
     budget = _Budget(MAX_CHARS - len(frame) - _reserve(found))
-    order = ("datasets", "models", "keys", "template", "starter", "functions")
+    order = ("datasets", "models", "keys", "template", "rules", "starter", "functions")
     parts = {name: _Part(_word(found, name)) for name in order}
     cut = 0
     first: list[Function] = []
@@ -321,7 +341,10 @@ def layout(
         cut = _keep_description(budget, parts["template"], template)
         if template.starter and template.starter.strip():
             _keep_starter(budget, parts["starter"], template)
-        first, rest = _ordered_functions(template)
+        if template.rules is not None:
+            _keep_rules(parts["rules"], template)
+        else:
+            first, rest = _ordered_functions(template)
         budget.keep(parts["functions"], [_function_line(f) for f in first])
     budget.keep(parts["keys"], [_key_line(row) for row in keys])
     budget.keep(parts["models"], [_model_line(row) for row in models])

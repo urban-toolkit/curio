@@ -839,6 +839,7 @@ class SolveBatch:
             chips = {**chips, "widgets": [*(chips.get("widgets") or []), *widgets]}
         unresolved = unresolved or agents_grounding._reference_problems(
             text_out, str(node.get("content") or ""), source_grounding.code_engine(roster_row), chips,
+            run=workflow_spec.document_run_of(node.get("type"), self.batch_templates),
         )
         if unresolved:
             error = kept_text.kept("\n".join(unresolved), None, 300)
@@ -891,7 +892,7 @@ class SolveBatch:
         instead of writing its code, or None. The verified loop reports that
         line, and so does the path that writes content without running it: it
         is never written as code."""
-        if self.content_kind(node) != workflow_spec.CONTENT_KIND_CODE:
+        if not workflow_spec.runs_what_it_holds(node.get("type"), self.batch_templates):
             return None
         answered = agents_rounds._one_line_answer(text_out, data_loading=self.is_data_loading(node))
         if answered is None:

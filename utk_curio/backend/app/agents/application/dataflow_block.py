@@ -18,7 +18,8 @@ Tools panel and a node's run read it:
 - the template being written, for a run that writes one node's code: the
   node's template as the project's roster resolves it, its starter as the
   starters feed reads it, and the functions of the modules a node of it can
-  import (``packages.template_for_writing``).
+  import, or, for one that holds a document of its package's grammar, that
+  grammar's rules (``packages.template_for_writing``).
 
 The Data Catalog is read as the request's account (:func:`read_datasets`). A
 Solve job holds no request, so it reads the rows once when it starts
@@ -181,7 +182,8 @@ def _template(user_key: str, project_id: str, node_type: object) -> block.Templa
         for row in found["functions"] for f in row["functions"]
     )
     return block.Template(id=found["id"], label=found["label"], description=found["description"],
-                          starter=found["starter"], language=found["language"], functions=functions)
+                          starter=found["starter"], language=found["language"], functions=functions,
+                          rules=found["rules"])
 
 
 # --- The block -------------------------------------------------------------------

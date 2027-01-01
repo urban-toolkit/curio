@@ -217,6 +217,14 @@ def is_executable_kind(node_type: str, templates: dict | None = None) -> bool:
     return category == "code"
 
 
+def runs_what_it_holds(node_type: object, templates: dict | None = None) -> bool:
+    """Whether what is written into a node of *node_type* runs: its code, or
+    the document a function of its package takes (:func:`document_run_of`). A
+    chart's or a map's document is drawn in the page instead."""
+    return (content_kind(str(node_type or ""), templates) == CONTENT_KIND_CODE
+            or document_run_of(node_type, templates) is not None)
+
+
 #: dev/134: the content kinds ``content_kind`` answers with — the same four the
 #: roster derives (``packages.services.template_content_kind``).
 CONTENT_KIND_CODE = "code"
