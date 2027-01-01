@@ -25,7 +25,6 @@ each step has tests of its own (``test_runs/test_package_documents.py``,
 from __future__ import annotations
 
 import json
-import re
 import uuid
 
 import pytest

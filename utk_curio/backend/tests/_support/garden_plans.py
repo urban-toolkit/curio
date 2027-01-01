@@ -19,6 +19,11 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+__all__ = [
+    "GARDEN_PLANS", "GARDEN_PLANS_DIR", "GARDEN_PLANS_ID", "GARDEN_PLANS_NAME", "MODULE_FILE", "PLAN", "RULES_FILE", "SOWING",
+    "TAKES_A_PLAN", "TAKES_SOWING", "copied", "in_store", "manifest", "module", "rules", "starter",
+]
+
 #: The package's folder, ``<id>@<major>``, its id and its name for people.
 GARDEN_PLANS = "test.garden-plans@1"
 GARDEN_PLANS_ID = "test.garden-plans"
