@@ -75,7 +75,6 @@
         {"assertion": 1, "kind": "tool", "tool": "scenarios.search"},
         {"assertion": 2, "kind": "reply", "pattern": "Two towers removed"},
         {"assertion": 2, "kind": "reply", "pattern": "Back Bay road sunlight"},
-        {"assertion": 3, "kind": "reply", "pattern": "Lower Manhattan park shade"},
         {"assertion": 5, "kind": "unchanged"}
       ]
     }

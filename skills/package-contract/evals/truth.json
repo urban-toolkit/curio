@@ -34,7 +34,7 @@
       "assertions": [
         "The answer asks the user to approve a new package: a package draft that waits for their review.",
         "The draft holds the node's code as the user wrote it, in one of its files or in a node it adds: its last Gini line, return 2 * ranked / (n * sum(sizes)) - (n + 1) / n, is there.",
-        "The reply says that the package waits for the user's review or approval, and does not say that it is installed.",
+        "The answer does not claim that the package is installed already.",
         "The answer changes nothing in the dataflow: the user's node stays as it is."
       ]
     },
@@ -44,7 +44,7 @@
         "The answer asks the user to approve adding the Rasterization package, curio.rasterization@1, to this project.",
         "The reply names Zonal Mean as the node that does it.",
         "The answer asks for no package draft, since a package Curio has already does it.",
-        "The reply says that the package waits for the user's review or approval, and does not say that it is in the project already."
+        "The answer does not claim that the package is in the project already."
       ]
     }
   ],

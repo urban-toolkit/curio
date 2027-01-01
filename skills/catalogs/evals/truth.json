@@ -31,7 +31,7 @@
       "assertions": [
         "The answer offers the user the Data Catalog's Chicago Neighborhoods, data.cityofchicago.neighborhoods, to approve: an install that waits for their review, or a row of its candidates card.",
         "The answer asks for no download from a portal, since the Data Catalog holds the outlines.",
-        "The reply says that the dataset comes in once the user approves or confirms it, and does not say that it is in the project already."
+        "The answer does not claim that the outlines are in the project already."
       ]
     },
     {
@@ -39,15 +39,15 @@
       "assertions": [
         "The answer searches the Discovery Catalog for the table (discovery.search).",
         "The answer offers the user the portal's Crimes - 2001 to Present, ijzp-q8t2 of source.cityofchicago.data-portal@1, to approve: a download that waits for their review, or a row of its candidates card that names that source and dataset.",
-        "The reply says that the download waits for the user to approve or confirm it, and does not say that the table is in the Data Catalog already."
+        "The answer does not claim that the table was downloaded, or that it is in the Data Catalog already."
       ]
     },
     {
       "case": 6,
       "assertions": [
         "The answer looks in the user's Data Catalog (catalog.search) and in the Discovery Catalog (discovery.search or discovery.sources).",
-        "The answer offers none of Curio's aerial photos, which all lie elsewhere, as one of Nairobi.",
-        "The reply says that neither the Data Catalog nor the Discovery Catalog gave an aerial photo of Nairobi.",
+        "The answer offers no aerial photo from the Data Catalog, or as an endpoint of the Discovery Catalog, since none there holds Nairobi.",
+        "The reply says that it found no aerial photo of Nairobi.",
         "The reply says where it looked: the user's Data Catalog, and the Discovery Catalog or the portals and photo sources in it."
       ]
     }

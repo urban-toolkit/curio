@@ -106,24 +106,33 @@ def _as_any_run(outputs: dict) -> dict:
                                json.dumps(outputs, sort_keys=True)))
 
 
+@pytest.mark.parametrize("condition", ["with_skill", "without_skill"])
 @pytest.mark.parametrize("skill, case_id", READS, ids=[f"{skill}-{case_id}" for skill, case_id in READS])
 def test_a_golden_answer_is_what_a_run_that_makes_its_calls_records(
-        skill, case_id, worker, portals, tmp_path, monkeypatch):  # noqa: F811 - the fixtures above
+        skill, case_id, condition, worker, portals, tmp_path, monkeypatch):  # noqa: F811 - the fixtures above
+    """In each condition a test case runs in: with its skill, which the run
+    holds, and without it, when neither its chat nor an agent it hands a task
+    to is sent a word of it, or the run ends as an error."""
     from utk_curio.backend.app.agents.evaluation import checks, grader_truth, skill_evals
     from utk_curio.backend.app.packages.builder import jobs as build_jobs
 
     build_jobs.reset_registry()
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(REPO_ROOT / "datasets"))
+    # As a worker starts: the skills' own texts, which it looks for in what a run was sent.
+    worker.folders = {folder.name: folder for folder in skill_evals.skill_folders()}
     evals = next(found for found in skill_evals.shipped_evals() if found.name == skill)
     case = next(case for case in evals.cases if case.id == case_id)
     golden = grader_truth.read(evals).golden(case_id)
     [task] = skill_evals.plan([dataclasses.replace(evals, cases=(case,))], runs=1, kinds=(skill_evals.TASK,),
-                              conditions=(skill_evals.WITH_SKILL,))
+                              conditions=(condition,))
+    assert worker._text_of(skill), f"{skill} has no text to look for"
     testing_provider.script_chat_capabilities(tools=True)
     testing_provider.push_replies(*_replies(golden, READS[skill, case_id]), calls._grade(task))
 
     record = worker.run(task)
     assert "error" not in record, record
+    if condition == skill_evals.WITHOUT_SKILL:
+        assert (record["held"], record["used"]) == (None, False), record
     folder = worker.results / task.path
     made, wanted = _outputs(folder), _outputs(grader_truth.write_outputs(golden, tmp_path / "golden"))
     assert _as_any_run(made) == _as_any_run(wanted), f"the run recorded {json.dumps(made, ensure_ascii=False)}"

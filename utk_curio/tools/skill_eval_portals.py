@@ -1,11 +1,12 @@
 """The Discovery Catalog's portals as the skill evaluations' text runs meet them: recorded, never live.
 
 An agent that looks for data searches the portals of the Discovery Catalog,
-has one described before it proposes its download, and has the links of its
-candidates probed. A worker of the text set (``skill_eval_worker.py``)
-answers each of those requests from the copy CI's tests read
-(:data:`RECORDED`, which ``scripts/record_discovery_fixtures.py`` records), so
-every model meets the same portals and none of them is asked anything:
+has a dataset described before it proposes its download, and has the links of
+its candidates and of its node code probed. A worker of the text set
+(``skill_eval_worker.py``) answers each of those requests from the copy CI's
+tests read (:data:`RECORDED`, which ``scripts/record_discovery_fixtures.py``
+records), so every model meets the same portals and none of them is asked
+anything:
 
 - a request the copy holds gets its recorded answer;
 - a search gets the one the copy holds of the same portal whose every word is

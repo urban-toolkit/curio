@@ -29,8 +29,13 @@ CHICAGO = "source.cityofchicago.data-portal@1"
 #: The portal's table of every crime since 2001, and its page.
 CRIMES = "ijzp-q8t2"
 PAGE = f"https://data.cityofchicago.org/d/{CRIMES}"
-#: Ways to ask that portal for its crimes: the copy holds its search of the first.
-WORDINGS = ("crimes", "crime", "Crimes - 2001 to Present", "Chicago reported crimes since 2001")
+#: Each search of that portal the copy holds, with what it finds first, and
+#: other words that ask the same.
+WORDINGS = {
+    "crimes": (CRIMES, ("crime", "Crimes - 2001 to Present", "Chicago reported crimes since 2001")),
+    "building footprints": ("syp8-uezg", (
+        "Chicago building footprint", "building footprints of the City of Chicago, from its data portal")),
+}
 #: The portals whose search the copy holds other words of alone.
 SILENT = {CHICAGO, "source.esri.hub-opendata@1", "source.uk.data-gov@1"}
 
@@ -65,15 +70,17 @@ def _found(**params) -> tuple[list, dict]:
             {row["sourceId"]: row["status"] for row in found.get("unavailableSources") or []})
 
 
-def test_a_portals_search_finds_what_the_copy_holds_of_it_in_whatever_words(portals):
+@pytest.mark.parametrize("held", WORDINGS)
+def test_a_portals_search_finds_what_the_copy_holds_of_it_in_whatever_words(portals, held):
     """No two models word a search alike, and a portal finds the same table
     by any of them."""
-    recorded, _ = _found(q=WORDINGS[0], sourceId=CHICAGO)
-    assert recorded[0] == (CHICAGO, CRIMES) and {source for source, _ in recorded} == {CHICAGO}
-    for words in WORDINGS[1:]:
+    first, others = WORDINGS[held]
+    recorded, _ = _found(q=held, sourceId=CHICAGO)
+    assert recorded[0] == (CHICAGO, first) and {source for source, _ in recorded} == {CHICAGO}
+    for words in others:
         assert _found(q=words, sourceId=CHICAGO)[0] == recorded, words
     # A search of every source asks that portal too.
-    found, silent = _found(q=WORDINGS[-1])
+    found, silent = _found(q=others[-1])
     assert found == recorded and CHICAGO not in silent
 
 
@@ -110,9 +117,11 @@ def test_a_search_is_answered_by_one_that_asks_the_same_but_for_its_words(portal
 
 
 def test_a_candidates_link_to_a_portal_is_checked_in_the_copy_and_any_other_as_ever(app, monkeypatch):
-    """The links of a card's rows are probed before the user sees them: one on
-    a portal's host is answered as the portal was recorded, and one on any
-    other host goes to the probe as it came."""
+    """The links of a card's rows are probed before the user sees them, and
+    those of node code before it lands: one on a portal's host is answered as
+    the portal was recorded, so a link to a real dataset that a model writes
+    from memory checks out as it does live, and one on any other host goes to
+    the probe as it came."""
     from utk_curio.backend.app.agents.application import verify
     from utk_curio.tools import skill_eval_portals
 
@@ -128,6 +137,8 @@ def test_a_candidates_link_to_a_portal_is_checked_in_the_copy_and_any_other_as_e
     skill_eval_portals.install()
     page = verify.verify_external_source(PAGE)
     assert (page["status"], page["datasetId"]) == ("verified", CRIMES), page
+    written = verify.verify_external_source("https://data.cityofchicago.org/resource/hz9b-7nh8.json")
+    assert (written["status"], written["datasetId"]) == ("verified", "hz9b-7nh8"), written
     gone = verify.verify_external_source("https://data.cityofchicago.org/resource/aaaa-1111.json")
     assert gone["status"] == "unreachable" and "gave no answer to this request" in gone["detail"], gone
     assert asked and not any(live for _, live, _ in asked), asked
