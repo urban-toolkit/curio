@@ -447,8 +447,9 @@ Each window is asked for ten points on it, straight out. One with a wall right i
                     "layerRefs": [*ground("input_1", whole=True), *standing("input_1"),
                                   {"dataRef": "[!! input_0 !!]", "layerType": "windows", "replaces": "building_id", "title": shown, "isPick": True, "selectFields": ["windowId"],
                                    "getFnv": "share_[!! shown !!]", "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis", "colorMapRange": [0, "[!! top !!]"], "legend": True}]},
-            # A window with no view has no line, and a brush at the top of the first axis would take it all the same.
-            "plot": {"id": "facade-plot", "title": "Each line is a window", "filter": [{"attribute": "share_[!! shown !!]", "op": ">=", "value": 0}],
+            # A window with no view has no line, and a brush at the top of the first axis would take it all the same. The filter
+            # compares as text, where an empty value is "null": compared as a number it is 0.
+            "plot": {"id": "facade-plot", "title": "Each line is a window", "filter": [{"attribute": "share_[!! shown !!]", "op": "!=", "value": "null"}],
                      **each_line("[!! input_0 !!]", {"startsWith": "share_", "domain": [0, 1], "except": ["beyond"]}, "windowId", "[!! shown !!]", "[!! top !!]")},
             "links": [{"source": "facade-plot", "target": "facade-map", "layer": shown}]},
              widgets=[widget("choice", "shown", "Class to show", "sky", choices=CLASSES), widget("slider", "top", "Color up to", 1, min=0.1, max=1, step=0.1)], size=(1400, 560), tile=(430, 0, 1420, 760)),
