@@ -80,7 +80,7 @@
         "type": "curio.view-field/sample-views",
         "x": 1290,
         "y": 215,
-        "content": "\"\"\"Sample Views: places and directions to look from, all over an area.\n\nInput: the area's buildings, a row for each piece, with its height and\nmin_height above the ground in metres, or a node's tables with one named\nbuildings.\nOutput: points whose third coordinate is the eye's height, each with a bearing\nand a pitch. A render pass of an Autark node measures what is seen from each.\nThe Widgets tab sets how many looks there are, from the open, out of walls and\nfrom the street.\nThe first step of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.looks import sample_views\n\nreturn sample_views(\n    [!! input_0:buildings !!],\n    spacing=float([!! spacing !!]),\n    distance=float([!! distance !!]),\n    lowest=float([!! lowest !!]),\n    heights=int([!! heights !!]),\n    looks=int([!! looks !!]),\n    walls=int([!! walls !!]),\n    street=int([!! street !!]),\n    seed=int([!! seed !!]),\n)\n",
+        "content": "\"\"\"Sample Views: places and directions to look from, all over an area.\n\nInput: the area's buildings, a row for each piece, with its height and\nmin_height above the ground in metres, or a node's tables with one named\nbuildings.\nOutput: points whose third coordinate is the eye's height, each with a bearing\nand a pitch. A render pass of an Autark node measures what is seen from each.\nThe Widgets tab sets how many looks there are, from the open, out of walls and\nat a person's height.\nThe first step of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.looks import sample_views\n\nreturn sample_views(\n    [!! input_0:buildings !!],\n    spacing=float([!! spacing !!]),\n    distance=float([!! distance !!]),\n    lowest=float([!! lowest !!]),\n    heights=int([!! heights !!]),\n    looks=int([!! looks !!]),\n    walls=int([!! walls !!]),\n    street=int([!! street !!]),\n    seed=int([!! seed !!]),\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Choose places and directions to look from.",
@@ -284,7 +284,7 @@
       }
     ],
     "name": "Views of a city",
-    "description": "What can be seen from thousands of places of a city? Sample Views chooses where to look from, in the open, out of walls and from the street, and a render pass of an Autark node says how much of each view is building, tree, water, road, sidewalk or sky. The table it exports is what Train View Field learns from: example 43's dataset is this dataflow's, for Lower Manhattan. Another city goes in its first three nodes.",
+    "description": "What can be seen from thousands of places of a city? Sample Views chooses where to look from, in the open, out of walls and at a person's height, and a render pass of an Autark node says how much of each view is building, tree, water, road, sidewalk or sky. The table it exports is what Train View Field learns from: example 43's dataset is this dataflow's, for Lower Manhattan. Another city goes in its first three nodes.",
     "task": "Measure what is seen from thousands of places of a city, for the view field to learn.",
     "timestamp": 0,
     "provenance_id": "views-of-a-city",

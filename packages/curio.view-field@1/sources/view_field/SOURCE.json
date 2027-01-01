@@ -27,7 +27,7 @@
     "As the code: the encoding has no pi, the last hidden layer ends in ReLU, and a direction is three angles.",
     "Changed: 20 passes of 256 views a step, at a rate of 0.002 that climbs and then falls to 0, in double precision, in place of 100 passes of 8 at 0.00001. The last layer starts at the mean of what is seen: without that, a training on a few thousand views can end with every share at 0. On the original's own views it takes a tenth of the time and is off by 0.083 at places held out, where the original's network is off by 0.091.",
     "Changed: whole places are held out. The original holds single views out, whose neighbours from the same place it learned.",
-    "Changed: the places to look from start 2 m from a building and at 1.7 m, not 10 m and 5 m, go up to the tallest roof in the data, and come with looks out of walls and more from the street.",
+    "Changed: the places to look from start 2 m from a building and at 1.7 m, not 10 m and 5 m, go up to the tallest roof in the data, and come with looks out of walls and more at a person's height.",
     "Mended: the shares of a view add up to 1. The original's add up to 0.77 to 1.32 on views it never saw.",
     "Mended: a search moves the direction with the place, as the paper's Algorithm 1 does. The code draws a direction and keeps it.",
     "Mended: a search ends inside the range asked for, as the paper says, a margin away from its ends. The code aims at its middle.",

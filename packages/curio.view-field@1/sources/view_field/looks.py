@@ -30,12 +30,12 @@ def sample_views(buildings, *, spacing=30.0, distance=2.0, lowest=1.7, heights=1
     There are three kinds, each looking up to 5 degrees up or down. In the open: places at least *spacing* metres apart and
     *distance* from any building, each with *looks* random directions at each of *heights* heights, from *lowest* up to the
     tallest roof. Out of *walls* random points on the walls that face the open: half straight out, half up to 45 degrees
-    aside. And *street* places anywhere outside the buildings, at the *lowest* height, where people stand.
+    aside. And *street* places more at the *lowest* height, a person's, anywhere outside the buildings, over water too.
 
     *buildings* has a row for each piece of a building, with its ``height`` and ``min_height`` above the ground in metres.
-    Returns points in metres, in the area's zone of UTM, whose third coordinate is the eye's height, with ``view_id``;
-    ``place_id``, which the looks from one place share; ``bearing``, in degrees clockwise from north; and ``pitch``, in
-    degrees above the horizon.
+    Returns points whose third coordinate is the eye's height, in the buildings' own coordinate system when it measures in
+    metres, or else in the area's zone of UTM, with ``view_id``; ``place_id``, which the looks from one place share;
+    ``bearing``, in degrees clockwise from north; and ``pitch``, in degrees above the horizon.
     """
     if not isinstance(buildings, gpd.GeoDataFrame):
         raise ValueError("The buildings have no shapes. Sample Views needs their outlines, with their height and min_height.")
@@ -44,7 +44,7 @@ def sample_views(buildings, *, spacing=30.0, distance=2.0, lowest=1.7, heights=1
     buildings = buildings[buildings.geom_type.isin(["Polygon", "MultiPolygon"]) & ~buildings.geometry.is_empty]
     if not len(buildings):
         raise ValueError("There are no buildings here to look around.")
-    buildings = buildings.to_crs(buildings.estimate_utm_crs())
+    buildings = _in_metres(buildings)
     rng = np.random.default_rng(seed)
     west, south, east, north = buildings.total_bounds
     side = max(east - west, north - south)
@@ -75,7 +75,7 @@ def sample_views(buildings, *, spacing=30.0, distance=2.0, lowest=1.7, heights=1
     every = pd.concat([in_the_open, out_of_walls, from_the_street], ignore_index=True).round(2)
     if every.empty:
         raise ValueError("These settings choose no place to look from.")
-    print(f"{len(every):,} looks: {len(in_the_open):,} from {len(spots):,} places in the open, {walls:,} out of walls, {street:,} from the street.")
+    print(f"{len(every):,} looks: {len(in_the_open):,} from {len(spots):,} places in the open, {walls:,} out of walls, {street:,} more at {lowest:g} m.")
     return gpd.GeoDataFrame({"view_id": [f"v{i}" for i in range(len(every))], **every[["place_id", "bearing", "pitch"]]},
                             geometry=gpd.points_from_xy(every["x"], every["y"], every["z"]), crs=buildings.crs)
 
@@ -86,6 +86,24 @@ def foot_and_roof(buildings):
                  for name in ("min_height", "height"))
     low = np.nan_to_num(low, nan=0.0)
     return low, np.maximum(np.nan_to_num(high, nan=NO_HEIGHT), low)
+
+
+def in_a_piece(at, outlines, low, high):
+    """Which of the points *at*, by x, y and height, lie in a piece: within one of the *outlines*, a tree, from its foot to its
+    roof."""
+    point, piece = outlines.query(shapely.points(at[:, :2]), predicate="within")
+    inside = np.zeros(len(at), bool)
+    inside[point[(low[piece] <= at[point, 2]) & (at[point, 2] <= high[piece])]] = True
+    return inside
+
+
+def _in_metres(buildings):
+    """The *buildings* as they are when their system measures the ground in metres, within a hundredth, or else in the area's
+    zone of UTM."""
+    zone = buildings.to_crs(buildings.estimate_utm_crs())
+    if not buildings.crs.is_geographic and abs(buildings.area.sum() / zone.area.sum() - 1) < 0.02:
+        return buildings
+    return zone
 
 
 def _until(count, draw, width, none):
@@ -118,9 +136,8 @@ def _out_of_walls(shapes, low, high, count, rng):
         x, y, dx, dy, long, foot, roof = sides[rng.choice(len(sides), count, p=size / size.sum())].T
         along, z = rng.uniform(0.02, 0.98, count), foot + rng.uniform(0, 1, count) * (roof - foot)
         x, y = x + along * dx, y + along * dy
-        front, behind = tree.query(shapely.points(x + dy / long, y - dx / long), predicate="within")
-        blind = front[(low[behind] <= z[front]) & (high[behind] >= z[front])]
-        return np.delete(np.c_[x, y, z, np.degrees(np.arctan2(dy, -dx))], np.unique(blind), axis=0)
+        blind = in_a_piece(np.c_[x + dy / long, y - dx / long, z], tree, low, high)
+        return np.c_[x, y, z, np.degrees(np.arctan2(dy, -dx))][~blind]
 
     x, y, z, out = _until(count, draw, 4, "Hardly any wall here faces the open. Set Looks out of walls to 0.").T
     aside = np.where(rng.random(count) < 0.5, 0.0, rng.uniform(-45, 45, count))
