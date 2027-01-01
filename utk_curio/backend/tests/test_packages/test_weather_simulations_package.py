@@ -87,9 +87,9 @@ def _rules() -> dict:
     return json.loads((PACKAGE / "grammars" / "wrf-ensemble.schema.json").read_text(encoding="utf-8"))
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture()
 def module(tmp_path_factory):
-    """While the tests run, the package's module imports by name, as in a run."""
+    """While the test runs, the package's module imports by name, as in a run. It is gone after it, as after a run."""
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util.staging import stage_package_modules
 
@@ -592,7 +592,6 @@ def test_the_example_of_the_readme_runs_from_its_dates_to_the_zip_of_its_runs(no
     """Its loading node, its document and its Data Export node, one after the other as they stand there."""
     import zipfile
 
-    from utk_curio.sandbox.util.input_layers import curio_layer
     from utk_curio.sandbox.util.input_names import call_as_node
 
     readme = (PACKAGE / "README.md").read_text(encoding="utf-8")
@@ -602,8 +601,7 @@ def test_the_example_of_the_readme_runs_from_its_dates_to_the_zip_of_its_runs(no
     assert got["runs"]["run"].tolist() == ["root", "wsm6", "mrf", "mrf-bmj", "damped"]
     assert got["runs"].loc[3, ["from", "cumulus", "boundaryLayer"]].tolist() == ["mrf", "BMJ", "MRF"]
 
-    exports = exports.replace("[!! input_0:files !!]", 'curio_layer(input_0, "files")')
-    path = call_as_node(textwrap.indent(exports, "    "), {"curio_output_file": lambda name: str(tmp_path / name), "curio_layer": curio_layer}, got, [0])
+    path = call_as_node(textwrap.indent(exports, "    "), {"curio_output_file": lambda name: str(tmp_path / name)}, got, [0])
     with zipfile.ZipFile(path) as folders:
         assert sorted(folders.namelist())[:4] == [f"damped/{name}" for name in ("namelist.input", "namelist.wps", "run.json", "run_wrf.py")]
         assert folders.read("mrf/namelist.input").decode() == got["files"]["mrf"]["namelist.input"] and len(folders.namelist()) == 20

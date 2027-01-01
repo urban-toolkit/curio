@@ -132,8 +132,8 @@ Three things, each under its name:
   WRF's two settings files, `run.json`, the run in a few words, and `run_wrf.py`, its
   script.
 
-Read one in the next node as `[!! input_0:runs !!]`, `[!! input_0:domains !!]` or
-`[!! input_0:files !!]`.
+The next node reads the table as `[!! input_0:runs !!]` and the layer as
+`[!! input_0:domains !!]`. The texts are for code alone: `input_0["files"]`.
 
 ## What it refuses
 
@@ -163,7 +163,7 @@ import zipfile
 
 path = curio_output_file("runs.zip")
 with zipfile.ZipFile(path, "w") as folders:
-    for run, texts in [!! input_0:files !!].items():
+    for run, texts in input_0["files"].items():
         for name, text in texts.items():
             folders.writestr(f"{run}/{name}", text)
 return path
