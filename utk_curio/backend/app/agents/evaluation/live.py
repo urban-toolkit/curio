@@ -339,7 +339,7 @@ class LiveRun:
             others = {run["model"] for run in record.runs if run["model"]} - {self.model}
             if self.model and others:
                 raise LiveEvalRefused(f"{self.model} was asked, and {', '.join(sorted(others))} answered too")
-            spec = self.client.json(f"/api/projects/{project_id}")["spec"]
+            spec = self.client.told(f"/api/projects/{project_id}")["spec"]
             record.generated_spec = spec
             record.digests = Digests(
                 fixture_sha256=fixture.fixture_sha256(),
@@ -410,7 +410,7 @@ class LiveRun:
         and press its Run all, and say on *record* how each node ended and what
         keeps it from working (``builds.problems``). *solved* is what the
         agents' Solve came to, which says why a node holds nothing."""
-        spec = self.client.json(f"/api/projects/{project_id}")["spec"]
+        spec = self.client.told(f"/api/projects/{project_id}")["spec"]
         nodes, run, shown = builds.nodes_of(spec), self._run_dataflow(project_id), None
         record.ran = bool(nodes)
         # One that still ran at its time's end would go on as long in the page.
