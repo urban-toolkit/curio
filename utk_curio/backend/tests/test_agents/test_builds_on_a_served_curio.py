@@ -45,6 +45,8 @@ USED = {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 40}
 WIDGET = load_fixture(FIXTURE_ROOT / "dataflows" / "widget.prompt.json")
 #: The model each build's account is set to, one of this Curio's own.
 MODEL = "asked-model"
+#: The model's own server behind a gateway, which the gateway's error names.
+SERVER = "gpu-07.models.internal"
 
 
 class Model:
@@ -234,9 +236,25 @@ def test_a_build_another_model_answered_part_of_is_not_judged(driven, monkeypatc
 
 def test_a_turn_that_failed_says_so_and_what_it_spent_is_counted(driven, monkeypatch):
     def fails():
-        raise RuntimeError("the model's server went away")
+        raise RuntimeError(f"502 from http://{SERVER}:8000/v1")
 
     Model(monkeypatch, thinks=fails, numbers=NUMBERS, doubled=DOUBLED)
     record = driven.build()
     assert record.works is None and record.error.startswith("the agent's turn failed: ")
     assert record.usage == USED and [run["status"] for run in record.runs] == ["error"]
+    assert SERVER not in json.dumps(record.as_dict())
+
+
+def test_a_build_whose_builder_failed_names_no_server_in_what_is_kept_of_it(driven, monkeypatch):
+    """What is kept of a build is published. A hosted Curio says in words of its
+    own how a call of its models failed, in the chat, the plan and the node's
+    result, where the gateway's would name the server behind it."""
+    def down(at):
+        raise RuntimeError(f"502 from http://{SERVER}:8000/v1")
+
+    monkeypatch.setattr(live, "WAITS_S", 1)
+    Model(monkeypatch, numbers=down, doubled=DOUBLED)
+    record = driven.build()
+    assert record.error is None, record.error
+    assert record.works is False and record.problems[0]["error"].startswith("nobody wrote what it holds: ")
+    assert SERVER not in json.dumps(record.as_dict())
