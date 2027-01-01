@@ -185,7 +185,7 @@ def test_a_node_gets_its_tries_over_every_pass_of_a_solve_and_no_more(driven, mo
     doubled = next(node["node"] for node in record.nodes if node["name"] == "Doubled")
     tried = record.as_dict()["tried"][doubled]
     assert len(tried) >= 3, tried
-    assert all("no such row" in one["code"] and "no such row" in one["detail"] for one in tried), tried
+    assert all("no such row" in one["code"] and "no such row" in one["stderrTail"] for one in tried), tried
 
 
 def test_what_a_solve_left_when_its_own_time_was_over_is_solved_in_the_next(driven, monkeypatch):
