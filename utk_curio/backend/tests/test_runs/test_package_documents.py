@@ -16,7 +16,8 @@ table it gives.
 - nothing changed: nothing runs. The document, the widget's value, the table on
   its input, and the package's rules or function: each changed alone, the node
   runs again and gives what it then says;
-- a copy of the dataflow shows its result, and runs nothing for it;
+- a copy of the dataflow shows its result, and runs nothing for it, one made
+  by someone who lacks the package too;
 - a document with mistakes names them all at once, one that the function
   refuses shows the function's words alone, an error the package did not
   foresee shows whole, and a document that is no JSON stops before the
@@ -35,8 +36,9 @@ import pytest
 
 from utk_curio.backend.tests._support import garden_plans, sandbox_reads
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
-from utk_curio.backend.tests.test_runs.test_reopen_shows_last_results import _as_a_play_posts
-from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (
+from utk_curio.backend.tests.test_runs.test_copies_bring_results import _copy
+from utk_curio.backend.tests.test_runs.test_reopen_shows_last_results import _as_a_play_posts, _opens
+from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa: F401 - people is a fixture
     CODE,
     _create,
     _edge,
@@ -46,6 +48,7 @@ from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (
     _reused,
     _run,
     _steps,
+    people,
 )
 
 NODE_MARK = re.compile(r"# node (\S+)")
@@ -249,6 +252,27 @@ def test_a_copy_of_the_dataflow_shows_the_result_and_runs_nothing_for_it(client,
 
     assert run["status"] == "succeeded", run
     assert _sent(asked)[before:] == []
+
+
+def test_a_copy_of_someone_without_the_package_uses_the_result_too(client, garden, people, asked):  # noqa: F811 - a fixture
+    """Bob has no Garden Plans: the table that Alice's run made comes with his
+    copy, as a node of code's does (``test_copies_bring_results.py``)."""
+    token, _folder = garden
+    project_id = _create(client, token, _nodes(), EDGES)
+    made = _outputs(_run(client, token, project_id))
+    before, bob = len(_sent(asked)), people.tokens["bob"]
+
+    copy_id = _copy(client, people, project_id, "bob")
+
+    assert _opens(client, bob, copy_id) == (made, [])
+    run = _run(client, bob, copy_id)
+    assert run["status"] == "succeeded", run
+    assert _outputs(run) == made and _sent(asked)[before:] == []
+    # Another season is another plan, which nobody there can make.
+    _resave(client, bob, copy_id, _nodes(season="fall"), EDGES)
+    steps = _steps(_run(client, bob, copy_id))
+    assert [steps[node]["status"] for node in ("lengths", "garden", "beds")] == ["ok", "error", "skipped"], steps
+    assert f"No installed package provides {garden_plans.PLAN}@1" in json.dumps(steps["garden"]) and _sent(asked)[before:] == []
 
 
 #: A document that stops its node: itself, the whole of what the node says, and
