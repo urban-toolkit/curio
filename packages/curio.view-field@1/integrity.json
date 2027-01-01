@@ -1,21 +1,21 @@
 {
   "sha256": {
-    "README.md": "bb23dcd4bd0a83b3fbf7a7bfb1463c96e072832baee5aec04f9de3244df00f8f",
-    "manifest.json": "dbb854fa6e3ad392fcf27eedb2401a67ead368fbbaff298b58fb8dc51c867ed0",
-    "skills/view-field/SKILL.md": "9d12b2ff72f5a82da04328603aeeb9ab8600e153adb0d673ec2f495d2e3709c4",
-    "skills/view-field/evals/evals.json": "30af9d85c8f14914f0a4ead2892aadb1e5558681e402b4b15012feb9a1021ff2",
-    "skills/view-field/evals/truth.json": "a40722904d2ff02005ff5325f49427772056a2c338ec08c2f5481d5ccb85bc35",
-    "sources/estimate-views.py": "51bd111d6dd8493089c08ef75b329ec664c091418290b44b34c4eae3b5e5d720",
+    "README.md": "8b3fef5995bd6a36ffcbed425f5424775b709d9cde0a97d7ff0ebf5987f1ce06",
+    "manifest.json": "95844d93b84ccc2d2357f8a7cd64515833a1e2da154c8a166a2731086a87d456",
+    "skills/view-field/SKILL.md": "74e7d5f18df129d72725ef1bd802cd24bacc33f0905b85e0e23e726a2cca3ed3",
+    "skills/view-field/evals/evals.json": "dd526eabfd2f57b5356d14a50b916ee1cc22ea0dd252a89eb88d956166e9cb7e",
+    "skills/view-field/evals/truth.json": "305acd420a83cb19fa7d3ccc3ace7d174dad773918d1628986200f397fd681a2",
+    "sources/estimate-views.py": "2442be74e32b85c3fff6ed6d7022c48cc7a48731ee3e314eb9afa3b739eeaa5e",
     "sources/find-views.py": "50870d64f3a951958fbe5ff0ace62ce045b1f43d48fa02dede1be34aa4193493",
-    "sources/sample-views.py": "0b408bf05b481552cac4fc097afa4a358ab72c091087aef03f18dd60ccf6e581",
+    "sources/sample-views.py": "c9fb211d85764b88984f76751d688298f4037aae8ac980be961781189b368ec8",
     "sources/train-view-field.py": "dc15207b7a832b638e2313ada3df3bd9e2dbf243eec0ecdb8902235ba52cefd3",
-    "sources/view_field/SOURCE.json": "c5b7567cab983268e37b20869491174b481b7a70f69517e2ac4c47a380adf2d1",
+    "sources/view_field/SOURCE.json": "996951cfe95262db6a58826bba779f777512091281b55c12e944de2cc6a37d52",
     "sources/view_field/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "sources/view_field/estimates.py": "89e8bd1fbae6e0ad64b9a6b7a004eaa65e49c6b4fdfd50681711bb410a7ba24e",
+    "sources/view_field/estimates.py": "ff098181b4b06d3638ec614f6867fdf9b51b88e0bdb01c16db0dad29426d2df7",
     "sources/view_field/learning.py": "9f8105d8bc381b0f2fbe153171bc1d34346b8fcb0e364cabcd13b5bfd60f30f1",
-    "sources/view_field/looks.py": "ba15105d545b02b326875005fbb31c99faf65e87fd1f087bce1d5b999d3fb48c",
+    "sources/view_field/looks.py": "2f60a0831e578a3560c27f07bc505476a16e16d5099f25b861529e0c428315eb",
     "sources/view_field/network.py": "349e08d4ea2fa452098b55a186a7dd779d3e3b60acd8b7e6f1080bca7b943c3d",
-    "sources/view_field/search.py": "a0fbec8c5c0536f7ef8f99ec3164911dd452749897cbf5a8c9b87cd3daabed1e",
-    "sources/view_field/training.py": "79e91845ca81c89bb7ef188fe6510f7ecad06a36a02e33888ddc53dfbbb0143b"
+    "sources/view_field/search.py": "1cf59adff596e62058dd51e88f681ea77f2fc1bd4627f867f150b0c4965b37c4",
+    "sources/view_field/training.py": "e39e9de41d9e2b0f83c067a835e81233e8c0242bf5f042ef001f3a53d9290491"
   }
 }

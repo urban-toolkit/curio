@@ -41,11 +41,12 @@ pytestmark = pytest.mark.accounts
 TOWER = json.loads((EXAMPLES / "44-views-a-tower-takes.json").read_text(encoding="utf-8"))
 BEEKMAN = "way/278087102"
 
-# The class of each bar that a Vega-Lite chart draws, with the color it is painted in.
+# The class of each bar that a Vega-Lite chart draws, with the color it is painted in. A class of which no window loses has a bar
+# of no width.
 _BARS_JS = """(id) => {
     const bars = [];
     const walk = (held) => (held.items || []).forEach((item) => {
-        if (held.marktype === 'rect' && item.datum && item.datum.class) bars.push([item.datum.class, item.fill || null]);
+        if (held.marktype === 'rect' && item.width > 0 && item.datum && item.datum.class) bars.push([item.datum.class, item.fill || null]);
         walk(item);
     });
     walk(window.__curioVegaViews['vega' + id].scenegraph().root);

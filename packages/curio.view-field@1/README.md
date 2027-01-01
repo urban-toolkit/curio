@@ -18,7 +18,7 @@ Catalog** dropdown.
 |---|---|---|---|
 | `curio.view-field/sample-views` | Sample Views | The area's buildings | Places and directions to look from |
 | `curio.view-field/train-view-field` | Train View Field | Views, with the share of each that each class fills | The field, the views held out, and how far off it is |
-| `curio.view-field/estimate-views` | Estimate Views | The field, and places or windows | The same rows, with a share for each class |
+| `curio.view-field/estimate-views` | Estimate Views | The field, places or windows, and the buildings | The same rows, with a share for each class |
 | `curio.view-field/find-views` | Find Views | The field, an area to look in, and the buildings | Places with such a view, the best first |
 
 Nothing in them names a city or a class. The place comes with the buildings, and
@@ -47,7 +47,8 @@ three nodes between, for any city.
 It reads the buildings as a layer, or as the table `buildings` of what a node
 hands on: a row for each piece, with `height` and `min_height` above the ground.
 A piece with no height counts as 6 m, as an Autark map draws it. The looks come
-out in the area's zone of UTM.
+out in the buildings' own coordinate system when it measures in metres, and else
+in the area's zone of UTM.
 
 | Widget | Default | What it sets |
 |---|---|---|
@@ -57,7 +58,7 @@ out in the area's zone of UTM.
 | Heights, up to the tallest roof (`heights`) | 10 | How many heights each place looks from |
 | Looks at each height (`looks`) | 2 | In random directions |
 | Looks out of walls (`walls`) | 10,000 | From random points on the walls that face the open |
-| More looks from the lowest height (`street`) | 10,000 | From where people stand |
+| More looks from the lowest height (`street`) | 10,000 | From anywhere outside the buildings, a river included |
 | Seed (`seed`) | 1 | The same seed gives the same looks again. On another machine, those out of walls may be others |
 
 ## Train View Field
@@ -89,11 +90,16 @@ same network each time. Another learns one that is as good and not the same.
 Its second input is a table of places with a `bearing`, in any coordinate system,
 or the windows of a [windows pass](../../docs/USAGE.md#windows-and-clusters-passes)
 whose table is named `windows`. A window counts as the mean of a few random
-points on it, looking straight out (**Points a window**, `points`, 10).
+points on it, looking straight out (**Points a window**, `points`, 10). Its third
+input is the buildings, as Sample Views reads them.
 
-A field knows nothing past the area and the heights of the views it learned. A
-place there is left out, and the run says how many were. When every place is
-there, the node stops and says what area and heights the field knows.
+A field knows nothing past the area, the heights and the tilts of the views it
+learned, nor inside a building. A place there is left out, and the run says how
+many were. When every place is, the node stops and says what the field knows.
+
+A window there keeps its row and has no shares, and so does one with a building
+less than a metre in front of it, as on the walls where two pieces of a building
+touch. A map draws a roof only over walls whose windows it has.
 
 ## Find Views
 
@@ -109,19 +115,19 @@ stay in the area, which can be areas or lines, and out of the buildings.
 | Tilt of the look, at most (`tilt`) | 0 degrees | A person looks level |
 | Places to find (`count`) | 100 | At most |
 | Between places (`apart`) | 10 m | So that one good spot is not handed on many times |
-| Aim inside the range by (`margin`) | 10 points | The field is an estimate, and a search ends where it is too hopeful |
+| Aim inside the range by (`margin`) | 10 points | The field is an estimate, and a search ends where it is too hopeful. A range less than twice as wide is aimed at in its middle |
 | Seed (`seed`) | 1 | |
-| And (`conditions`) | | More to ask for, such as `tree >= 0.1` or `tree / (road + sidewalk) > 1` |
+| And (`conditions`) | | More to ask for, such as `tree >= 0.1` or `tree / (road + sidewalk) > 1`. A share goes from 0 to 1 here |
 
 **To look for what a brush picked,** plot the field's views with an axis for each
 share, add a selection tag to this node with `view_id` as its column, and hand it
 on in the node's code: `brushed=[!! selection brushed !!],`. The views brushed say
 which axes the brush is on and how far. The menu counts again once nothing is
-brushed.
+brushed. Another seed or other views hold others out, so brush again after them.
 
 **Check what it finds.** Feed the places to a render pass and compare. On Lower
-Manhattan, over five trainings, Autark confirmed 86 to 91% of the places found
-with a view of the river from the street, and 42 to 60% of those with a view of
+Manhattan, over five trainings, Autark confirmed 85 to 91% of the places found
+with a view of the river from the street, and 48 to 56% of those with a view of
 trees.
 
 ## Examples
