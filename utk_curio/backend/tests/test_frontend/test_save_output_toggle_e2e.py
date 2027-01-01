@@ -1,8 +1,8 @@
-"""Playwright E2E for #445: only nodes that can save an output show the toggle.
+"""Playwright E2E for #445: only nodes that can save an output offer to.
 
 Vega-Lite and Simple View nodes pass their input through and never save it, so
-the save-output toggle beside their play button did nothing. A node that
-computes a dataset keeps the toggle.
+the Save output they had did nothing. A node that computes a dataset has it in
+its menu.
 
 Run::
 
@@ -19,6 +19,7 @@ import pytest
 from .utils import (
     drag_builtin_to_canvas,
     node_locator,
+    node_menu_setting,
     require_owner_view,
     stub_login_and_enter_workflow,
 )
@@ -33,11 +34,7 @@ VEGA_TILE = "#tile-vis-vega"
 SIMPLE_TILE = "#tile-vis-simple"
 
 
-def _toggle(page, node_id: str):
-    return node_locator(page, node_id).locator(f"input#save-output-{node_id}")
-
-
-def test_view_nodes_have_no_save_toggle_and_computing_nodes_keep_it(
+def test_view_nodes_have_no_save_output_and_computing_nodes_keep_it(
     app_frontend: "FrontendPage",
     current_server: str,
     page,
@@ -57,13 +54,13 @@ def test_view_nodes_have_no_save_toggle_and_computing_nodes_keep_it(
     vega = drag_builtin_to_canvas(page, VEGA_TILE, at=(760, 150))
     simple = drag_builtin_to_canvas(page, SIMPLE_TILE, at=(150, 600))
 
-    # The computing node's toggle is the control for this check.
-    expect(_toggle(page, analysis)).to_be_attached(timeout=15000)
-    # The Vega-Lite node keeps its play button, so its footer has rendered
-    # once that is there; the toggle beside it must not be.
-    expect(
-        node_locator(page, vega).locator("svg.fa-circle-play")
-    ).to_be_visible(timeout=15000)
-    expect(_toggle(page, vega)).to_have_count(0)
+    # Play mounts with the editor, and Save output comes with it: once a node
+    # has it, its menu is whole.
+    for node_id in (analysis, vega):
+        expect(node_locator(page, node_id).locator("svg.fa-circle-play")).to_be_visible(timeout=15000)
     expect(node_locator(page, simple)).to_be_visible(timeout=15000)
-    expect(_toggle(page, simple)).to_have_count(0)
+    # The computing node's is the control for this check; the e2e stack turns
+    # it on for every new node.
+    assert node_menu_setting(page, analysis, "Save output") is not None
+    assert node_menu_setting(page, vega, "Save output") is None
+    assert node_menu_setting(page, simple, "Save output") is None

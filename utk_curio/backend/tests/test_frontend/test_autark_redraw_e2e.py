@@ -26,6 +26,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 import pytest
 
 from .utils import (
+    choose_in_node_menu,
     node_locator,
     require_owner_view,
     require_webgpu,
@@ -119,9 +120,8 @@ _CANVAS_REPLACED_JS = """(id) => {
 }"""
 _CANVAS_KEPT_JS = """() => { const kept = window.__curioKeptMapCanvas; return !!kept && kept.isConnected; }"""
 
-# A node's Provenance button opens its runs in the provenance drawer, which
+# Provenance, in a node's menu, opens its runs in the provenance drawer, which
 # lists each run, or says it has none.
-_PROVENANCE_BUTTON = '.nav-link[data-rr-ui-event-key="provenance"]'
 _DRAWER = '[data-curio-provenance-drawer="true"]'
 _RUN = f"{_DRAWER} [data-provenance-item]"
 _NO_RUNS = "No runs yet"
@@ -138,8 +138,7 @@ def _runs_listed(page, node_id: str, *, at_least: int) -> int:
     it is closed again before the test goes on. The count is the one the check
     that passed saw.
     """
-    node = node_locator(page, node_id)
-    node.locator(_PROVENANCE_BUTTON).first.click()
+    choose_in_node_menu(page, node_id, "Provenance")
     page.get_by_role("dialog", name="Node provenance").wait_for(state="visible", timeout=20000)
     try:
         handle = page.wait_for_function(_RUNS_JS, arg=[_RUN, at_least], timeout=30000, polling=100)

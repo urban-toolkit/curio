@@ -54,7 +54,7 @@ writes:
   stay as they are. A fix stays while the list holds an edit of its own that
   a person changed, or something after it that builds on it: the change
   stays applied until its last fix goes (``map_changes.undo``);
-* a network's save turns the Map Editor's Save output dataset off again, as a
+* a network's save turns the Map Editor's Save output off again, as a
   new point, only while it is on (``map_changes.undo_save``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;

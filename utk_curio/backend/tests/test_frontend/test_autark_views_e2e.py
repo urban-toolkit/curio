@@ -74,6 +74,7 @@ from .utils import (
     frame_nodes,
     load_artifact_as_dict,
     node_locator,
+    pin_node,
     play_node,
     read_node_error_text,
     require_owner_view,
@@ -373,10 +374,10 @@ def test_two_maps_of_one_table_each_reframe_alone_and_a_pick_is_sent_under_the_m
 def test_a_node_of_two_views_pinned_to_a_dashboard_draws_both_in_its_one_tile(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    from .test_dashboard_page_e2e import _open_dashboard, _pin, _save
+    from .test_dashboard_page_e2e import _open_dashboard, _save
 
     session = _enter(page, app_frontend, current_server, _spec(LINKED), "autk_views_tile")
-    _pin(page, VIEWS)
+    pin_node(page, VIEWS)
     _save(page)
     _open_dashboard(page, app_frontend.base_url, session["project"]["id"])
     assert_autark_map_drawn(page, VIEWS, timeout=120000)

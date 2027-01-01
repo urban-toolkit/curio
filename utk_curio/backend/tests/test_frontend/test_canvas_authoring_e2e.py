@@ -44,12 +44,14 @@ from .utils import (
     dataset_widget_state,
     drag_to_canvas,
     drag_builtin_to_canvas,
+    node_locator,
     open_tools_palette,
     run_node_and_wait,
     save_dataflow,
     save_workflow_test_screenshot,
     set_node_code,
     require_owner_view,
+    settled_viewport,
     stub_login_and_enter_workflow,
     wait_for_node_code,
 )
@@ -218,6 +220,15 @@ def test_build_and_run_dataflow_from_scratch(
     assert state["value"] == DATASET_ID and DATASET_ID in state["datasetRefs"], (
         f"the loader does not hold the CSV: {state}"
     )
+
+    # Its DATASET pill leads back to the dataset's row, which the palette marks,
+    # and the canvas stays where it is.
+    view = settled_viewport(page)
+    node_locator(page, loader_id).get_by_role("button", name=re.compile("^Reveal dataset ")).click()
+    row = page.locator(f'#datasets-palette [data-dataset-id="{DATASET_ID}"][data-curio-revealed="true"]')
+    expect(row).to_be_in_viewport(ratio=1, timeout=10000)
+    assert settled_viewport(page) == view, "a click on the DATASET pill moved the canvas"
+    close_tools_palette(page, "datasets")
 
     # 3. SECOND NODE, from the rail's Built-in palette.
     transform_id = drag_builtin_to_canvas(page, TRANSFORM_TILE, at=POS_TRANSFORM)

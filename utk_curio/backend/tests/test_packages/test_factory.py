@@ -290,7 +290,7 @@ def _chart():
         editor="grammar", hasCode=False, hasGrammar=True, behavior="vega", grammarId="vega-lite",
         bidirectional=True, view={"keyFields": ["/params/*/select/fields"]}, hasProvenance=True,
         containerStyle={"nodeWidth": 460, "nodeHeight": 300}, starterIsContent=True,
-        loadsDataset=True, opensOnControls=True, widgets=[{"name": "limit", "type": "number"}],
+        loadsDataset=True, dataIconRefs={"csv": "fa-solid:file-csv"}, opensOnControls=True, widgets=[{"name": "limit", "type": "number"}],
         badge="VEGA", iconRef="fa-solid:chart-line", paletteOrder=7,
         dataflowCategories={"tags": ["Charts"]},
     )

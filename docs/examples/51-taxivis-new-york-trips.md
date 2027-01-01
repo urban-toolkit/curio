@@ -149,7 +149,7 @@ for every 100 ends, and LaGuardia 62%, or 162. On the right, the darkest places 
 about go: 15.9% of those from Harlem and East Harlem stay in Harlem, 14.8% go to the Upper East Side and 11.3% to the
 Upper West Side. Its menu has six other measures. The whole map is gray where the measure you choose has no number.
 
-The menus of a node are on its **Widgets** tab, the toolbox in its header. On the dashboard they are on its tile.
+The menus of a node are on its **Widgets** tab, in its header. On the dashboard they are on its tile.
 
 **Places compared** ranks the 40 places where most trips end, those with the fewest starts for their ends first. Its menu
 ranks every place by its trips instead, and says "too few" of one with fewer than 50 ends in the file. Click a

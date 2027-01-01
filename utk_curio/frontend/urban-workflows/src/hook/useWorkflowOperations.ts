@@ -92,7 +92,7 @@ export interface WorkflowOperationsDeps {
     onNodesChange: (changes: NodeChange[]) => void;
     onConnect: (connection: Connection, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean, sourceAddedByLoad?: boolean, targetAddedByLoad?: boolean) => void;
     addNode: (node: Node, customWorkflowName?: string, provenance?: boolean) => void;
-    // Workflow-wide default for the per-node "Save output dataset" toggle,
+    // Workflow-wide default for the per-node "Save output",
     // sourced from the backend (CURIO_DEFAULT_SAVE_NODE_OUTPUT) via FlowProvider.
     defaultSaveOutputDataset: boolean;
     /**
@@ -1056,7 +1056,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
      * the serialization boundary and drop refs we can't normalize.
      */
     const buildOutputRefs = (): OutputRef[] => {
-        // Honor the per-node "Save output dataset" toggle (defaults to
+        // Honor the per-node "Save output" (defaults to
         // CURIO_DEFAULT_SAVE_NODE_OUTPUT): only saving-enabled nodes persist
         // their output as a computed dataset. Shared with the catalog's live
         // discovery via ``buildSaveableLiveOutputs`` so the save-time and

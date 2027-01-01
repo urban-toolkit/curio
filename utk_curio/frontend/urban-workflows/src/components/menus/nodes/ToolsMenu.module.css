@@ -21,6 +21,13 @@
     pointer-events: none;
 }
 
+/* The tile or row a node asked to be shown (scrollToPaletteItem). */
+.paletteDock [data-curio-revealed="true"] {
+    border-radius: 5px;
+    background-color: rgba(251, 170, 105, 0.18);
+    box-shadow: inset 0 0 0 2px rgb(251, 170, 105);
+}
+
 /* Capped to the viewport so the rail cannot run past the fold. Nothing used to
    constrain it, so on a short screen the Run-all button at its foot was simply
    drawn off screen with no way to scroll to it - unreachable on a 1366x768

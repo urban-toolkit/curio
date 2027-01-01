@@ -23,12 +23,12 @@ from .utils import (
     REPO_ROOT,
     _wait_for_reactflow_ready,
     dismiss_toasts,
-    frame_nodes,
     node_locator,
     play_node,
     require_owner_view,
     stub_login_and_enter_workflow,
     wait_for_node_done,
+    zoom_in_on,
 )
 
 pytestmark = pytest.mark.accounts
@@ -96,12 +96,13 @@ def test_a_simple_view_shows_example_06s_tables_as_its_pool_does(app_frontend, c
 
     # The roads, opened in both: their rows, with the pool's columns.
     dismiss_toasts(page)
-    frame_nodes(page, [POOL, VIEW])
+    zoom_in_on(page, POOL)
     pool.locator(POOL_TABS).nth(LAYERS.index(ROADS)).click()
+    expect(pool.locator(ROWS).first).to_be_visible(timeout=30000)
+    zoom_in_on(page, VIEW)
     view.locator(VIEW_TABS).nth(LAYERS.index(ROADS)).click()
     expect(pool.locator(f"{POOL_TABS}.active")).to_have_text(ROADS)
     expect(view.locator(f"{VIEW_TABS}.active")).to_have_text(ROADS)
-    expect(pool.locator(ROWS).first).to_be_visible(timeout=30000)
     expect(view.locator(ROWS).first).to_be_visible(timeout=30000)
     columns = [name for name in pool.locator(HEADERS).all_text_contents() if name != FLAGS]
     assert columns, f"the pool's {ROADS} tab shows no column but its {FLAGS} flags"

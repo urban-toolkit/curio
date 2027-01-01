@@ -60,6 +60,8 @@ import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    enable_save_output,
+    node_menu_setting,
     SandboxRuns,
     _wait_for_reactflow_ready,
     api_json,
@@ -323,23 +325,18 @@ def _enable_save_toggle(page, node_id: str) -> None:
     """Flip the node's save-output toggle on through the UI.
 
     Deliberately not left to the deployment default, which is off: "the user
-    enabled the toggle" is the scenario #180 reports. Keying on the aria-label
-    makes the click double as an assertion that the toggle actually flipped.
+    enabled the toggle" is the scenario #180 reports. ``enable_save_output``
+    checks that the menu then says it is on.
 
     The toggle records the outputs the canvas holds a moment later (its Save
     sends the node's output to the Data Catalog), and nothing queues that
     record behind anything else: it is waited for here, so it never lands
     among the records of a run started after it.
     """
-    toggle = node_locator(page, node_id).locator("label:has(input#save-output-{})".format(node_id))
-    toggle.wait_for(state="visible", timeout=15000)
-    if "enabled" in (toggle.get_attribute("aria-label") or ""):
+    if node_menu_setting(page, node_id, "Save output"):
         return
     with page.expect_response(_records_outputs, timeout=30000) as recorded:
-        toggle.click()
-        expect(toggle).to_have_attribute(
-            "aria-label", "Save output to Data Catalog enabled", timeout=10000
-        )
+        enable_save_output(page, node_id)
     assert recorded.value.ok, "the record the Save toggle made failed: {}".format(recorded.value.status)
 
 

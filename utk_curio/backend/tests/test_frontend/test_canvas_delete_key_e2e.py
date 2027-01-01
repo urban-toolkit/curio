@@ -31,6 +31,7 @@ from .utils import (
     dismiss_toasts,
     drag_builtin_to_canvas,
     node_locator,
+    press_header_button,
     read_node_code,
     run_node_and_wait,
     save_workflow_test_screenshot,
@@ -289,17 +290,10 @@ def test_a_selection_of_wired_nodes_is_deleted_with_its_edges(
     connect_nodes(page, b, c)
     dismiss_toasts(page)
 
-    def header_point(node_id: str) -> dict:
-        # A fraction of the scaled width: the header's right end holds its
-        # icon buttons, Delete node among them.
-        box = node_locator(page, node_id).bounding_box()
-        assert box, f"node {node_id} has no layout box"
-        return {"x": box["width"] * 0.4, "y": 6}
-
-    node_locator(page, a).click(position=header_point(a))
+    select_node(page, a)
     modifier = "Meta" if sys.platform == "darwin" else "Control"
     page.keyboard.down(modifier)
-    node_locator(page, b).click(position=header_point(b))
+    select_node(page, b)
     page.keyboard.up(modifier)
     page.wait_for_function(
         "ids => ids.every((id) => {"
@@ -342,7 +336,7 @@ def test_the_header_delete_removes_a_wired_node(
     connect_nodes(page, first, second)
     dismiss_toasts(page)
 
-    node_locator(page, second).locator('[data-tooltip*="Delete node" i]').first.click()
+    press_header_button(page, second, "Delete node")
     _wait_gone(page, second)
 
     assert _node_ids(page) == {first}

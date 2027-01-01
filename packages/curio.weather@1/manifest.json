@@ -36,7 +36,7 @@
       "hasCode": true,
       "hasGrammar": false,
       "hasWidgets": true,
-      "icon": null,
+      "iconRef": "fa-solid:calculator",
       "id": "utci-compute",
       "inputPorts": [
         {
@@ -90,7 +90,7 @@
       "hasCode": true,
       "hasGrammar": false,
       "hasWidgets": false,
-      "icon": null,
+      "iconRef": "fa-solid:map-location",
       "id": "utci-zonal",
       "inputPorts": [
         {

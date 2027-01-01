@@ -90,13 +90,7 @@ jest.mock("../../components/styles", () => {
   const { NodeRunControls } = jest.requireActual("../../components/nodes/NodeRunControls");
   return {
     NodeContainer: ({ children, ...given }: any) => {
-      const controls = {
-        showSaveToggle: false,
-        saveOutput: false,
-        onSaveOutputChange: () => undefined,
-        onPlay: () => undefined,
-        ...given,
-      };
+      const controls = { onPlay: () => undefined, ...given };
       return (
         <div data-testid={`node-${given.nodeId}`}>
           <div data-testid={`header-${given.nodeId}`}>

@@ -13,10 +13,9 @@ export const NOT_RUN = "not-run";
 /**
  * Map a node's latest output onto a run status.
  *
- * The node header already switches on these same ``output.code`` values to
- * render "Done" / a spinner / "Error", but that rendering is a styled ``span``
- * matched by text, which makes every assertion about a run depend on copy. This
- * exposes the same state as a stable attribute instead.
+ * The node header says the same state in a word (`nodeStatusWord`), but that is
+ * a styled ``span`` matched by text, which makes every assertion about a run
+ * depend on copy. This exposes the state as a stable attribute instead.
  *
  * "idle" covers a node that has never run (``output`` undefined), one that did
  * not run for want of a package (``NEEDS_PACKAGE``, ``NOT_RUN``) and one
@@ -33,6 +32,53 @@ export function nodeRunStatus(output?: ICodeData): NodeRunStatus {
             return "error";
         default:
             return "idle";
+    }
+}
+
+/** The color a header's status word takes (Node.css). */
+export type NodeStatusTone = "done" | "quiet" | "warning" | "error";
+
+/** What a node's header says of its last run, or null of a node that never
+ *  ran. *stale*: something that made its result has changed since. */
+export function nodeStatusWord(
+    output: ICodeData | undefined,
+    stale: boolean,
+): { text: string; tone: NodeStatusTone } | null {
+    switch (output?.code) {
+        case "success":
+            return stale ? { text: "Stale", tone: "warning" } : { text: "Done", tone: "done" };
+        case "exec":
+            return { text: "Running", tone: "quiet" };
+        case "error":
+            return { text: "Error", tone: "error" };
+        case NEEDS_PACKAGE:
+            return { text: "Needs a package", tone: "warning" };
+        case NOT_RUN:
+            return { text: "Not run", tone: "quiet" };
+        default:
+            return null;
+    }
+}
+
+/** What the mark on a node's icon says of its last run (NodeIconTile). */
+export type NodeMark = "done" | "running" | "stale" | "error" | "package";
+
+/** The mark of a node, which says what its word does (`nodeStatusWord`):
+ *  *executed*, its result holds; *stale*, something that made its result has
+ *  changed since. None for a node that never ran, though it is stale on a canvas
+ *  that has yet to run it, nor for one a run left out. */
+export function nodeMark(output: ICodeData | undefined, executed: boolean, stale: boolean): NodeMark | null {
+    switch (output?.code) {
+        case "exec":
+            return "running";
+        case "error":
+            return "error";
+        case NEEDS_PACKAGE:
+            return "package";
+        case "success":
+            return stale ? "stale" : "done";
+        default:
+            return executed ? "done" : null;
     }
 }
 

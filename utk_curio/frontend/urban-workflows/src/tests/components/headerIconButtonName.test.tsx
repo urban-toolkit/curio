@@ -14,9 +14,13 @@
  * A test asserting the accessible name is the cheapest thing that pins this: it
  * is exactly the query that could not be used before, and the reason the stress
  * harness had to address these controls by FontAwesome class instead.
+ *
+ * And what presses them: the main button without a drag, Enter and Space, and
+ * no press that asks for the node's menu.
  */
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { faXmark, faMinus } from "@fortawesome/free-solid-svg-icons";
 
 import { HeaderIconButton } from "../../components/HeaderIconButton";
@@ -73,5 +77,39 @@ describe("HeaderIconButton", () => {
     fireEvent.pointerDown(button, { clientX: 0, clientY: 0 });
     fireEvent.pointerUp(button, { clientX: 40, clientY: 25 });
     expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it.each(["{Enter}", " "])("activates once for the key %j", async (key) => {
+    const onActivate = jest.fn();
+    render(<HeaderIconButton icon={faXmark} title="Delete node" onActivate={onActivate} />);
+    screen.getByRole("button", { name: "Delete node" }).focus();
+    await userEvent.keyboard(key);
+    expect(onActivate).toHaveBeenCalledTimes(1);
+  });
+
+  it("activates once for a mouse's click, whose press did it already", async () => {
+    const onActivate = jest.fn();
+    render(<HeaderIconButton icon={faXmark} title="Delete node" onActivate={onActivate} />);
+    await userEvent.click(screen.getByRole("button", { name: "Delete node" }));
+    expect(onActivate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not activate for a right press, which opens the node's menu, nor for Ctrl and a click on a Mac", () => {
+    const onActivate = jest.fn();
+    render(<HeaderIconButton icon={faXmark} title="Delete node" onActivate={onActivate} />);
+    const button = screen.getByRole("button", { name: "Delete node" });
+    fireEvent.pointerDown(button, { button: 2, clientX: 0, clientY: 0 });
+    fireEvent.contextMenu(button);
+    fireEvent.pointerUp(button, { button: 2, clientX: 0, clientY: 0 });
+    // The main button, with the menu asked for between its press and its release.
+    fireEvent.pointerDown(button, { button: 0, ctrlKey: true, clientX: 0, clientY: 0 });
+    fireEvent.contextMenu(button);
+    fireEvent.pointerUp(button, { button: 0, ctrlKey: true, clientX: 0, clientY: 0 });
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it("can be named apart from its tooltip", () => {
+    render(<HeaderIconButton icon={faMinus} title="Rename" name="Edit node title: Parks" onActivate={() => {}} />);
+    expect(screen.getByRole("button", { name: "Edit node title: Parks" })).toHaveAttribute("data-tooltip", "Rename");
   });
 });

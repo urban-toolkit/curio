@@ -91,7 +91,7 @@ When editor is null, no {{template.label:curio.builtin/edit-features}} feeds the
 
 ### Keeping the result
 
-- In another dataflow: Save output dataset, the database button in the {{template.label:curio.builtin/edit-features}}'s header, which network.fix turns on with save when the user asks. That saves nothing yet: from then on, each run of the node by the dataflow's owner saves its output in the owner's Data Catalog, and Add to project, in the Computed tab there, adds it to another dataflow. An invited editor's runs save nothing: the copy comes with the owner's next run.
+- In another dataflow: Save output, in the {{template.label:curio.builtin/edit-features}}'s menu (the ... in its header), which network.fix turns on with save when the user asks. That saves nothing yet: from then on, each run of the node by the dataflow's owner saves its output in the owner's Data Catalog, and Add to project, in the Computed tab there, adds it to another dataflow. An invited editor's runs save nothing: the copy comes with the owner's next run.
 - As a file: a {{template.label:curio.builtin/data-export}} node connected to the {{template.label:curio.builtin/edit-features}} writes the lines as GeoJSON, and its Download button saves the file.
 
 ### Without these tools

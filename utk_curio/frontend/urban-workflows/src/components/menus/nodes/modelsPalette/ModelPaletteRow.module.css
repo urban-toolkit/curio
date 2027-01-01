@@ -11,6 +11,11 @@
   color: inherit;
 }
 
+/* A model with several nodes has an icon for each, one under the other. */
+.avatarIcon + .avatarIcon {
+  margin-top: 8px;
+}
+
 .avatar_model {
   color: color-mix(in srgb, var(--curio-kind-model-fg) 45%, var(--curio-text-on-dark));
   background: color-mix(in srgb, var(--curio-kind-model-fg) 22%, transparent);
