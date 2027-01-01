@@ -4,7 +4,7 @@
     "curioRuntime": ">=0.5.0",
     "major": 1
   },
-  "createdAt": "2027-01-01T00:00:00Z",
+  "createdAt": "2026-11-29T00:00:00Z",
   "dependencies": {
     "js": {},
     "packages": {},
@@ -38,6 +38,8 @@
       "editor": "grammar",
       "engine": "python",
       "grammarId": "wrf-ensemble",
+      "hasCode": false,
+      "hasGrammar": true,
       "hasWidgets": true,
       "iconRef": "fa-solid:wind",
       "id": "wrf-settings",
