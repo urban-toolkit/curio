@@ -106,6 +106,20 @@ describe("a buildings table as a node hands it to its grammar", () => {
     expect(propertiesOf(handed.geojsonObject)[1]).toEqual({ height: 6 });
   });
 
+  test("a table that names no type and is drawn as buildings is loaded as buildings when one of them has several parts", () => {
+    // As a Python node hands on a measured layer it added a column to: loaded as areas, each part would be a row that lists them all.
+    const { layerType: _none, ...untyped } = buildings("measured", collection(
+      { building_id: 1, height: 9 }, { building_id: 2, parts: [{ geometryIndex: 0, height: 30 }, { geometryIndex: 1, height: 12 }] },
+    ));
+    const drawnAs = (layerType?: string) => heightUses({ map: { layerRefs: [{ dataRef: "measured", ...(layerType ? { layerType } : {}) }] } });
+    expect(heightsAtUse(untyped, drawnAs("buildings")).layerType).toBe("buildings");
+    expect(heightsAtUse(untyped, drawnAs("polygons"))).toBe(untyped);
+    // Plain footprints stay as they are, and so does a table that names its type.
+    const { layerType: _too, ...plain } = buildings("measured", collection({ height: 9 }, { height: 12, parts: [] }));
+    expect(heightsAtUse(plain, drawnAs("buildings"))).not.toHaveProperty("layerType");
+    expect(heightsAtUse({ ...untyped, layerType: "polygons" }, drawnAs("buildings")).layerType).toBe("polygons");
+  });
+
   test("a table in a workspace is told apart by its key", () => {
     const uses = heightUses({ map: { workspace: "east", layerRefs: [{ dataRef: "towers", buildingsZeroHeight: true }] } });
     const east = heightsAtUse(buildings("towers", ROWS, { workspace: "east" }), uses);

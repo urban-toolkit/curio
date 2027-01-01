@@ -54,12 +54,16 @@ def auth(token: str) -> dict:
 
 def first_choice_reads(spec, node) -> dict:
     """What the faked sandbox answers a run's read of each wired circle a
-    dataset widget of *node* is picked by (``runner._picked_values``): the
-    value that picks the widget's first choice, a text for ``input_<k>``, or
-    a dict holding it under the key ``input_<k>.<key>`` names. A run writes
-    the node's code with the dataset that value picks
-    (``workflow_spec.picked_inputs``)."""
+    dataset widget of *node* is picked by, or a menu lists
+    (``runner._picked_values``): the value that picks the widget's first
+    choice, or a list that holds the menu's pick, itself for ``input_<k>``, or
+    in a dict under the key ``input_<k>.<key>`` names. A run writes the
+    node's code with the dataset that value picks, and looks the pick up in
+    that list (``workflow_spec.picked_inputs``)."""
     from utk_curio.backend.app.execution.code_references import (
+        choices_from,
+        effective_value,
+        is_menu,
         is_picked,
         normalize_widgets,
         picked_by,
@@ -69,15 +73,19 @@ def first_choice_reads(spec, node) -> dict:
     wired = set(spec.input_slots(node.id))
     reads: dict = {}
     for widget in normalize_widgets(list(node.widgets or [])):
-        address = picked_by(widget) if widget.get("type") == "dataset" and is_picked(widget) else None
-        choices = list(picked_choices(widget))
-        if address is None or not choices or address[0] not in wired:
+        if is_menu(widget):
+            address, held = choices_from(widget), {"dataType": "list", "value": [effective_value(widget)]}
+        else:
+            address = picked_by(widget) if widget.get("type") == "dataset" and is_picked(widget) else None
+            choices = list(picked_choices(widget))
+            held = {"dataType": "str", "value": choices[0]} if choices else None
+        if address is None or held is None or address[0] not in wired:
             continue
         slot, key = address
         if key is None:
-            reads[slot] = {"dataType": "str", "value": choices[0]}
+            reads[slot] = held
         else:
-            reads.setdefault(slot, {"dataType": "dict", "value": {}})["value"][key] = choices[0]
+            reads.setdefault(slot, {"dataType": "dict", "value": {}})["value"][key] = held["value"]
     return reads
 
 

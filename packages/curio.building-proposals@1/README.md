@@ -12,7 +12,7 @@ Catalog** dropdown.
 
 | Canonical id | Label | Input | Output |
 |---|---|---|---|
-| `curio.building-proposals/stack-blocks` | Stack Blocks | A layer of buildings, a GeoDataFrame in any coordinate system, with a column that marks the outlines to build on and one that identifies each building | The same layer, in the same coordinate system, with a row for each block in place of each marked outline |
+| `curio.building-proposals/stack-blocks` | Stack Blocks | A layer of buildings, a GeoDataFrame in any coordinate system, with a column that marks the outlines to build on and one that identifies each building. Of an input that holds several layers, the one whose chip the code names | The same layer, in the same coordinate system, with a row for each block in place of each marked outline |
 
 ## Stack Blocks
 
@@ -35,7 +35,10 @@ Catalog** dropdown.
 4. Give the blocks on the node's **Widgets** tab, where it opens.
 
 Its code holds these settings and one call of `stack_blocks`, from the
-package's module `building_proposals`.
+package's module `building_proposals`. When the Map Editor hands on several
+layers, write the chip of the one with the buildings, such as
+`[!! input_0:buildings !!]`, in place of `input_0` there. [Example
+46](../../docs/examples/46-manhattan-new-towers.md) does so.
 
 ### Settings
 

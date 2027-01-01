@@ -953,7 +953,8 @@ blocks of a borough, in place of choices you type:
 
 2. Connect it to a Python node. In that node's **Widgets** tab, add a **Choice**
    and set its **Choices** to **From input_0**. A list under a key of a dict is
-   offered by its key, such as **From input_0.blocks**.
+   offered by its key, such as **From input_0.blocks**, and the dict can hold a
+   table of any size beside it.
 3. Place the widget in the node's code, such as `return [!! block !!]`, and pick
    a block in the menu.
 
@@ -1899,7 +1900,7 @@ When several selections reach a Data Pool, the two selects at the top of the poo
 
 The chosen modes are saved with the dataflow.
 
-An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of that layer. With none marked, it highlights those of the first table that reaches the node, if the map draws that table, or else those of the map's first layer. It is matched with the rows that reach the node, so link a chart of what a node computes, such as a [change of view](#view-impact), to a map in the node after it. On an Autark node of several views, a selection highlights the features of the first table that reaches the node.
+An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of that layer. With none marked, it highlights those of the first table that reaches the node, if the map draws that table, or else those of the map's first layer. It is matched with the rows that reach the node, so link a chart of what a node computes, such as a [change of view](#view-impact), to a map in the node after it. On an Autark node of several views, it highlights the features of the table they all show, as a map does beside a plot of the layer marked `"isPick": true`, or those of the first table that reaches the node where the views show different ones.
 
 An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. To a Data Pool, each view linked by its own dot is a visualization of its own. A node of one view has its own dot alone, and a view without an `id` has no dot.
 

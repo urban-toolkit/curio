@@ -11,8 +11,9 @@
  * map may not draw. A table a pass of the node itself wrote lights the rows of
  * the input table it holds. One that holds none of them, such as the windows of
  * a table's buildings, takes none, and no row of another table lights in its
- * place. A node of several views still takes such a selection on its input's
- * first table.
+ * place. A node of several views that show one table takes such a selection on
+ * that table too, as a map over a ground does beside a plot of what it picks, and
+ * one whose views show different tables on its input's first.
  *
  * The grammar is a stand-in that records what the node lights
  * (_support/autkNodeMocks).
@@ -122,9 +123,20 @@ describe('a selection that names no table, on a node of one view', () => {
     await waitFor(() => expect(lit()).toEqual([['lots', [4]]]));
   });
 
-  test("guard: a node of several views takes it on its input's first table", async () => {
+  test("repro: a map and the plot beside it both light it in the table they share, and not in the ground under it", async () => {
     await receivesAPick('unnamed-two-views', {
       map: { layerRefs: [{ dataRef: 'lots' }, { dataRef: 'views', isPick: true }] },
+      plot: { mark: 'table', dataRef: 'views', axis: ['place'] },
+    });
+
+    await waitFor(() => expect(mockRuns[0].highlights).toContainEqual(['views', [2]]));
+    await waitFor(() => expect(mockRuns[0].plotSelections).toContainEqual(['views', [2]]));
+    expect(mockRuns[0].highlights.filter(([table, lit]) => table === 'lots' && lit.length > 0)).toEqual([]);
+  });
+
+  test("guard: a node whose views show different tables takes it on its input's first", async () => {
+    await receivesAPick('unnamed-apart', {
+      map: { layerRefs: [{ dataRef: 'lots', isPick: true }, { dataRef: 'views' }] },
       plot: { mark: 'table', dataRef: 'views', axis: ['place'] },
     });
 
@@ -151,7 +163,12 @@ describe('the input table it lands on', () => {
     ['none, for a map with no layer', map(), undefined],
     ["a plot's table", { plot: { dataRef: 'groups' } }, 'lots'],
     ['none, for a plot of a table the node loads or computes itself', { plot: { dataRef: 'roads' } }, undefined],
-    ["the input's first, in a node of several views", { ...map(layer('roads', PICKS)), plot: { dataRef: 'roads' } }, 'lots'],
+    ['the table a map and the plot beside it share', { ...map({ dataRef: 'roads' }, layer('groups', PICKS)), plot: { dataRef: 'groups' } }, 'lots'],
+    ['the table of two maps and a plot of a workspace', {
+      map: [1, 2].map(() => ({ workspace: 'east', layerRefs: [layer('roads'), layer('views', PICKS)] })), plot: { workspace: 'east', dataRef: 'views' },
+    }, 'east/views'],
+    ["the input's first, where the views show different tables", { map: { workspace: 'east', layerRefs: [layer('views', PICKS)] }, plot: { dataRef: 'groups' } }, 'lots'],
+    ["the input's first, in a node of several views of what it loads itself", { ...map(layer('roads', PICKS)), plot: { dataRef: 'roads' } }, 'lots'],
   ])('is %s', (_which, spec, lands) => {
     expect(unnamedLandsOn(spec, inputs, rowsOf)).toBe(lands);
   });

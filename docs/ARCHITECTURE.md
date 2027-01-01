@@ -947,7 +947,12 @@ whose code is its only state: one call of `curio_edit_features`
   autk-core reads too, so an Autark node's shade pass takes its tables
   (`proj4Has`). A shape drawn is written in the layer's own system, which its
   edit names, and every corner a tool does not move keeps the numbers the layer
-  holds, since two lines meet only at a point both hold.
+  holds, since two lines meet only at a point both hold. A shape in another
+  system than its layer's, as a script writes one, or as every shape is once the
+  layer changes its system, is moved into the layer's: by a run (`_placed` in
+  `feature_edits.py`), which stops when it has no place there, and for the map
+  the node feeds and its tools (`placedEdits`), which leave it out then. Both run
+  `placedEdits.cases.json`.
   `layerCoordinates.cases.json` is the server's answer for EPSG:3435: Jest places
   a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),

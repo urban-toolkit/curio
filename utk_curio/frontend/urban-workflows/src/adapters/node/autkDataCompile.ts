@@ -1240,16 +1240,23 @@ ${wanted.length > 0 ? `${parts.skip}\n` : ''}  // An OpenStreetMap table a view 
     // also carries, as a property, the building_id it came from. A part's
     // geometryIndex is autk-db's bookkeeping and is left out, and so is its id,
     // which the part carries as its osm_id. A building or a part with no
-    // geometry (getLayer types one as possibly null) gives no row.
+    // geometry (getLayer types one as possibly null) gives no row. What stands on
+    // the building itself goes on with each part, under the part's own tags: what a
+    // join or a pass wrote on an OpenStreetMap building, and, in any other table,
+    // each of the building's columns but its height and its base.
+    const __onBuilding = (name) => (t.source === 'osm'
+      ? ['sjoin', 'compute'].includes(name)
+      : !['parts', 'height', 'building:height', 'levels', 'building:levels', 'min_height', 'min_level', 'building:min_level'].includes(name));
     const __exploded = [];
     for (const f of geojson.features) {
       const geom = f && f.geometry;
       const props = (f && f.properties) || {};
+      const own = Object.fromEntries(Object.entries(props).filter(([name]) => __onBuilding(name)));
       const partMeta = new Map();
       for (const part of Array.isArray(props.parts) ? props.parts : []) {
         if (!part || typeof part !== 'object') continue;
         const { id: _id, geometryIndex, ...tags } = part;
-        partMeta.set(geometryIndex, tags);
+        partMeta.set(geometryIndex, { ...own, ...tags });
       }
       const pushPart = (g, meta) => {
         if (!g) return;

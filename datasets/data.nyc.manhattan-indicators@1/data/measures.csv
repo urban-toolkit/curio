@@ -1,0 +1,10 @@
+kind,label,unit,how,better
+Arrests,"Arrests, 2024",arrests,count,less
+Noise,"Noise complaints, March 2025",complaints,count,less
+Restaurants,"Restaurants, 2026",restaurants,count,more
+Schools,"Public schools, 2019 to 2020",schools,count,more
+Subway,"Subway stations, 2026",stations,count,more
+Trees,"Street trees, 2015",trees,count,more
+New buildings,"New buildings, since 1992",places,count,more
+Built,"Floor area built, of that allowed",%,mean,
+Year,Year of the building,year,mean,

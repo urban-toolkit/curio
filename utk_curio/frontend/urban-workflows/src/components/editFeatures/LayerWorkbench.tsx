@@ -38,6 +38,7 @@ import {
   carriedValues,
   drawnAmong,
   editedFeatures,
+  editsLayer,
   formDefaults,
   formValues,
   mainKind,
@@ -57,7 +58,7 @@ import {
   type ReshapeGesture,
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
-import { useLayerPlacings } from "../../utils/editFeatures/layerCoordinates";
+import { useLayerPlacings, usePlacedEdits } from "../../utils/editFeatures/layerCoordinates";
 import {
   editMap, editMapLayer, editMapLayerId, onMapSession, publishMapSession, type MapEditMode, type ReshapedPart,
 } from "../../utils/editFeatures/mapEditBus";
@@ -127,6 +128,7 @@ export default function LayerWorkbench({
   layers,
   edits,
   nodeLayer,
+  nodeCrs,
   writable,
   picked,
   setPicked,
@@ -145,6 +147,8 @@ export default function LayerWorkbench({
   edits: readonly FeatureEdit[];
   /** The layer the log's edits apply to when they name none. */
   nodeLayer: string | null;
+  /** The coordinate system the log's shapes are in when they name none. */
+  nodeCrs?: string;
   writable: boolean;
   /** The features picked in the layer being worked on. */
   picked: SelectionId[];
@@ -228,10 +232,14 @@ export default function LayerWorkbench({
   );
   // The features as the edits leave them, applied to the layer as the data
   // holds it, as the node's run applies them: what a rule matches, what is
-  // picked and what the tools draw.
+  // picked and what the tools draw. Every shape is in the coordinates the
+  // tools work in, wherever its edit was drawn.
+  const drawnOn = active ? drawnAmong(active, layers) : undefined;
+  const mine = useMemo(() => (active ? edits.filter((edit) => editsLayer(edit, active.name, nodeLayer)) : []), [active, edits, nodeLayer]);
+  const placed = usePlacedEdits(mine, drawnOn, nodeCrs);
   const features = useMemo(
-    () => (active ? editedFeatures(active.held ?? active.fc, edits, active.key ?? (active.newLayer ? "id" : undefined), active.name, nodeLayer) : []),
-    [active, edits, nodeLayer],
+    () => (active ? editedFeatures(active.held ?? active.fc, placed, active.key ?? (active.newLayer ? "id" : undefined), active.name, nodeLayer) : []),
+    [active, placed, nodeLayer],
   );
   // A fresh rule for each layer. Keyed on the layer, not on defs: defs is
   // rebuilt after every edit, which cleared a rule just applied.
@@ -244,7 +252,7 @@ export default function LayerWorkbench({
   // server is asked for its coordinate system, or the map's, and the tools wait.
   // A form whose work is on the map says why they cannot on one of the maps;
   // with none they work on, nothing can be drawn into the layer.
-  const placings = useLayerPlacings(active ? drawnAmong(active, layers) : undefined, active && writable ? active.name : null, surfaces.map((surface) => surface.mapId));
+  const placings = useLayerPlacings(drawnOn, active && writable ? active.name : null, surfaces.map((surface) => surface.mapId));
   const toolsProblem = placings.find((placing) => placing.problem)?.problem ?? null;
   /** The column the layer worked on names its features by. */
   const layerKey = active ? active.key ?? (active.newLayer ? NEW_LAYER_KEY : undefined) : undefined;

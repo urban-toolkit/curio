@@ -12,7 +12,9 @@ which of it a map reads by its input's name.
 And a feature drawn on the map over tables: the new layer it lands in is in
 the coordinates the map drew the tables in. A shape redrawn on a layer in
 metres, beside one in degrees, is read in its own layer's CRS, which its edit
-names.
+names. A shape stored in another system than its layer's goes to its place
+there, on the cases of ``placedEdits.cases.json``, which Jest runs through what
+the map draws (``tests/utils/placedEdits.test.ts``).
 
 Every test imports the step itself, so a checkout without it fails test by
 test rather than at collection.
@@ -30,6 +32,7 @@ from .conftest import _raster
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/editFeaturesApply.cases.json"
 HAND_ON_CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/mapEditsHandOn.cases.json"
+PLACED_CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/placedEdits.cases.json"
 
 
 def _cases():
@@ -267,3 +270,40 @@ def test_a_road_redrawn_in_metres_beside_a_layer_in_degrees_keeps_its_coordinate
     other = next(f for f in features if f["properties"]["osm_id"] == 7)
     assert _flat(other["geometry"]["coordinates"]) == pytest.approx([-9755400.0, 5143200.0, -9755300.0, 5143200.0])
     assert out["data"][0]["data"]["features"][0]["geometry"]["coordinates"] == pytest.approx([-87.631, 41.881])
+
+
+def _placed_cases():
+    """The cases of a shape stored in another system than its layer's."""
+    try:
+        return json.loads(PLACED_CASES.read_text(encoding="utf-8"))["cases"]
+    except FileNotFoundError:
+        return [{"name": "placedEdits.cases.json is missing"}]
+
+
+def _numbers(coordinates):
+    return [value for part in coordinates for value in _numbers(part)] if isinstance(coordinates, list) else [coordinates]
+
+
+@pytest.mark.parametrize("case", _placed_cases(), ids=lambda c: c["name"])
+def test_a_shape_stored_in_another_system_goes_to_its_place_in_its_layers(case):
+    from utk_curio.sandbox.util.feature_edits import edit_features
+
+    layer = copy.deepcopy(case["layer"])
+    out = edit_features({"dataType": "geodataframe", "data": layer}, copy.deepcopy(case["edits"]), key="id",
+                        new_layers=case.get("newLayers"), crs=case.get("crs"))
+
+    last = (out["data"] if out["dataType"] == "outputs" else [out])[-1]["data"]["features"][-1]["geometry"]
+    assert last["type"] == case["expected"]["type"]
+    assert _numbers(last["coordinates"]) == pytest.approx(_numbers(case["expected"]["coordinates"]), abs=case["within"])
+    assert layer == case["layer"]
+
+
+def test_a_shape_with_no_place_in_its_layers_system_stops_the_run_in_words():
+    from utk_curio.sandbox.util.feature_edits import edit_features
+
+    in_meters = {"op": "add", "id": 2, "values": {}, "crs": "EPSG:4326", "geometry": {"type": "Point", "coordinates": [332219, 7395163]}}
+    with pytest.raises(ValueError) as said:
+        edit_features({"dataType": "geodataframe", "data": _placed_cases()[3]["layer"]}, [in_meters], key="id")
+    assert str(said.value) == (
+        "Map Editor: a shape drawn in EPSG:4326 has no place in EPSG:32723, its layer's coordinate system. "
+        "Check its coordinates, and the crs that its edit or the call names.")

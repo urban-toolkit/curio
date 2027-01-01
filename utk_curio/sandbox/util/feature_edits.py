@@ -25,8 +25,9 @@ that write, a ``column`` and a ``value``:
   feature, such as ``levels * 3.2`` (``edit_expr``);
 - ``add`` adds a feature drawn on the map: its ``geometry`` (GeoJSON, in the
   coordinates of the layer it was drawn on, which its own ``crs`` names, else
-  the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
-  column; it names no features;
+  the node's ``crs``; it is moved into its layer's where that is in another
+  system now), its ``values`` and its ``id``, written into the ``key`` column;
+  it names no features;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
@@ -758,8 +759,49 @@ def _properties(feature) -> dict:
     return (feature.get("properties") or {}) if isinstance(feature, dict) else {}
 
 
-def _edit_fc(layer: _Layer, edits, key, say):
+def _code_of(crs):
+    """The code of *crs*, as an edit or the call names it (``EPSG:4326``, 4326,
+    a pyproj CRS), or None when it has none."""
+    if not isinstance(crs, str):
+        crs = ((_geojson_crs(crs) or {}).get("properties") or {}).get("name")
+    return input_layers.system_code(crs)
+
+
+def _placed(fc, edits, crs):
+    """*edits* of the layer *fc*, each shape in the system the map reads the
+    layer in (``area_check.layer_format``; one with no features yet is read by
+    the first shape it gets): a shape drawn in another (:func:`_drawn_in`) is
+    moved there. A layer in a system with a name and no code takes its shapes
+    as they are, since no map draws it. ``placedEdits`` in
+    ``utils/editFeatures/layerCoordinates.ts`` is the page's twin."""
+    from utk_curio.sandbox.reads import geo_open
+
+    first = next((edit["geometry"] for edit in edits if edit.get("geometry")), None)
+    if first is None:
+        return edits
+    into = area_check.layer_format(fc, first)
+    own = fc["crs"].get("properties") if isinstance(fc.get("crs"), dict) else None
+    own = own if isinstance(own, dict) else {}
+    if own.get("name") and not input_layers.system_code(own["name"]) and (own.get("projected") or into == "EPSG:3395"):
+        return edits
+    placed = []
+    for edit in edits:
+        drawn_in = _code_of(_drawn_in(edit, crs)) if edit.get("geometry") else None
+        if drawn_in and drawn_in != into:
+            geometry = geo_open.geometry_in_crs(edit["geometry"], drawn_in, into)
+            if geometry is None:
+                raise ValueError(
+                    f"{_NAME}: a shape drawn in {drawn_in} has no place in {into}, its layer's coordinate system. "
+                    "Check its coordinates, and the crs that its edit or the call names."
+                )
+            edit = {**edit, "geometry": geometry}
+        placed.append(edit)
+    return placed
+
+
+def _edit_fc(layer: _Layer, edits, key, say, crs=None):
     """The layer's FeatureCollection with *edits* applied, and what changed."""
+    edits = _placed(layer.fc, edits, crs)
     # The input's features, then one None per feature an add makes: a restore
     # of an added feature puts back what the input has, which is nothing.
     features = list(layer.fc["features"])
@@ -1609,7 +1651,7 @@ def edited_layers(
         if not is_new and len(layers) > 1 and not _has_rows(target) and any(edit["op"] != ADD for edit in checked):
             say(_no_rows(target, layers))
         if target.fc is not None:
-            target.fc, counts = _edit_fc(target, checked, target_key, say)
+            target.fc, counts = _edit_fc(target, checked, target_key, say, crs=crs)
         else:
             target.frame, counts = _edit_frame(target, checked, target_key, say, crs=crs)
         edited.add(id(target))
