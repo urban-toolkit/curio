@@ -81,8 +81,9 @@ runs, so no sandbox either.
 - **What it offers:** an install the run asked for waits for the user's review
   (``awaiting_review``), a package draft's with the files it was built from
   (:meth:`Worker._built`). The rows of its candidates card, which its reply
-  need not name, are kept in ``outputs/candidates.json`` for the checks; the
-  grader is not shown them.
+  need not name, are kept in ``outputs/candidates.json`` for the checks, and
+  the grader is shown them under the reply, as the chat shows them
+  (:func:`_graded_reply`).
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
@@ -159,10 +160,12 @@ from utk_curio.common import env_flags, llm_endpoint  # noqa: E402
 from utk_curio.tools import skill_eval_portals  # noqa: E402
 
 #: The base entry's page that holds the grader's words, its two sections, and
-#: the one that tells the report card a reply ends with.
+#: the two that tell the cards the chat shows under a reply: the data it
+#: offers and the report it ends with.
 GRADER_PAGE = "skill-evals.md"
 GRADER_SECTION = "grader"
 GRADER_TASK_SECTION = "grader-task"
+GRADER_CANDIDATES_SECTION = "grader-candidates"
 GRADER_REPORT_SECTION = "grader-report"
 #: How many times the grader is asked for JSON. It is asked with no output
 #: limit: a whole grade of five results is under about 600 tokens, yet a
@@ -789,17 +792,19 @@ def _grader_spent(usage: dict, turn: "providers.ChatTurn") -> dict:
 
 
 def _graded_reply(body: dict) -> str:
-    """The reply a grader reads: its words, then the report card the chat
-    shows under them when the reply ends with one (``skill_evals.report_cards``),
-    told in the grader page's own words. A reply with none reads as it is."""
-    reply = str(body.get("reply") or "").strip()
-    reports = skill_evals.report_cards(body.get("content") or [])
-    if not reports:
-        return reply
-    told = agent_text.fill(agent_text.section(GRADER_PAGE, GRADER_REPORT_SECTION),
-                           {"report": json.dumps(reports, indent=2, ensure_ascii=False)},
-                           f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}")
-    return f"{reply}\n\n{told}" if reply else told
+    """The reply a grader reads: its words, then each card the chat shows under
+    them when the reply has one, the rows it offers the user to pick from
+    (``skill_evals.candidate_rows``) and its report (``skill_evals.report_cards``),
+    told in the grader page's own words. A reply with neither reads as it is."""
+    content = body.get("content") or []
+    told = [str(body.get("reply") or "").strip()]
+    for section, place, shown in ((GRADER_CANDIDATES_SECTION, "candidates", skill_evals.candidate_rows(content)),
+                                  (GRADER_REPORT_SECTION, "report", skill_evals.report_cards(content))):
+        if shown:
+            told.append(agent_text.fill(agent_text.section(GRADER_PAGE, section),
+                                        {place: json.dumps(shown, indent=2, ensure_ascii=False)},
+                                        f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}"))
+    return "\n\n".join(filter(None, told))
 
 
 class Worker:
@@ -1170,10 +1175,15 @@ class Worker:
         record.update({"answer": answer.get("name"), "answerKind": answer.get("kind"),
                        "fails": list(answer.get("fails") or [])})
         started = time.monotonic()
-        body = {"reply": str(answer.get("reply") or "")}
+        # The card its rows are of, as a run's reply holds it.
+        lanes: dict = {}
+        for row in answer.get("candidates") or []:
+            lanes.setdefault(row["lane"], []).append(row)
+        body = {"reply": str(answer.get("reply") or ""),
+                "content": [{"type": "datasetCandidates", "lanes": lanes}] if lanes else []}
         changes = answer.get("changes") if isinstance(answer.get("changes"), dict) else {}
         calls = list(answer.get("calls") or [])
-        self._outputs(folder, body, changes, calls, answer.get("candidates") or [])
+        self._outputs(folder, body, changes, calls, skill_evals.candidate_rows(body["content"]))
         grading = self._grade(task, body, changes, calls, own=True)
         record["grading"] = grading
         if grading.get("error"):

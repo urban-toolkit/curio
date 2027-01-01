@@ -936,9 +936,9 @@ _ROW_LEFT_OUT = ("verification", "accessWhy", "downloadSteps")
 
 def candidate_rows(content: Iterable[Mapping]) -> list[dict]:
     """The rows a run offers the user to pick from, those of the candidates
-    cards among its reply's *content*, each with its ``lane``, for the checks
-    (``offered``) and for people: no grader is shown them, and the reply's
-    words need not name them."""
+    cards among its reply's *content*, each with its ``lane``: what the
+    checks (``offered``) and the grader read of them. The reply's own words
+    need not name a row, since the chat shows the card under them."""
     return [
         {"lane": lane, **{key: value for key, value in row.items() if key not in _ROW_LEFT_OUT}}
         for part in content or () if isinstance(part, Mapping) and part.get("type") == "datasetCandidates"

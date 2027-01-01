@@ -61,9 +61,9 @@ def test_a_grade_run_grades_its_answer_with_the_model_measured_and_runs_no_agent
     assert (folder / "outputs" / "reply.md").read_text(encoding="utf-8") == "I set the multiplier to 3.\n"
     assert json.loads((folder / "outputs" / "calls.json").read_text(encoding="utf-8")) == answer["calls"]
     assert json.loads((folder / "outputs" / "changes.json").read_text(encoding="utf-8")) == answer["changes"]
-    # The rows of its card are kept for its case's checks, and its grader is shown none.
+    # The rows of its card are kept for its case's checks, and its grader is shown them, as a run's is.
     assert json.loads((folder / "outputs" / "candidates.json").read_text(encoding="utf-8")) == answer["candidates"]
-    assert "data.you.multipliers" not in asked[0][1]
+    assert '"datasetId": "data.you.multipliers"' in asked[0][1]
 
 
 def test_the_runner_hands_a_grade_run_the_candidates_of_its_answer():

@@ -658,6 +658,36 @@ def test_a_report_card_reaches_the_grader_as_part_of_the_reply():
     assert skill_eval_worker._graded_reply({"reply": "", "content": [report]}).startswith(told.split("{report}")[0])
 
 
+def test_the_rows_of_a_candidates_card_reach_the_grader_under_the_reply():
+    """A reply that offers data to pick from may say no more than "pick one",
+    since the chat shows its card under it. The grader reads each row with its
+    lane, its probe and its download steps left out, before a report card and
+    after the reply's words. On 2027-01-01 graders that were shown no row
+    failed 19 of the 48 points that checks had decided on answers with such a
+    card, each of them met."""
+    from utk_curio.backend.app.agents.domain import agent_text
+    from utk_curio.tools import skill_eval_worker
+
+    skill_evals = _skill_evals()
+    oaks = {"name": "Street oaks", "datasetId": "data.city.oaks", "fit": {"score": 90, "rationale": "Every oak"}}
+    elms = {"name": "Street elms", "sourceId": "source.city@1", "resourceId": "elms", "access": "fetchable"}
+    probed = {"verification": {"status": "verified"}, "accessWhy": "It answered with data", "downloadSteps": ["Open it"]}
+    card = {"type": "datasetCandidates", "lanes": {"catalog": [oaks], "external": [{**elms, **probed}]}}
+    rows = [{"lane": "catalog", **oaks}, {"lane": "external", **elms}]
+    assert skill_evals.candidate_rows([card]) == rows
+
+    told = agent_text.section("skill-evals.md", "grader-candidates")
+    offer = agent_text.fill(told, {"candidates": json.dumps(rows, indent=2, ensure_ascii=False)}, "skill-evals.md")
+    graded = skill_eval_worker._graded_reply({"reply": "Pick one.", "content": [card]})
+    assert graded == f"Pick one.\n\n{offer}"
+    assert json.loads(graded[graded.index("\n[") + 1:]) == rows
+    # A reply that is its card alone, and one that ends with a report card too.
+    assert skill_eval_worker._graded_reply({"reply": "", "content": [card]}) == offer
+    both = skill_eval_worker._graded_reply({"reply": "Pick one.", "content": [
+        {"type": "report", "verdict": "Nothing is wrong", "findings": []}, card]})
+    assert both.startswith(f"Pick one.\n\n{offer}\n\n") and "Nothing is wrong" in both[len(offer):]
+
+
 def test_the_graders_words_are_a_page_of_the_base_entry_with_a_place_for_each_value():
     from utk_curio.backend.app.agents.domain import agent_text
 
