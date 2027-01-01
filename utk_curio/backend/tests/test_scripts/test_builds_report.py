@@ -42,7 +42,7 @@ def _build(out: Path, model: str, name: str, *, works: bool | None = True, probl
     folder.mkdir(parents=True)
     (folder / "build.json").write_text(json.dumps({
         "fixtureId": name, "works": works, "problems": list(problems), "request": f"Draw <{name}> for me.",
-        "parts": {part: part not in wrong for part in ("built", "ran", "drew")}, "latencyMs": 150_000,
+        "parts": {part: part not in wrong for part in ("built", "ran", "drew")}, "latencyMs": 900_000, "agentsMs": 150_000,
         "usage": {"inputTokens": 0, "outputTokens": 0}, "score": None, **more}), encoding="utf-8")
     Image.new("RGB", (1600, 900), "white").save(folder / "page.png")
 

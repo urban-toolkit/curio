@@ -28,6 +28,7 @@ dependency to talk to the product would be one more thing to keep working.
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import secrets
@@ -35,6 +36,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Callable, Iterable, Iterator, Mapping
@@ -56,7 +58,13 @@ from utk_curio.backend.app.agents.evaluation.report import (
 LIVE_ENV_FLAG = "CURIO_EVAL_LIVE"
 EXTERNAL_ENV_FLAG = "CURIO_EVAL_EXTERNAL"
 BUDGET_ENV = "CURIO_EVAL_FIXTURE_BUDGET_S"
-DEFAULT_FIXTURE_BUDGET_S = 900
+#: How long the agents may take to build one fixture, in seconds, before they
+#: are stopped.
+DEFAULT_FIXTURE_BUDGET_S = 1800
+#: How long a stream may say nothing before it is followed again, how long an
+#: agent's work may take to end once it was stopped, and how long a Solve may
+#: wait for something outside it, in seconds.
+SILENCE_S, STOPS_S, WAITS_S = 30.0, 600, 60
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
 
@@ -73,7 +81,12 @@ GOING, BUSY = ("queued", "running"), (409, 429)
 
 
 class LiveEvalRefused(Exception):
-    """The run must not start: not opted in, or no provider configured."""
+    """The run must not start: not opted in, or no provider configured. Or
+    Curio refused a request, whose HTTP *status* it then holds."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 def require_opt_in(env: Mapping | None = None) -> None:
@@ -104,25 +117,33 @@ class HttpClient:
     token: str
     timeout: float = 120.0
 
-    def request(self, path: str, *, method: str = "GET", payload: Mapping | None = None):
-        url = f"{self.base_url.rstrip('/')}{path}"
+    def _opened(self, path: str, method: str, payload: Mapping | None, timeout: float):
+        """The answer to one request, open."""
         data = None
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        url = f"{self.base_url.rstrip('/')}{path}"
+        return urllib.request.urlopen(
+            urllib.request.Request(url, data=data, headers=headers, method=method), timeout=timeout)
+
+    @staticmethod
+    def _said(error: urllib.error.HTTPError) -> dict:
+        """What a refusal says."""
+        body = error.read().decode("utf-8", "replace")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(body)
+        except ValueError:
+            return {"error": body[:500]}
+
+    def request(self, path: str, *, method: str = "GET", payload: Mapping | None = None):
+        try:
+            with self._opened(path, method, payload, self.timeout) as response:
                 body = response.read().decode("utf-8")
                 return response.status, (json.loads(body) if body else {})
         except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", "replace")
-            try:
-                parsed = json.loads(body)
-            except ValueError:
-                parsed = {"error": body[:500]}
-            return error.code, parsed
+            return error.code, self._said(error)
         except urllib.error.URLError as error:
             # An unreachable backend is an answer too: the caller turns it into
             # a refusal naming the address, not a traceback out of urllib.
@@ -138,8 +159,26 @@ class HttpClient:
     def json(self, path: str, *, method: str = "GET", payload: Mapping | None = None):
         status, body = self.request(path, method=method, payload=payload)
         if status >= 400:
-            raise LiveEvalRefused(f"{method} {path} -> {status}: {body}")
+            raise LiveEvalRefused(f"{method} {path} -> {status}: {body}", status)
         return body
+
+    def events(self, path: str, *, method: str = "GET", payload: Mapping | None = None) -> Iterator[tuple[str, dict]]:
+        """The Server-Sent Events *path* answers with, each its name and its
+        data, as they come. TimeoutError for a stream that was lost, or that
+        said nothing for :data:`SILENCE_S`."""
+        try:
+            with self._opened(path, method, payload, SILENCE_S) as response:
+                name = ""
+                for line in response:
+                    field_, _, value = line.decode("utf-8").rstrip("\r\n").partition(": ")
+                    if field_ == "event":
+                        name = value
+                    elif field_ == "data":
+                        yield name, json.loads(value)
+        except urllib.error.HTTPError as error:
+            raise LiveEvalRefused(f"{method} {path} -> {error.code}: {self._said(error)}", error.code) from None
+        except (OSError, http.client.HTTPException) as error:  # a TimeoutError is one
+            raise TimeoutError(f"{method} {path}: {error}") from error
 
     def told(self, path: str):
         """What a GET of *path* answers, asked again while the server answers
@@ -158,7 +197,7 @@ class HttpClient:
                 break
             time.sleep(POLL_S)
         if status >= 400:
-            raise LiveEvalRefused(f"GET {path} -> {status}: {body}")
+            raise LiveEvalRefused(f"GET {path} -> {status}: {body}", status)
         return body
 
 
@@ -184,6 +223,9 @@ class LiveRun:
     jobs: int = 1
     #: Whether the dataflows Curio ships are run in place of a model's.
     shipped: bool = False
+    #: The model every agent of a build must answer with; "" for whichever
+    #: the account chose.
+    model: str = ""
     #: Signs each fixture's own account in; None for *client*'s, for them all.
     account: Callable[[], HttpClient] | None = None
     #: Opens a dataflow in a browser and presses its Run all. It is given the
@@ -267,38 +309,35 @@ class LiveRun:
             ))
             attachment_id = self._install_and_attach(project_id)
             self._provision(project_id, fixture)
-            turn = self.client.json(
-                f"/api/agents/projects/{project_id}/attachments/{attachment_id}/run",
-                method="POST",
-                payload={"message": fixture.prompt, **(
-                    {"context": fixture.context} if fixture.context else {}
-                )},
-            )
-            record.transcript = self._transcript(project_id, attachment_id)
-            usage = turn.get("usage") or {}
-            record.usage = {
-                "inputTokens": int(usage.get("inputTokens") or 0),
-                "outputTokens": int(usage.get("outputTokens") or 0),
-                # Part of inputTokens, when the provider reports them.
-                **{key: int(usage[key]) for key in ("cacheReadTokens", "cacheWriteTokens")
-                   if isinstance(usage.get(key), int)},
-            }
-            proposals = [
-                part for part in (turn.get("content") or [])
-                if isinstance(part, Mapping) and part.get("type") == "proposal"
-            ]
-            # A plan lands with the reply, as the agent's change; an install
-            # is a proposal the policy applies or leaves pending.
-            changes = [
-                part for part in (turn.get("content") or [])
-                if isinstance(part, Mapping) and part.get("type") == "change"
-            ]
-            record.proposals = [dict(p) for p in proposals]
-            self._apply_under_policy(project_id, attachment_id, proposals, fixture)
+            asked = time.monotonic()
+            deadline = asked + fixture_budget_s()
             solve_results: dict = {}
-            timed_out = False
-            if any(part.get("tool") == "dataflow.plan.write" for part in changes):
-                solve_results, timed_out = self._solve(project_id, attachment_id)
+            try:
+                turn = self._ask(project_id, attachment_id, fixture, deadline)
+                proposals = [
+                    part for part in (turn.get("content") or [])
+                    if isinstance(part, Mapping) and part.get("type") == "proposal"
+                ]
+                # A plan lands with the reply, as the agent's change; an install
+                # is a proposal the policy applies or leaves pending.
+                changes = [
+                    part for part in (turn.get("content") or [])
+                    if isinstance(part, Mapping) and part.get("type") == "change"
+                ]
+                record.proposals = [dict(p) for p in proposals]
+                self._apply_under_policy(project_id, attachment_id, proposals, fixture)
+                if any(part.get("tool") == "dataflow.plan.write" for part in changes) and time.monotonic() < deadline:
+                    solve_results, record.tries = self._solve(project_id, attachment_id, deadline)
+                timed_out = time.monotonic() > deadline
+            finally:
+                # Whatever came of it, it was spent.
+                record.agents_ms = int((time.monotonic() - asked) * 1000)
+                record.transcript = self._transcript(project_id, attachment_id)
+                record.runs = self._agent_runs(project_id)
+                record.usage = builds.spent(record.runs)
+            others = {run["model"] for run in record.runs} - {self.model}
+            if self.model and others:
+                raise LiveEvalRefused(f"{self.model} was asked, and {', '.join(sorted(others))} answered too")
             spec = self.client.json(f"/api/projects/{project_id}")["spec"]
             record.generated_spec = spec
             record.digests = Digests(
@@ -319,7 +358,10 @@ class LiveRun:
             )
             record.score = scored.score
             record.comparison = scored.as_dict()
-            self._look(record, project_id, example)
+            self._look(record, project_id, example, solve_results)
+            if timed_out:
+                record.problems.insert(0, {
+                    "part": builds.BUILT, "error": f"its agents were stopped after {fixture_budget_s() // 60} minutes"})
         return record
 
     def run(self, fixtures: Iterable, *, examples: Mapping) -> RunReport:
@@ -361,10 +403,11 @@ class LiveRun:
         body = {"name": PROJECT_NAME, "spec": spec, "outputs": []}
         return self.client.json("/api/projects", method="POST", payload=body)["id"]
 
-    def _look(self, record: AttemptRecord, project_id: str, example: Mapping) -> None:
+    def _look(self, record: AttemptRecord, project_id: str, example: Mapping, solved: Mapping | None = None) -> None:
         """Run the whole dataflow on the server, then have :attr:`look` open it
         and press its Run all, and say on *record* how each node ended and what
-        keeps it from working (``builds.problems``)."""
+        keeps it from working (``builds.problems``). *solved* is what the
+        agents' Solve came to, which says why a node holds nothing."""
         spec = self.client.json(f"/api/projects/{project_id}")["spec"]
         run, shown = self._run_dataflow(project_id), None
         record.ran = True
@@ -377,8 +420,9 @@ class LiveRun:
                 shown, record.fault = None, "the page's Run all started no run"
             run = seen.get("run") or run
         record.looked = self.look is not None and not record.fault
-        record.nodes = builds.states_of(spec, run=run, shown=shown)
-        record.problems = builds.problems(spec, example=example, templates=self.templates, run=run, shown=shown)
+        record.nodes = builds.states_of(spec, run=run, shown=shown, tries=record.tries)
+        record.problems = builds.problems(
+            spec, example=example, templates=self.templates, run=run, shown=shown, solved=solved)
 
     def _run_dataflow(self, project_id: str) -> dict:
         """Run the whole dataflow on the server, every node computed again, and
@@ -475,22 +519,115 @@ class LiveRun:
                 )
         return applied
 
-    def _solve(self, project_id: str, attachment_id: str) -> tuple:
-        """Solve every pending node once, bounded by the fixture budget.
+    def _follow(
+        self, start: tuple, again: str, stop: Callable[[], object], deadline: float
+    ) -> Iterator[tuple[str, dict]]:
+        """The events of work the server goes on with by itself, an agent's
+        turn or a Solve: those of *start* (a method, a path and a body), then,
+        each time that stream is lost or silent, those of *again*, which tells
+        them all from the first. An ``attached`` comes before each. Past
+        *deadline* it calls *stop*, once, and goes on to the end of the work,
+        which may take :data:`STOPS_S`."""
+        (method, path, payload), stopped = start, False
+        while True:
+            yield "attached", {}
+            with contextlib.suppress(TimeoutError):
+                for event in self.client.events(path, method=method, payload=payload):
+                    yield event
+                    if not stopped and time.monotonic() > deadline:
+                        stopped = True
+                        stop()
+            if time.monotonic() > deadline + STOPS_S:
+                raise LiveEvalRefused(f"it went on for {STOPS_S // 60} minutes after it was stopped")
+            if not stopped and time.monotonic() > deadline:
+                stopped = True
+                stop()
+            method, path, payload = "GET", again, None
+            time.sleep(POLL_S)
 
-        The route runs the batch as a detached job; this waits on the response
-        and, if the wait is cut short, reports a timeout rather than a failure.
+    def _ask(self, project_id: str, attachment_id: str, fixture, deadline: float) -> dict:
+        """Send the agent the fixture's prompt and wait for its turn to end:
+        what it ended with. One past *deadline* is stopped, and ends with what
+        it had done. Refused for a turn that failed."""
+        base = f"/api/agents/projects/{project_id}/attachments/{attachment_id}/turns"
+        asked = self.client.json(base, method="POST", payload={
+            "message": fixture.prompt, **({"context": fixture.context} if fixture.context else {})})
+        turn = f"{base}/{asked['askId']}"
+
+        def stop():
+            self.client.request(f"{turn}/stop", method="POST", payload={})
+
+        for _, envelope in self._follow(("GET", f"{turn}/stream", None), f"{turn}/stream", stop, deadline):
+            # Each stream opens with the turn as it stands, every event of it so far among it.
+            snapshot = envelope.get("event") == "snapshot"
+            for event in envelope["data"]["events"] if snapshot else [envelope]:
+                if event.get("event") == "done":
+                    return event["data"]
+                if event.get("event") in ("error", "withdrawn"):
+                    raise LiveEvalRefused(f"the agent's turn failed: {(event.get('data') or {}).get('error')}")
+        raise AssertionError("a stream that is followed never ends by itself")
+
+    def _solve(self, project_id: str, attachment_id: str, deadline: float) -> tuple[dict, dict]:
+        """Solve the plan's nodes: what came of each, and how often each was
+        tried, by its id.
+
+        A Solve makes pass after pass over the nodes it has not solved, and
+        each pass may try a node as often as Curio was started to let it. Here
+        a node is tried ``builds.TRIES`` times in all: a pass that would try
+        one again is cancelled as it starts, and the nodes with tries left are
+        solved on. One past *deadline* is cancelled, and so is one that went
+        on waiting for :data:`WAITS_S`: a download it waits for has come by
+        then, and nobody is there to pick or confirm anything.
         """
         base = f"/api/agents/projects/{project_id}/attachments/{attachment_id}"
-        deadline = time.monotonic() + fixture_budget_s()
-        status, body = self.client.request(
-            f"{base}/solve", method="POST", payload={"verify": True}
-        )
-        if status >= 400:
-            self.notes.append(f"solve returned {status}: {str(body)[:200]}")
-            return {}, False
-        results = dict(body.get("results") or {})
-        return results, time.monotonic() > deadline
+        results, tries, left = {}, Counter(), None
+        while True:
+            stopped: list = []
+            counted, waited = Counter(), 0
+
+            def cancel(why: str = "time") -> None:
+                if not stopped:
+                    stopped.append(why)
+                    self.client.request(f"{base}/solve/cancel", method="POST", payload={})
+
+            start = ("POST", f"{base}/solve/stream", {"verify": True, **({"nodeIds": left} if left else {})})
+            try:
+                for kind, data in self._follow(start, f"{base}/jobs/stream", cancel, deadline):
+                    if kind == "attached":
+                        counted, waited = Counter(), 0  # every event is told again
+                    elif kind == "node_round":
+                        counted[data["nodeId"]] += 1
+                    elif kind == "solve_pass":
+                        waited = 0
+                        if any(tries[node] + counted[node] >= builds.TRIES for node in data["targets"]):
+                            cancel("tries")
+                    elif kind == "solve_waiting":
+                        waited += data.get("seconds", 0)
+                        if waited >= WAITS_S:
+                            cancel("person")
+                    elif kind == "error":
+                        raise LiveEvalRefused(f"the Solve failed: {data.get('error')}")
+                    elif kind == "done":
+                        results.update(data.get("results") or {})
+                        break
+            except LiveEvalRefused as refusal:
+                if refusal.status != 409:
+                    raise
+                self.notes.append(f"nothing was solved: {refusal}")
+            tries += counted
+            left = [node for node, result in results.items()
+                    if result.get("status") in ("pending", "failed") and tries[node] < builds.TRIES]
+            if stopped != ["tries"] or not left:
+                return results, dict(tries)
+
+    def _agent_runs(self, project_id: str) -> list:
+        """Every run of an agent on the dataflow, from each agent's chat
+        (``builds.agent_runs``): who ran, on which model, and its tokens."""
+        base, found = f"/api/agents/projects/{project_id}/attachments", {}
+        for attached in self.client.told(base)["attachments"]:
+            turns = self.client.told(f"{base}/{attached['attachmentId']}/session").get("turns")
+            found.update({run["executionId"]: run for run in builds.agent_runs(turns)})
+        return list(found.values())
 
     def _transcript(self, project_id: str, attachment_id: str) -> list:
         status, body = self.client.request(

@@ -133,6 +133,12 @@ class AttemptRecord:
     #: of its nodes ended, on its run and on its page.
     problems: list = field(default_factory=list)
     nodes: list = field(default_factory=list)
+    #: Every run of an agent (``builds.agent_runs``), whose tokens
+    #: :attr:`usage` sums, and how often Solve tried each node, by its id.
+    runs: list = field(default_factory=list)
+    tries: dict = field(default_factory=dict)
+    #: How long the agents worked, in milliseconds, of the whole :attr:`latency_ms`.
+    agents_ms: int = 0
     #: Whether the dataflow was run, and whether a browser opened it: until
     #: then nothing is said of whether it works.
     ran: bool = False
@@ -164,6 +170,7 @@ class AttemptRecord:
             "needs": list(self.needs),
             "startedAt": self.started_at,
             "latencyMs": self.latency_ms,
+            "agentsMs": self.agents_ms,
             "usage": dict(self.usage),
             "digests": self.digests.as_dict(),
             "score": self.score.as_dict() if self.score else None,
@@ -178,6 +185,8 @@ class AttemptRecord:
             "parts": self.parts,
             "problems": scrub(self.problems, values=secret_values),
             "nodes": scrub(self.nodes, values=secret_values),
+            "triedOut": [node["name"] for node in self.nodes if node.get("tries", 0) >= builds.TRIES],
+            "runs": list(self.runs),
             "pageSaid": scrub(self.page_said, values=secret_values),
             "fault": scrub(self.fault, values=secret_values),
             "error": scrub(self.error, values=secret_values),

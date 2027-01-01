@@ -3752,7 +3752,18 @@ A key must never be a literal in node code: the code is saved into the dataflow,
 
 ### Evaluation
 
-`agents/evaluation/` is an offline library that the reconstruction tests and `utk_curio/tools/agent_eval.py` use to measure whether the Dataflow Builder can rebuild a shipped example from its prompt fixture under [`docs/examples/prompts/`](examples/prompts/README.md). The agent receives the prompt and nothing else. The run is the ordinary product path in a project marked with `dataflow.evaluation` (the Dataflow Builder attached, one message, Apply, then Solve), and deterministic code compares what lands on disk with the example: template ids and roles, topology, dataset and package references, invented names, node intents and Solve's verdicts. Before Solve, the reconstruction tests add the selection tags the example's nodes hold, as its user does. A construct the agent contract cannot express is a named capability gap, and a live run writes a report that gates nothing. `agent_eval run` writes `eval/<runId>/report.json` and `report.md` in Curio's state directory (`.curio/` in the folder it runs from, or `CURIO_STATE_DIR`), or under `--out`; `--model` runs on a temporary copy of the Dataflow Builder's configuration with that model and puts the Builder's choice back afterwards.
+`agents/evaluation/` is an offline library that the reconstruction tests and `utk_curio/tools/agent_eval.py` use to measure whether the Dataflow Builder can rebuild a shipped example from its prompt fixture under [`docs/examples/prompts/`](examples/prompts/README.md). The agent receives the prompt and nothing else. The run is the ordinary product path in a project marked with `dataflow.evaluation` (the Dataflow Builder attached, one message, Apply, then Solve), and deterministic code compares what lands on disk with the example: template ids and roles, topology, dataset and package references, invented names, node intents and Solve's verdicts. Before Solve, the reconstruction tests add the selection tags the example's nodes hold, as its user does. A construct the agent contract cannot express is a named capability gap, and a live run writes a report that gates nothing. `agent_eval run` writes `eval/<runId>/report.json` and `report.md` in Curio's state directory (`.curio/` in the folder it runs from, or `CURIO_STATE_DIR`), or under `--out`, and beside them each fixture's `build.json` as it ends; `--model` runs on a temporary copy of the Dataflow Builder's configuration with that model and puts the Builder's choice back afterwards.
+
+A live run (`evaluation/live.py`) goes on to what the agents built:
+
+- **It waits for the agents to end.** It follows the Builder's turn, then the Solve, and a stream that is lost or silent is followed again from its start. After 30 minutes (`CURIO_EVAL_FIXTURE_BUDGET_S`) it stops the turn, or cancels the Solve, and the build does not work. A node is tried 10 times at most over all the passes of a Solve, and `build.json` names those that used them all (`triedOut`).
+- **It counts every agent's tokens,** from the record each run leaves in its agent's chat (`builds.agent_runs`), the tokens a cache answered apart. Each run names its model: with `--model`, a build another model answered part of is not judged.
+- **It runs the whole dataflow again on the server,** every node computed anew. With `--page <address>` it then opens it in Chrome (`utk_curio/tools/skill_eval_tab.py`), presses **Run all** and keeps a picture of the page.
+- **A build works** when every node that runs finished without an error and every chart, map and Simple View drew something (`evaluation/builds.py`). A node that draws says so on the page, and one with nothing to show says what it waits for. A build that is empty, holds a node nobody wrote, or has no view where the shipped dataflow has one does not work. How close it is to the shipped dataflow is the score above, a number of its own.
+- **It builds the fixtures that need nothing it has not,** 2 at once (`--jobs`), and names the others with the reason their fixture gives. `--sign-up` makes each in a new account.
+- **`--shipped` asks no model:** it runs and opens the dataflow Curio ships for each fixture.
+
+The agents of a build cannot look the answer up in Curio: the marker keeps the shipped dataflow out of the worked examples and of `examples.read`, and the project's name says nothing of it. The Skill evaluations workflow's job for [whole builds](EXTENDING.md#evaluating-a-skill) starts its Curio without `--with-examples`, and its image (`docker/Dockerfile.builds`) closes those dataflows, their guides and the fixtures to node code.
 
 ```bash
 # the deterministic tiers (offline, no stack)
@@ -3765,6 +3776,12 @@ python -m utk_curio.tools.agent_eval list
 # a live evaluation against a running stack
 export CURIO_EVAL_LIVE=1
 python -m utk_curio.tools.agent_eval run --token "$CURIO_EVAL_TOKEN" --tier T0
+
+# the same, each dataflow opened in Chrome at the stack's page
+python -m utk_curio.tools.agent_eval run --token "$CURIO_EVAL_TOKEN" --page http://localhost:8080
+
+# the dataflows Curio ships, run and opened there, with no model asked
+python -m utk_curio.tools.agent_eval run --shipped --sign-up --page http://localhost:8080
 ```
 
 ---

@@ -55,14 +55,16 @@ take three steps of their own, on the runner with that image's Python:
   neither the key nor the base URL, and hands on neither.
 - ``builds-report --scope <file> --out <folder> --project <name>``: whatever
   the builds came to, keeps the container's own logs under ``logs/``, scrubbed
-  as a runner's lines are, writes the report (``scripts/builds_report.py``),
-  and removes every file that holds the key, the base URL or its host, which
-  fails the run.
+  as a runner's lines are, counts each build's tokens from its account's
+  ledger there, writes the report (``scripts/builds_report.py``), and removes
+  every file that holds the key, the base URL or its host, which fails the
+  run.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -463,15 +465,42 @@ def cmd_build(args) -> int:
     return 1 if any(exits.values()) else 0
 
 
+def _compose(project: str, *command: str) -> list[str]:
+    """The lines ``docker compose`` answers *command* with for *project*, its errors among them."""
+    return subprocess.run(["docker", "compose", "-p", project, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", cwd=REPO_ROOT).stdout.splitlines()
+
+
 def _keep_logs(out: Path, project: str, scrub) -> None:
     """The log of *project*'s Curio and the messages it keeps in its state
     folder, each line scrubbed, under ``logs/``."""
     (out / "logs").mkdir(parents=True, exist_ok=True)
     for name, command in (("container.txt", ["logs", "--no-color", "--no-log-prefix", "curio"]),
                           ("messages.txt", ["exec", "-T", "curio", "cat", ".curio/messages.log"])):
-        said = subprocess.run(["docker", "compose", "-p", project, *command], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", cwd=REPO_ROOT)
-        (out / "logs" / name).write_text("".join(f"{scrub(line)}\n" for line in said.stdout.splitlines()), encoding="utf-8")
+        (out / "logs" / name).write_text(
+            "".join(f"{scrub(line)}\n" for line in _compose(project, *command)), encoding="utf-8")
+
+
+def _count_every_token(out: Path, project: str) -> None:
+    """Give each build of *out* what its account used in all, as the account's
+    ledger on *project*'s Curio says (``agents/repositories/ledger.py``). Each
+    build has an account of its own, and the ledger holds every request made
+    for it, also those no chat keeps: the conversation's title, the checks of
+    what a model can do, and a run that was cut short."""
+    from utk_curio.backend.app.agents.repositories import ledger
+
+    accounts: dict[str, list] = {}
+    for line in _compose(project, "exec", "-T", "curio", "sh", "-c", "grep -H '' .curio/users/*/agents/ledger/*.jsonl"):
+        file, _, entry = line.partition(".jsonl:")
+        with contextlib.suppress(ValueError):
+            accounts.setdefault(file.rpartition("/")[0], []).append(json.loads(entry))
+    spent = {entry.get("reservationId"): entries for entries in accounts.values() for entry in entries}
+    for path in (out / "results").glob("*/*/*/build.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        entries = next((spent[run["executionId"]] for run in record.get("runs") or [] if run["executionId"] in spent), None)
+        if entries is not None:
+            record["usage"] = ledger._aggregate(entries)["usage"]
+            path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
 def cmd_builds_report(args) -> int:
@@ -489,6 +518,7 @@ def cmd_builds_report(args) -> int:
     probes = _read(out / PROBES)
     try:
         _keep_logs(out, args.project, _scrubber(endpoint))
+        _count_every_token(out, args.project)
         runs, problems = builds_report.build(
             out, [NO_MODEL] if scope.get("capture") else list(probes), scope=scope, probes=probes,
             exits=_read(out / EXITS), run_url=os.environ.get("CURIO_EVAL_RUN_URL") or None)

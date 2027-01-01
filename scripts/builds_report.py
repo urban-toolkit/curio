@@ -123,6 +123,11 @@ def _money(value: float | None) -> str:
     return "" if value is None else f"${value:.2f}"
 
 
+def _minutes(record: dict) -> float:
+    """How long the agents worked on it, or, where none did, how long it took to run and to draw."""
+    return (record.get("agentsMs") or record.get("latencyMs") or 0) / 60_000
+
+
 #: The columns of a build's own row, after its name: heading, and its value of a record and a price.
 COLUMNS = (
     ("Works", lambda one, price: _said(one.get("works"))),
@@ -130,7 +135,7 @@ COLUMNS = (
     ("Ran", lambda one, price: _said(one["parts"]["ran"])),
     ("Drew", lambda one, price: _said(one["parts"]["drew"])),
     ("How close", lambda one, price: _close(one)),
-    ("Minutes", lambda one, price: f"{one.get('latencyMs', 0) / 60_000:.1f}"),
+    ("Minutes", lambda one, price: f"{_minutes(one):.1f}"),
     ("Tokens", lambda one, price: _tokens(one.get("usage") or {})),
     ("Dollars", lambda one, price: _money(dollars(one.get("usage") or {}, price))),
 )
@@ -154,7 +159,7 @@ def totals(models: list[Builds], scope: dict) -> tuple[list[str], list[list[str]
             "Built": f"{one.count('built')} of {asked}", "Ran": f"{one.count('ran')} of {asked}",
             "Drew": f"{one.count('drew')} of {asked}",
             "How close": f"{sum(closeness) / len(closeness):.0%}" if closeness else "",
-            "Minutes": f"{sum(record.get('latencyMs', 0) for record in records) / 60_000:.0f}",
+            "Minutes": f"{sum(map(_minutes, records)):.0f}",
             "Tokens": _tokens(usage), "Dollars": _money(dollars(usage, one.price)),
         }
         rows.append([one.model, f"{one.works} of {asked}", *(values[name] for name in headings[2:])])

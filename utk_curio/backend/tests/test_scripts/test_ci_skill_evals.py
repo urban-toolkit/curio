@@ -481,18 +481,19 @@ def test_no_model_that_answers_writes_no_file_and_ends_the_job(tmp_path, monkeyp
     assert node.main(["endpoint", "--out", str(tmp_path / "out"), "--to", str(to)]) == 1 and not to.exists()
 
 
-def _reported(tmp_path, monkeypatch, scope: dict, logs: str) -> tuple[int, Path]:
-    """``builds-report`` of what ``tmp_path/out`` holds, on a stack whose every log is *logs*."""
+def _reported(tmp_path, monkeypatch, scope: dict, logs: str, ledgers: str = "grep: no such file\n") -> tuple[int, Path]:
+    """``builds-report`` of what ``tmp_path/out`` holds, on a stack whose every
+    log is *logs* and whose accounts' ledgers read as *ledgers*."""
     asked = []
 
     def run(command, **kwargs):
         asked.append(command[:4])
-        return subprocess.CompletedProcess(command, 0, stdout=logs)
+        return subprocess.CompletedProcess(command, 0, stdout=ledgers if "ledger" in command[-1] else logs)
 
     monkeypatch.setattr(node.subprocess, "run", run)
     out = tmp_path / "out"
     code = node.main(["builds-report", "--scope", str(_scope(tmp_path, scope)), "--out", str(out), "--project", "curio-ci-x"])
-    assert asked == [["docker", "compose", "-p", "curio-ci-x"]] * 2
+    assert asked == [["docker", "compose", "-p", "curio-ci-x"]] * 3
     return code, out
 
 
@@ -526,6 +527,32 @@ def test_curio_s_logs_are_kept_scrubbed_and_a_file_that_holds_the_endpoint_is_re
     assert code == 1 and not leak.exists()
     assert "1 file(s) held the key, the base URL or its host, and are gone" in capsys.readouterr().err
     assert (out / "results" / "gemma4" / "eval-1" / "widget" / "build.json").is_file()
+
+
+def test_each_build_s_tokens_are_all_its_account_s_ledger_holds(tmp_path, monkeypatch):
+    """Its own runs, the title no chat keeps a record of, and a run that was
+    cut short before its chat had it; never another build's."""
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    out = tmp_path / "out"
+    _built(out, "gemma4", "widget", runs=[{"executionId": "e1"}], usage={"inputTokens": 1, "outputTokens": 1})
+    _built(out, "gemma4", "image", runs=[{"executionId": "gone"}], usage={"inputTokens": 9, "outputTokens": 9})
+    (out / node.PROBES).write_text(json.dumps({"gemma4": {"ok": True, "seconds": 1.0}}), encoding="utf-8")
+    entries = [
+        (7, {"kind": "reserve", "reservationId": "e1"}),
+        (7, {"kind": "settle", "reservationId": "e1", "usage": {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 40}}),
+        (7, {"kind": "usage", "note": "title", "usage": {"inputTokens": 20, "outputTokens": 2}}),
+        (7, {"kind": "settle", "reservationId": "e2", "usage": {"inputTokens": 5, "outputTokens": 1}}),
+        (8, {"kind": "settle", "reservationId": "e3", "usage": {"inputTokens": 1000, "outputTokens": 1000}}),
+    ]
+    ledgers = "".join(f".curio/users/{account}/agents/ledger/2027-01-01.jsonl:{json.dumps(entry)}\n"
+                      for account, entry in entries)
+    _reported(tmp_path, monkeypatch, BUILDS, "ready\n", ledgers)
+    used = {path.parent.name: json.loads(path.read_text(encoding="utf-8"))["usage"]
+            for path in (out / "results").glob("*/*/*/build.json")}
+    assert used == {"widget": {"inputTokens": 125, "outputTokens": 13, "cacheReadTokens": 40},
+                    "image": {"inputTokens": 9, "outputTokens": 9}}
+    assert "125 in (40 cached), 13 out" in (out / "summary.md").read_text(encoding="utf-8")
 
 
 def test_a_capture_s_report_needs_no_endpoint_and_fails_for_a_shipped_dataflow_that_does_not_work(

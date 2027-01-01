@@ -299,6 +299,7 @@ def cmd_run(args) -> int:
         tiers=tiers,
         jobs=args.jobs,
         shipped=args.shipped,
+        model=args.model,
         account=_signs_up(args.backend_url, "" if args.shipped else args.model) if args.sign_up else None,
         look=_looker(tab, folder) if tab else None,
         kept=_keeper(folder),

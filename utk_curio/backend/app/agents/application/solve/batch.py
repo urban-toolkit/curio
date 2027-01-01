@@ -419,7 +419,8 @@ class SolveBatch:
         # the pass that DID try left the user with a bare "pending". So the
         # record is merged: a result carrying attempts always wins; one without
         # them keeps the earlier trail and updates only the reason.
-        previous = dict(self.results.get(node_id) or {})
+        held = self.results.get(node_id)
+        previous = dict(held or {})
         if previous.get("status") == "solved" and status != "verified":
             # dev/131: a session NEVER un-solves a node. A later pass exists to
             # pick up work that became possible, not to downgrade a node whose
@@ -428,7 +429,8 @@ class SolveBatch:
             return None
         event = self._record_outcome_inner(node_id, status, text, child)
         fresh = self.results.get(node_id)
-        if isinstance(fresh, dict):
+        # A node a Stop kept from this pass's rounds keeps the record it had.
+        if isinstance(fresh, dict) and fresh is not held:
             self._merge_trail(node_id, fresh, previous, event)
         return event
 

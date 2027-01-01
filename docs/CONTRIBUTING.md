@@ -364,6 +364,19 @@ export CURIO_EVAL_LIVE=1
 python -m utk_curio.tools.agent_eval run --token "$CURIO_EVAL_TOKEN" --tier T0
 ```
 
+Add `--page <address of the stack's page>` to open what was built in Chrome and
+hear whether it works. To check the shipped dataflows themselves, with no model
+asked and no opt-in, start the Skill evaluations workflow on your branch: it
+runs each on a stack started as a hosted one is and opens it in Chrome.
+
+```bash
+gh workflow run skill-evals.yml --ref <branch> -f scope=builds-capture
+```
+
+`test_builds.py` and `test_builds_on_a_served_curio.py` cover the driver and the
+rule of what works, and `test_exec_user_llm_endpoint.py` that node code cannot
+read the models' key.
+
 See [ARCHITECTURE.md](ARCHITECTURE.md#evaluation) for how an evaluation runs
 and what the score means.
 

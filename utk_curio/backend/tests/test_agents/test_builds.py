@@ -312,6 +312,114 @@ def test_a_tab_that_never_shows_the_dataflow_is_tried_once_more_and_says_nothing
     assert (record.works, record.fault) == (None, "the page's Run all started no run")
 
 
+# --- a Solve, followed ----------------------------------------------------------------
+
+
+def _pass(number: int, *targets: str) -> tuple:
+    return "solve_pass", {"pass": number, "targets": list(targets)}
+
+
+def _tried(node: str, times: int) -> list:
+    return [("node_round", {"nodeId": node, "round": at + 1}) for at in range(times)]
+
+
+def _done(**statuses: str) -> tuple:
+    return "done", {"results": {node: {"status": status} for node, status in statuses.items()}}
+
+
+class Solving(live.HttpClient):
+    """A Curio whose each stream tells the next of *streams*: its events, a
+    silence (None), or the refusal of its start, a status."""
+
+    def __init__(self, *streams):
+        super().__init__(base_url="http://localhost:1", token="t")
+        self.streams, self.asked = list(streams), []
+
+    def request(self, path, *, method="GET", payload=None):
+        self.asked.append((path.rpartition("/a/")[2], payload))
+        return 200, {}
+
+    def events(self, path, *, method="GET", payload=None):
+        self.asked.append((path.rpartition("/a/")[2], payload))
+        told = self.streams.pop(0)
+        if isinstance(told, int):
+            raise live.LiveEvalRefused(f"refused ({told})", told)
+        for event in told:
+            if event is None:
+                raise TimeoutError("nothing came")
+            yield event
+
+
+def _solved(client: Solving, left: float = 60) -> tuple:
+    run = live.LiveRun(client=client, templates={}, report=RunReport(run_id="r"))
+    return (*run._solve("p", "a", live.time.monotonic() + left), run.notes)
+
+
+def test_the_nodes_with_tries_left_are_solved_on_when_another_spent_its_own():
+    client = Solving(
+        [_pass(1, "x", "y"), *_tried("x", 10), *_tried("y", 2), _pass(2, "x", "y"), _done(x="failed", y="failed", z="solved")],
+        [_pass(1, "y"), *_tried("y", 1), _done(y="solved")])
+    results, tries, _ = _solved(client)
+    assert {node: result["status"] for node, result in results.items()} == {"x": "failed", "y": "solved", "z": "solved"}
+    assert tries == {"x": 10, "y": 3}
+    assert client.asked == [("solve/stream", {"verify": True}), ("solve/cancel", {}),
+                            ("solve/stream", {"verify": True, "nodeIds": ["y"]})]
+
+
+def test_a_stream_followed_again_tells_every_try_again_and_each_counts_once():
+    """A Solve goes on at the server while its stream is silent or lost, and
+    the next one tells it from its start."""
+    client = Solving([_pass(1, "x"), *_tried("x", 2), None], [*_tried("x", 1), None],
+                     [_pass(1, "x"), *_tried("x", 3), _done(x="solved")])
+    results, tries, _ = _solved(client)
+    assert results == {"x": {"status": "solved"}} and tries == {"x": 3}
+    assert [path for path, _ in client.asked] == ["solve/stream", "jobs/stream", "jobs/stream"]
+
+
+def test_a_solve_that_goes_on_waiting_is_cancelled_since_nobody_is_there():
+    """A download it waits for comes within the minute, and the next pass
+    goes on with it; a person's pick never comes."""
+    waits = [("solve_waiting", {"seconds": 10})]
+    client = Solving([_pass(1, "x"), *waits * 5, _pass(2, "x"), *waits * 5, _done(x="solved")])
+    assert _solved(client)[0] == {"x": {"status": "solved"}}
+    assert [path for path, _ in client.asked] == ["solve/stream"]
+    client = Solving([_pass(1, "x"), *waits * 8, _done(x="pending")])
+    assert _solved(client)[0] == {"x": {"status": "pending"}}
+    assert [path for path, _ in client.asked] == ["solve/stream", "solve/cancel"]
+
+
+def test_a_solve_is_cancelled_once_at_its_time_and_followed_until_it_ends(monkeypatch):
+    client = Solving([_pass(1, "x"), *_tried("x", 1), None], [_pass(1, "x"), *_tried("x", 2), _done(x="pending")])
+    results, tries, _ = _solved(client, left=-1)
+    assert results == {"x": {"status": "pending"}} and tries == {"x": 2}
+    assert [path for path, _ in client.asked] == ["solve/stream", "solve/cancel", "jobs/stream"]
+    # One that never ends is given up, so the builds after it are made.
+    monkeypatch.setattr(live, "STOPS_S", 0)
+    with pytest.raises(live.LiveEvalRefused, match="it went on for 0 minutes after it was stopped"):
+        _solved(Solving([_pass(1, "x"), None]), left=-1)
+
+
+def test_a_plan_with_nothing_to_solve_is_no_failure():
+    results, tries, notes = _solved(Solving(409))
+    assert (results, tries) == ({}, {}) and notes == ["nothing was solved: refused (409)"]
+    with pytest.raises(live.LiveEvalRefused, match="refused \\(500\\)"):
+        _solved(Solving(500))
+
+
+def test_every_run_of_an_agent_is_found_in_a_chat_and_counted_once():
+    child = {"executionId": "c", "pins": {"coord": "builder", "model": "m"}, "usage": {"inputTokens": 5, "outputTokens": 1},
+             "status": "ok"}
+    turns = [{"role": "user", "text": "draw"}, {"role": "agent", "execution": {
+        "executionId": "t", "pins": {"coord": "planner", "model": "m"}, "status": "ok",
+        "usage": {"inputTokens": 7, "outputTokens": 2, "cacheReadTokens": 3}, "delegations": [child]}},
+        {"role": "agent", "execution": {"executionId": "s", "pins": {"coord": "planner", "model": "m"}, "usage": None,
+                                        "status": "ok", "delegations": [child]}}]
+    runs = {run["executionId"]: run for run in builds.agent_runs(turns)}
+    assert {name: (run["coord"], run["model"]) for name, run in runs.items()} == {
+        "t": ("planner", "m"), "c": ("builder", "m"), "s": ("planner", "m")}
+    assert builds.spent(runs.values()) == {"inputTokens": 12, "outputTokens": 3, "cacheReadTokens": 3}
+
+
 # --- the tab --------------------------------------------------------------------------
 
 
