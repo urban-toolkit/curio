@@ -67,7 +67,10 @@ def problems_in(document, rules) -> list[str]:
     """Every mistake the JSON Schema *rules* finds in *document*, each once, in
     the document's order, and those of one place by their keyword: a name that
     is none before one that is missing."""
-    errors = sorted(_validator(rules).iter_errors(document), key=lambda error: str(error.validator))
+    try:
+        errors = sorted(_validator(rules).iter_errors(document), key=lambda error: str(error.validator))
+    except re.error as error:
+        return [f"the rules of this document hold a pattern that Python cannot read, {_quoted(str(error.pattern))}: {error.msg}"]
     mistakes = [mistake for error in errors for mistake in _mistakes(error)]
     mistakes.sort(key=lambda mistake: _order(document, mistake[0]))
     found = list(dict.fromkeys(f"{_place(path)}: {words}" for path, words in mistakes))
@@ -93,9 +96,13 @@ def _holds_more(value) -> bool:
 def _validator(rules):
     """The validator of *rules*, whose every keyword leaves a value that is no
     JSON alone, and those that compare or exclude a whole value one that holds
-    such a value."""
+    such a value. It fetches nothing. The names the whole file has for itself
+    are left out: each reference stays in it, and one to all of it, ``#``,
+    would be worked through by the draft that ``$schema`` names."""
     from jsonschema import Draft202012Validator as draft
+    from jsonschema.exceptions import ValidationError
     from jsonschema.validators import extend
+    from referencing import Registry
 
     def leaving(keyword, ask):
         def asked(validator, wanted, value, schema):
@@ -105,11 +112,18 @@ def _validator(rules):
                 return ()
             if keyword == "oneOf" and _holds_more(value):
                 return draft.VALIDATORS["anyOf"](validator, wanted, value, schema)
+            if keyword == "properties" and isinstance(value, dict):
+                # A name whose rules are false has no place here, which the draft says of the whole object.
+                out = [name for name, fits in wanted.items() if fits is False and name in value]
+                left = {name: fits for name, fits in wanted.items() if name not in out}
+                return [*(ask(validator, left, value, schema) or ()),
+                        *(ValidationError("", validator="false", path=(name,), instance=value[name], schema=False) for name in out)]
             return ask(validator, wanted, value, schema) or ()
 
         return asked
 
-    return extend(draft, {keyword: leaving(keyword, ask) for keyword, ask in draft.VALIDATORS.items()})(rules)
+    own = {name: value for name, value in rules.items() if name not in ("$schema", "$id")}
+    return extend(draft, {keyword: leaving(keyword, ask) for keyword, ask in draft.VALIDATORS.items()})(own, registry=Registry())
 
 
 # --- Its words ---------------------------------------------------------------------
@@ -228,14 +242,15 @@ def _mistakes(error) -> list[tuple[tuple, str]]:
     choices = _choices({error.validator: error.validator_value})
     if choices is not None:
         return [(path, wrong_choice(error.instance, choices))]
-    shapes: dict[int, list] = {}
+    shapes: dict[int | None, list] = {}
     for inner in error.context:
-        shapes.setdefault(inner.schema_path[0], []).append(inner)
+        # A shape that is false, which nothing fits, has no place of its own.
+        shapes.setdefault(inner.schema_path[0] if inner.schema_path else None, []).append(inner)
     if not shapes:
         return [(path, "it fits more than one of the shapes it can take")]
     # The nearest: one it is the right kind of value for, with the fewest mistakes.
-    nearest = min(shapes.values(), key=lambda errors: (any(
-        inner.validator == "type" and not inner.relative_path for inner in errors), len(errors)))
+    nearest = min(shapes.items(), key=lambda shape: (shape[0] is None, any(
+        inner.validator == "type" and not inner.relative_path for inner in shape[1]), len(shape[1])))[1]
     return [mistake for inner in nearest for mistake in _mistakes(inner)]
 
 
