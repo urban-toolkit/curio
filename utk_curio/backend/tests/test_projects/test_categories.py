@@ -48,7 +48,8 @@ autark-grammar-two-workspaces test dataflows, which keep the WGSL passes of
 examples 07, 06 and 38, are placed as those three were (2026-12-30), and the
 three examples, measured by the Shade package's nodes since, did not move.
 Example 47, the shade of seven towers on Central Park, is placed by the same
-rules (2026-12-30), and so is example 49, 160 runs of a weather model over the
+rules (2026-12-30), and so are example 46, two towers for a lot in Manhattan, the
+dataflow that makes its streets, example 49, 160 runs of a weather model over the
 mountains around Nova Friburgo, the first in that city (2026-12-30), and example
 51, New York's taxi trips by where they start and end (2026-12-31).
 The automatic sections must reproduce it from the files alone, and the
@@ -98,7 +99,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 85
+    assert len(SHIPPED) == 87
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -133,6 +134,7 @@ def test_sources():
         "42-west-loop-sidewalk-review",
         "43-view-field-lower-manhattan",
         "44-views-a-tower-takes",
+        "46-manhattan-new-towers",
         "47-central-park-tower-shadows",
         "48-urban-pulse-city-rhythms",
         "49-x-weather-heavy-rain",
@@ -140,7 +142,7 @@ def test_sources():
         "52-downtown-brooklyn-lots",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 36
-    assert len(by_source[SOURCE_TEST]) == 35
+    assert len(by_source[SOURCE_TEST]) == 36
 
 
 def test_no_spec_stores_a_source():

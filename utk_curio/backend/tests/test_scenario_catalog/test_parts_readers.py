@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 #: Every shipped dataflow that holds scenarios.
 SHIPPED = [
     "docs/examples/06-back-bay-road-sunlight.json",
+    "docs/examples/46-manhattan-new-towers.json",
     "docs/examples/47-central-park-tower-shadows.json",
     "docs/examples/48-urban-pulse-city-rhythms.json",
     "docs/examples/49-x-weather-heavy-rain.json",

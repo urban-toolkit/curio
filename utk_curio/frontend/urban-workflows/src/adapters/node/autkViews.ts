@@ -256,17 +256,23 @@ export function pickLayerOf(entry: any): string | undefined {
  * that holds none of theirs, as the buildings an impact pass counts, or that
  * the document loads itself, is none of them, and the selection lands nowhere
  * rather than on a row of another table. In a document of several views, the
- * input's first.
+ * table each of them alone would take it on, when that is one and the same, as
+ * for a map beside a plot of the layer it picks; else the input's first.
  */
 export function unnamedLandsOn(spec: any, inputs: readonly string[], rowsOf: (key: string) => string): string | undefined {
-    const [maps, plots] = [mapEntries(spec), plotEntries(spec)];
-    if (maps.length + plots.length !== 1) return inputs[0];
-    const [view] = [...maps, ...plots];
-    const drawn = (maps.length > 0 ? listOf<any>(view?.layerRefs) : [view]).map((ref) => ({
-        marked: Boolean(ref?.isPick), table: rowsOf(autkTableKey(autkWorkspaceOf(view), String(ref?.dataRef))),
-    }));
-    const lands = drawn.find(({ marked }) => marked) ?? drawn.find(({ table }) => table === inputs[0]) ?? drawn[0];
-    return lands !== undefined && inputs.includes(lands.table) ? lands.table : undefined;
+    const landsIn = (view: any, refs: any[]): string | undefined => {
+        const drawn = refs.map((ref) => ({
+            marked: Boolean(ref?.isPick), table: rowsOf(autkTableKey(autkWorkspaceOf(view), String(ref?.dataRef))),
+        }));
+        const lands = drawn.find(({ marked }) => marked) ?? drawn.find(({ table }) => table === inputs[0]) ?? drawn[0];
+        return lands !== undefined && inputs.includes(lands.table) ? lands.table : undefined;
+    };
+    const each = [
+        ...mapEntries(spec).map((map) => landsIn(map, listOf<any>(map?.layerRefs))),
+        ...plotEntries(spec).map((plot) => landsIn(plot, [plot])),
+    ];
+    const agreed = each[0] !== undefined && each.every((table) => table === each[0]);
+    return each.length === 1 || agreed ? each[0] : inputs[0];
 }
 
 /** A view a selection was made in: a map or a plot of the document, by its place among the views of its kind. */

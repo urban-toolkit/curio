@@ -443,8 +443,8 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 50, [p.name for p in curated]
-        assert len(legacy) == 35, [p.name for p in legacy]
+        assert len(curated) == 51, [p.name for p in curated]
+        assert len(legacy) == 36, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
     def test_every_example_canonicalizes_with_known_templates(self, path):
@@ -496,6 +496,7 @@ class TestTheShippedCorpus:
             "42-west-loop-sidewalk-review",
             "43-view-field-lower-manhattan",
             "44-views-a-tower-takes",
+            "46-manhattan-new-towers",
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
@@ -576,6 +577,7 @@ class TestTheShippedCorpus:
             "42-west-loop-sidewalk-review",
             "43-view-field-lower-manhattan",
             "44-views-a-tower-takes",
+            "46-manhattan-new-towers",
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
@@ -588,6 +590,7 @@ class TestTheShippedCorpus:
             "lower-manhattan-park-shade",
             "quad-cities-flood-vulnerability",
             "scenario-comparison-charts",
+            "streets-and-their-sky",
             "views-of-a-city",
         ]
         assert needs_package_templates["43-view-field-lower-manhattan"] == [

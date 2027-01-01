@@ -3463,8 +3463,8 @@ export const useAutkGrammarBehavior = (
     // Per layer: a multi-layer wrapper carries flags on the layer the brush was
     // for, and an Autark pick names its layer, so a roads-only brush lights up
     // roads alone. A selection that names no layer (a Vega chart's) lands on the
-    // table the node's one view says (autkViews `unnamedLandsOn`), and in a node
-    // of several on the input's first. The newest selection takes the place of the
+    // table the node's one view says, or all of several say alike, else on the
+    // input's first (autkViews `unnamedLandsOn`). The newest selection takes the place of the
     // one before it, but a Map Editor node's own pick only on the layer picked
     // on: what a chart lit on another stays (`heard`).
     //
@@ -3513,7 +3513,7 @@ export const useAutkGrammarBehavior = (
         // lands on the first layer of that name, and an Autark node of
         // several views sends a select per view, each on its own layer
         // (utils/autkSelects). One that names none of them, as a chart's names
-        // none, lands where the node's one view has it (autkViews
+        // none, lands where the node's views have it (autkViews
         // `unnamedLandsOn`), or on none.
         const unnamed = unnamedLandsOn(spec, layers.map(tableKeyOf), (key) => writtenFromRef.current[key] ?? key);
         const direct = landing(whole, (named) => {

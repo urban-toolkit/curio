@@ -508,6 +508,21 @@
       "OpenStreetMap"
     ]
   },
+  "46-manhattan-new-towers": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap",
+      "Rasters"
+    ]
+  },
   "47-central-park-tower-shadows": {
     "tags": [
       "Autark",
@@ -898,6 +913,19 @@
       "GPU compute"
     ],
     "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "dataflows/streets-and-their-sky": {
+    "tags": [
+      "Autark",
+      "GeoPandas",
+      "Pandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
       "Geometries",
       "OpenStreetMap"
     ]

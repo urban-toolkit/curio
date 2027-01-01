@@ -193,6 +193,16 @@ def test_the_package_is_one_node_and_the_module_its_code_calls():
     assert _template()["starterIsContent"] is True and _template()["opensOnControls"] is True
 
 
+def test_it_takes_one_layer_or_several_of_which_its_code_names_one():
+    """An agent's Solve refuses to feed a node a kind of output that its template does not list, and a Map Editor that hands on
+    a ground, the buildings and a landmark gives a dict."""
+    from utk_curio.backend.app.agents.domain.validation import _RUNTIME_TO_PORT_TYPE
+
+    (template,) = _manifest()["templates"]
+    (port,) = template["inputPorts"]
+    assert {_RUNTIME_TO_PORT_TYPE[kind] for kind in ("geodataframe", "dict", "list")} == set(port["types"])
+
+
 def test_its_integrity_map_holds_each_file_as_it_is():
     recorded = json.loads((PACKAGE / "integrity.json").read_text(encoding="utf-8"))["sha256"]
     files = {

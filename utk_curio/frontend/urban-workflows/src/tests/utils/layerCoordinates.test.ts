@@ -23,7 +23,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import proj4 from "proj4";
 import type { CoordinateSystem } from "../../api/coordinateSystemsApi";
 import cases from "../../utils/editFeatures/layerCoordinates.cases.json";
-import { DEGREES, placingOf, proj4Has, useLayerPlacings, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
+import { DEGREES, placingOf, proj4Has, useLayerPlacings, usePlacedEdits, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
+import type { FeatureEdit } from "../../utils/editFeatures/editFeatures";
 import { fromMercator, registerEditMap, toMercator } from "../../utils/editFeatures/mapEditBus";
 import { projectionOf } from "../../utils/editFeatures/mapEditGeometry";
 import { holdNextReply } from "../_support/heldReply";
@@ -430,5 +431,34 @@ describe("a system proj4 does not know", () => {
     drawIn(code);
     expect(await opened(layerIn("EPSG:4326"))).toEqual({ coordinates: null, problem: `The map's tools cannot work on this layer: ${why}` });
     expect(askedFor()).toEqual([code]);
+  });
+});
+
+describe("the shapes of a layer's edits, for the tools (usePlacedEdits)", () => {
+  const edit = (id: number, code: string): FeatureEdit => ({ op: "add", id, crs: code, geometry: { type: "LineString", coordinates: LINE[code] ?? LINE["EPSG:3435"] } });
+  const streets = layerIn("EPSG:4326");
+
+  test("one stored in a system that proj4 does not know is there once the server has answered, and the others at once", async () => {
+    known["EPSG:6458"] = STATE_PLANE;
+    const edits = [edit(2, "EPSG:6458"), edit(3, "EPSG:32616"), edit(4, "EPSG:4326")];
+    const { result } = renderHook(() => usePlacedEdits(edits, streets));
+    expect(result.current.map(({ id }) => id)).toEqual([3, 4]);
+    await waitFor(() => expect(result.current.map(({ id }) => id)).toEqual([2, 3, 4]));
+    for (const { geometry } of result.current) {
+      expect(geometry!.coordinates).toEqual(LINE["EPSG:4326"].map((corner) => corner.map((v) => expect.closeTo(v, 7))));
+    }
+    // One in its layer's own system is the log's own, its numbers as they are.
+    expect(result.current[2]).toBe(edits[2]);
+    expect(askedFor()).toEqual(["EPSG:6458"]);
+  });
+
+  test("the list stays the same while no shape moves, and nothing is asked", async () => {
+    const edits: FeatureEdit[] = [edit(2, "EPSG:4326"), { op: "remove", ids: [1] }];
+    const { result, rerender } = renderHook(() => usePlacedEdits(edits, streets));
+    expect(result.current).toBe(edits);
+    rerender();
+    await act(async () => undefined);
+    expect(result.current).toBe(edits);
+    expect(askedFor()).toEqual([]);
   });
 });

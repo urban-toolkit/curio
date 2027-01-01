@@ -1,0 +1,160 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "streets-and-their-sky",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/dataflows/streets-and-their-sky.json",
+    "sha256": "b3a1c4f6a998fd7e23bd9a1e04b4c159a92112129ef1047538316d8175bd851c",
+    "walkthrough": null
+  },
+  "prompt": "How much sky does each stretch of a city's streets see? Load Manhattan's ground and its streets, those where only people walk among them, with Autark from the OpenStreetMap extract in this checkout at docs/examples/data/manhattan.osm.pbf, and the same extract's buildings one by one, each piece with its height. The step that loads those buildings is not part of the standard node set, so whatever provides it needs installing first. Bring all of it into meters, and stand 6 m of height on each piece of a building that has none. Cut the streets where they meet, and each stretch into equal pieces of about 125 m, none longer than 150 m, with a camera 1.5 m above the middle of each; let me set all three. Then render one look straight up from each camera through a lens of 90 degrees, and color each piece of street on a map by the share of the look that no building covers. Hand on the pieces with that share.",
+  "context": null,
+  "required": {
+    "datasets": [],
+    "packages": [
+      "curio.openstreetmap@1"
+    ],
+    "paths": [
+      "docs/examples/data/manhattan.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader1",
+        "to": "analysis1",
+        "kind": "data",
+        "slot": 1
+      }
+    ],
+    "sources": {
+      "datasetIds": [],
+      "paths": [
+        "docs/examples/data/manhattan.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "street"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "piece"
+      ],
+      "outputKind": "json"
+    }
+  ],
+  "execution": {
+    "mode": "browser",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "browser-only-execution",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "The Autark maps and passes need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-30",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the OpenStreetMap extract appears only as its path."
+  },
+  "notes": "What makes the streets that example 46 reads as the dataset data.nyc.manhattan-streets-sky, for any city whose map is given to its two loaders. The cameras are points, so a query after the render pass gives each piece of street what its camera saw."
+}

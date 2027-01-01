@@ -1,4 +1,5 @@
-"""Playwright E2E: the names a map reads a Map Editor's layers by.
+"""Playwright E2E: the names a map reads a Map Editor's layers by, and where it
+draws a shape stored in another coordinate system than its layer's.
 
 1. A compute step hands two layers to a Map Editor with no edit, which feeds
    two maps: the document of one names the layers, the other's reads them with
@@ -9,6 +10,9 @@
    whose document calls them ``input_0``, the name of their input. A new layer
    is made in the Map Editor and a point of it drawn on the map with the mouse:
    the streets stay on the map, before Commit edits and after.
+3. A Map Editor whose code a script wrote adds a street in the meters of a zone
+   of UTM to streets in degrees. The map draws it, and the node below gets it
+   where it lies.
 
 Each test reads which tables a map draws and how many features of each
 (``window.__curio_mapState``), not a frame. They run Autark maps, which need
@@ -36,6 +40,7 @@ from .test_map_edits_e2e import (
     EDIT_TYPE,
     MAP_TYPE,
     NO_EDITS,
+    NOTE,
     RUN_MS,
     _assert_linked,
     _commit,
@@ -45,10 +50,11 @@ from .test_map_edits_e2e import (
     _enter,
     _fill_every_field,
     _map,
+    _value,
     _wait_for_count_of_edits,
     _wait_for_redraw,
 )
-from .test_map_network_tools_e2e import LINES, _at
+from .test_map_network_tools_e2e import LINES, NEXT_ID, _at
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     assert_in_view,
@@ -67,7 +73,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.accounts
 
-DATA, STEP, TREES, EDIT, MAP = "names-data", "names-step", "names-trees", "names-edit", "names-map"
+DATA, STEP, TREES, EDIT, MAP, FAR = "names-data", "names-step", "names-trees", "names-edit", "names-map", "names-far"
 BY_NAME, BY_CHIP = "names-map-by-name", "names-map-by-chip"
 #: What the map is called on the canvas, so the node says which one it is linked to.
 MAP_TITLE = "Street map"
@@ -221,3 +227,36 @@ def test_a_point_drawn_in_a_new_layer_leaves_the_layer_the_map_calls_by_its_inpu
 
     _commit(page, EDIT, [EDIT], [MAP], below=1)
     _wait_for_drawn(page, {MAP: {**fed, FINDINGS: 1}}, "after Commit edits")
+
+
+def test_a_street_that_a_script_stored_in_meters_is_drawn_among_streets_in_degrees(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """The call names the zone of UTM, and the edit no system of its own. Read as
+    degrees, those numbers are no place: a run handed them on so, and a map drew
+    the street out of sight, or stopped."""
+    from pyproj import Transformer
+
+    into_utm = Transformer.from_crs("EPSG:4326", "EPSG:32616", always_xy=True)
+    meters = [list(into_utm.transform(*corner)) for corner in (_at(2, 8), _at(5, 10))]
+    street = {"op": "add", "id": NEXT_ID, "geometry": {"type": "LineString", "coordinates": meters}, "values": {}}
+    code = NOTE + (
+        f"return curio_edit_features(input_0, [\n    {json.dumps(street)},\n"
+        '], key="segment_id", layer="streets", crs="EPSG:32616")\n'
+    )
+    how_far = (
+        "from shapely.geometry import LineString\n"
+        "streets = [!! input_0:streets !!]\n"
+        f'added = streets[streets["segment_id"] == {NEXT_ID}].to_crs(32616)\n'
+        f"return float(added.hausdorff_distance(LineString({meters})).max())\n"
+    )
+    streets = {"data": [{"type": "geojson", "outputTableName": "streets", "geojsonObject": STREETS}]}
+    _enter_and_run(page, app_frontend, current_server, "map_editor_meters_e2e", "A street in meters", [
+        _node(DATA, MAP_TYPE, 0, 0, json.dumps(streets, indent=2)),
+        _node(EDIT, EDIT_TYPE, 700, 0, code),
+        _node(MAP, MAP_TYPE, 1400, 0, _of_layers("streets")),
+        _node(FAR, "curio.builtin/python-computation", 1400, 520, how_far),
+    ], [_edge(DATA, EDIT), _edge(EDIT, MAP), _edge(EDIT, FAR)])
+
+    _wait_for_drawn(page, {MAP: {"streets": len(LINES) + 1}}, "with a street stored in meters")
+    assert _value(page, FAR) < 0.01, "the street is not where it was drawn, in meters"

@@ -27,7 +27,7 @@ An Autark node can load an extract's buildings too, and that is enough for a map
 | `extract` | text | empty | The path of the `.osm.pbf` file |
 | `bounds` | number-list | `[]`, the whole extract | A box, `[west, south, east, north]` in degrees, longitudes west of Greenwich and latitudes south of the equator below 0. A building that reaches into it comes whole |
 
-The extracts Curio ships are in `docs/examples/data/`: `lower_mnt.osm.pbf` (Lower Manhattan), `central_park_south.osm.pbf` (Manhattan around Central Park South), `back_bay.osm.pbf` (Boston), `chicago_loop.osm.pbf`, `chicago_downtown.osm.pbf` and `west_loop.osm.pbf` (Chicago), and `niteroi.osm.pbf` (Niterói). Give the whole path, `docs/examples/data/lower_mnt.osm.pbf`.
+The extracts Curio ships are in `docs/examples/data/`: `manhattan.osm.pbf` (all of Manhattan), `lower_mnt.osm.pbf` (Lower Manhattan), `central_park_south.osm.pbf` (Manhattan around Central Park South), `back_bay.osm.pbf` (Boston), `chicago_loop.osm.pbf`, `chicago_downtown.osm.pbf` and `west_loop.osm.pbf` (Chicago), and `niteroi.osm.pbf` (Niterói). Give the whole path, `docs/examples/data/lower_mnt.osm.pbf`.
 
 For another place, the file is one of these:
 

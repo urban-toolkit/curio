@@ -237,17 +237,35 @@ function flattenToMultiPolygon(geom: any): any | null {
 // possibly null (a raster's cells have none); a building with no geometry has
 // no footprint to hand on, so it gives no row, and neither does a part with
 // none.
-export function explodeBuildingParts(features: any[]): any[] {
+//
+// What stands on the building itself goes on with each part, under the part's
+// own tags (`ofTheBuilding`): in an OpenStreetMap table (*source* is `osm`),
+// what a join or a pass wrote there, `sjoin` and `compute`, and nothing else,
+// since autk-db puts the tags of a building's relation there too; in any other
+// table, every column of the building but its height and its base, so that a
+// part with no height of its own is handed on with none.
+const WRITTEN_ON_A_BUILDING = ['sjoin', 'compute'];
+const HEIGHT_COLUMNS = ['height', 'building:height', 'levels', 'building:levels', 'min_height', 'min_level', 'building:min_level'];
+
+function ofTheBuilding(props: any, source: string | undefined): any {
+    const kept = source === 'osm'
+        ? Object.keys(props).filter((name) => WRITTEN_ON_A_BUILDING.includes(name))
+        : Object.keys(props).filter((name) => name !== 'parts' && !HEIGHT_COLUMNS.includes(name));
+    return Object.fromEntries(kept.map((name) => [name, props[name]]));
+}
+
+export function explodeBuildingParts(features: any[], source?: string): any[] {
     const out: any[] = [];
     for (const f of features ?? []) {
         const geom = f?.geometry;
         if (geom == null) continue;
         const props = f?.properties ?? {};
         const partMeta = new Map<number, any>();
+        const own = ofTheBuilding(props, source);
         for (const part of Array.isArray(props.parts) ? props.parts : []) {
             if (!part || typeof part !== 'object') continue;
             const { id: _id, geometryIndex, ...tags } = part;
-            partMeta.set(geometryIndex, tags);
+            partMeta.set(geometryIndex, { ...own, ...tags });
         }
         const pushPart = (g: any, meta: any) => {
             if (!g) return;
@@ -456,7 +474,7 @@ export async function loadSpecLayers(
                         // so autk-map extrudes each part by its own height. See
                         // explodeBuildingParts.
                         if (type === 'buildings' && Array.isArray(geojson?.features)) {
-                            geojson.features = explodeBuildingParts(geojson.features);
+                            geojson.features = explodeBuildingParts(geojson.features, t.source);
                         }
                         if (geojson && typeof geojson === 'object') {
                             const epsg = layerEpsg(geojson, workspace, crsOf, DEFAULT_WORKSPACE_CRS);
