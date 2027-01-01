@@ -209,8 +209,8 @@ _CANVAS_JS = """() => {
         }])),
     };
 }"""
-#: The whole dataflow in the tab's window, for a picture of it.
-_WHOLE_JS = "() => window.__curio_reactFlow?.fitView({ padding: 0.05 })"
+#: The whole dataflow in sight, clear of the page's bar and its palettes (``MainCanvas.tsx``), for a picture of it.
+_WHOLE_JS = "() => window.__curio_fitViewWithMenuOffset?.({ padding: 0.05 })"
 #: The one button that runs every node, whose name says whether a run goes (``RunAllButton.tsx``).
 _RUN_ALL = re.compile("^(Run all nodes|Cancel run)$")
 
