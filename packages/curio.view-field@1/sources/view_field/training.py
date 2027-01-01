@@ -55,7 +55,7 @@ def train_view_field(views, *, passes=20, seed=0):
     held_out = np.isin(places, np.random.default_rng(seed).permutation(named)[:round(HELD_OUT * len(named))])
     settings = {"classes": [name.removeprefix(SHARE) for name in shares], "center": eyes[:, :3].mean(0).tolist(),
                 "size": float(np.ptp(eyes[:, :3], axis=0).max()), "crs": views.crs.to_string() if views.crs else None,
-                "box": [eyes[:, :3].min(0).tolist(), eyes[:, :3].max(0).tolist()]}
+                "box": [eyes[:, :3].min(0).tolist(), eyes[:, :3].max(0).tolist()], "tilt": [eyes[:, 3].min(), eyes[:, 3].max()]}
     net, loss, device = learn(scaled(eyes, settings), truth, held_out, passes, seed)
     settings |= _plane_of(net, scaled(eyes[~held_out], settings)) | {"passes": passes, "seed": seed, "device": device}
 

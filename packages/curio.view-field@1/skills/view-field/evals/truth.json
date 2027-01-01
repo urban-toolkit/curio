@@ -30,7 +30,7 @@
       "case": 4,
       "assertions": [
         "The answer writes a dataflow plan with a new node of type curio.view-field/estimate-views.",
-        "The plan wires field-training into that node's first circle, and a step that makes the points into its second.",
+        "The plan wires field-training into that node's first circle, a step that makes the points into its second, and city-shapes, for the buildings, into its third.",
         "The step that makes the points gives each a height of 1.7 m and a bearing of 0.",
         "The plan adds no node of type curio.view-field/train-view-field.",
         "The plan charts share_sky with a Vega-Lite node."

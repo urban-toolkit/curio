@@ -146,7 +146,22 @@ def run(tmp_path_factory):
 # What ships
 # ---------------------------------------------------------------------------
 
-def test_sample_views_gives_the_places_of_the_dataset(run, monkeypatch):
+@pytest.fixture(scope="module")
+def manhattan(run):
+    """The buildings of the extract that ships, as city-shapes makes them. The rest of what it reads comes from Autark's loader."""
+    import geopandas as gpd
+    import shapely
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(REPO)
+        pieces = run(VIEWS, "extract-buildings").to_crs("EPSG:32618")
+    foot = pieces["min_height"].fillna(0)
+    buildings = gpd.GeoDataFrame({"height": pieces["height"].fillna(foot + 6).to_numpy(), "min_height": foot.to_numpy()},
+                                 geometry=shapely.set_precision(list(pieces.geometry), 0.01), crs=pieces.crs)
+    return buildings[buildings.area >= 0.1].reset_index(drop=True)
+
+
+def test_sample_views_gives_the_places_of_the_dataset(run, manhattan):
     """From the extract that ships, by the settings the dataflow has: the same looks in the open and from the street, and as many
     out of the same walls. Which spots of the walls the draw falls on turns on every corner of every outline, and another
     machine's geometry library keeps a few that this one drops. So the dataset's are held to what a look out of a wall is, and
@@ -156,14 +171,7 @@ def test_sample_views_gives_the_places_of_the_dataset(run, monkeypatch):
     import shapely
     from scipy.stats import ks_2samp
 
-    monkeypatch.chdir(REPO)
-    kept = gpd.read_parquet(KEPT)
-    pieces = run(VIEWS, "extract-buildings").to_crs("EPSG:32618")
-    # city-shapes makes the buildings so. The rest of what it reads comes from Autark's loader.
-    foot = pieces["min_height"].fillna(0)
-    buildings = gpd.GeoDataFrame({"height": pieces["height"].fillna(foot + 6).to_numpy(), "min_height": foot.to_numpy()},
-                                 geometry=shapely.set_precision(list(pieces.geometry), 0.01), crs=pieces.crs)
-    buildings = buildings[buildings.area >= 0.1].reset_index(drop=True)
+    kept, buildings = gpd.read_parquet(KEPT), manhattan
     looks = run(VIEWS, "places-to-look-from", buildings)
     assert looks.crs == kept.crs and (looks[["view_id", "place_id"]].to_numpy() == kept[["view_id", "place_id"]].to_numpy()).all()
     on_a_wall = kept["place_id"].str.startswith("w").to_numpy(bool)
@@ -187,9 +195,11 @@ def test_sample_views_gives_the_places_of_the_dataset(run, monkeypatch):
     assert np.abs(shares.sum(axis=1) - 1).max() < 1e-3 and shares.min().min() >= 0
 
 
-def test_the_walkthrough_says_what_the_recorded_training_does(run):
-    """How far off a share is, how many looks were learned, and what is seen at the two places it speaks of."""
+def test_the_walkthrough_says_what_the_recorded_training_does(run, manhattan):
+    """How far off a share is, over all and out of walls, how many looks were learned, and what is seen at the places it speaks
+    of."""
     import geopandas as gpd
+    import numpy as np
 
     recorded = run(FIELD, "field-training", gpd.read_parquet(KEPT), recorded=True)
     words = " ".join(WALKTHROUGH.read_text(encoding="utf-8").split())
@@ -199,11 +209,15 @@ def test_the_walkthrough_says_what_the_recorded_training_does(run):
     assert f"at {100 * errors.loc['building', 'field']:.1f} points" in words
     assert f"{74_020 - len(recorded['views']):,} looks, 20 times over" in words
     assert (errors["field"] < errors["nearest"]).all()
+    # Those out of walls stand on one, so no building is given that could hold them.
+    shares, out = [f"share_{name}" for name in CLASSES], recorded["views"][recorded["views"]["place_id"].str.startswith("w")]
+    off = run(FIELD, "window-estimates", recorded, out.drop(columns=shares), manhattan.iloc[:0])[shares].to_numpy() - out[shares].to_numpy()
+    assert f"Out of a window it is {100 * np.sqrt((off**2).mean()):.1f}" in words
 
-    slip = run(FIELD, "one-estimate", recorded, run(FIELD, "one-place")).iloc[0]
+    slip = run(FIELD, "one-estimate", recorded, run(FIELD, "one-place", manhattan), manhattan).iloc[0]
     assert (slip["share_sky"], slip["share_water"]) == (pytest.approx(0.55, abs=0.01), pytest.approx(0.32, abs=0.01)), "half sky and a third water"
-    street = run(FIELD, "one-place", place={"lat": 40.7050, "lon": -74.0070}, height=60, bearing=135)
-    assert run(FIELD, "one-estimate", recorded, street)["share_building"].iloc[0] == pytest.approx(0.88, abs=0.01), "about 90% of it building"
+    street = run(FIELD, "one-place", manhattan, place={"lat": 40.7050, "lon": -74.0070}, height=60, bearing=135)
+    assert run(FIELD, "one-estimate", recorded, street, manhattan)["share_building"].iloc[0] == pytest.approx(0.88, abs=0.01), "about 90% of it building"
 
 
 # ---------------------------------------------------------------------------
@@ -347,13 +361,17 @@ def test_every_question_of_43_is_answered_for_another_city(run, quarter):
         chosen = run(FIELD, "chosen-buildings", city, picked=picked)
         assert set(chosen["picked"]["building_id"]) == {building}
         _looks_at(chosen["eye"], chosen["picked"])
-        said = run(FIELD, "window-estimates", field, {"picked": chosen["picked"], "windows": _windows(chosen["picked"])})
+        said = run(FIELD, "window-estimates", field, {"picked": chosen["picked"], "windows": _windows(chosen["picked"])}, city)
         facing_west = np.array([normal[0] < -0.9 for normal in said["normal"]])
         assert said["share_water"][facing_west].mean() > 0.3 > 0.1 > said["share_water"][~facing_west & np.array([normal[0] > 0.9 for normal in said["normal"]])].mean()
 
-    lon, lat = _in_degrees(shapely.Point(WEST + 430, SOUTH + 210))  # between two rows of buildings
-    here = run(FIELD, "one-estimate", field, run(FIELD, "one-place", place={"lat": lat, "lon": lon}, height=20, bearing=270))
-    assert here["share_water"].iloc[0] == pytest.approx(0.4, abs=0.06)
+    # Between two rows of buildings, where one stands as asked, and in the middle of one, out of whose wall one then looks.
+    for x, height, toward, eye in (((430, 210), 20, 270, (430, 210)), ((610, 160), 1.7, 270, (579, 160)), ((610, 160), 1.7, 0, (610, 186)), ((610, 160), 18, 0, (610, 160))):
+        lon, lat = _in_degrees(shapely.Point(WEST + x[0], SOUTH + x[1]))
+        place = run(FIELD, "one-place", city, place={"lat": lat, "lon": lon}, height=height, bearing=toward)
+        assert shapely.get_coordinates(place.geometry, include_z=True)[0] == pytest.approx([WEST + eye[0], SOUTH + eye[1], height], abs=0.01)
+        here = run(FIELD, "one-estimate", field, place, city)
+        assert here["share_water"].iloc[0] == pytest.approx(_by_the_rule(place)["water"].iloc[0], abs=0.06)
 
     shore = gpd.GeoDataFrame({"name": ["The shore"]}, geometry=[shapely.box(WEST + 150, SOUTH + 100, WEST + 420, SOUTH + 860)], crs=ZONE)
     stand = run(FIELD, "ground-to-stand", {**city, "area": shore})
@@ -455,6 +473,9 @@ def test_a_tower_of_44_is_told_from_the_city_it_stands_in(run, quarter):
     # Two buildings of one name have a bar each.
     twins = run(TOWER, "loss-by-class", {"change": change.assign(name="The Twins")})
     assert twins.groupby("name")["building_id"].nunique().max() == 1 and twins["name"].str.fullmatch(r"The Twins \(\d+\)").all()
+    # A kiosk can take nothing from anyone. The chart then has the rows it always has, a building and a class each, with no window.
+    nothing = run(TOWER, "loss-by-class", {"change": change.assign(**{f"result_{name}": "same" for name in CLASSES})})
+    assert len(nothing) == len(lost) == windows["building_id"].nunique() * len(CLASSES) and (nothing[["windows", "total"]] == 0).all(axis=None)
     kept = run(TOWER, "window-changes", {"change": change})
     assert {"windowId", "building_id", "sourceFeatureIndex", "geometryIndex", "polygonIndex", "ringIndex", "edgeIndex", "center", "normal", "width", "height", "geometry"} | {
         f"change_{name}" for name in CLASSES} == set(kept.columns) and len(kept) == len(windows)
@@ -518,8 +539,10 @@ def test_a_dense_part_of_a_real_city_goes_through_them_too(run):
     chosen = run(FIELD, "chosen-buildings", city)
     assert chosen["picked"]["height"].max() == buildings["height"].max()
     _looks_at(chosen["eye"], chosen["picked"])
-    said = run(FIELD, "window-estimates", field, {"picked": chosen["picked"], "windows": _windows(chosen["picked"])})
-    assert len(said) > 100 and np.allclose(said[[f"share_{name}" for name in there]].sum(axis=1), 1, atol=1e-3)
+    windows = _windows(chosen["picked"])
+    said = run(FIELD, "window-estimates", field, {"picked": chosen["picked"], "windows": windows}, city)
+    sees = said[[f"share_{name}" for name in there]].dropna()
+    assert len(said) == len(windows) and len(sees) > 100 and np.allclose(sees.sum(axis=1), 1, atol=1e-3)
     x, y = buildings.union_all().centroid.coords[0]
     middle = gpd.GeoDataFrame({"name": ["The middle"]}, geometry=[shapely.box(x - 200, y - 200, x + 200, y + 200)], crs=SAO_PAULO_ZONE)
     stand = run(FIELD, "ground-to-stand", {**city, "area": middle})

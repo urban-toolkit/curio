@@ -275,10 +275,19 @@ return {"picked": picked, "eye": gpd.GeoDataFrame({"bearing": [60.0], "pitch": [
 """
 
 PLACE_CODE = """import geopandas as gpd
+import numpy as np
+import shapely
 
-here = [!! place !!]
-return gpd.GeoDataFrame({"view_id": ["here"], "bearing": [float([!! bearing !!])], "pitch": [float([!! pitch !!])]},
-                        geometry=gpd.points_from_xy([here["lon"]], [here["lat"]], [[!! height !!]]), crs=4326)
+buildings, here, height, toward = [!! input_0:buildings !!], [!! place !!], float([!! height !!]), float([!! bearing !!])
+eye = gpd.GeoSeries.from_xy([here["lon"]], [here["lat"]], crs=4326).to_crs(buildings.crs).iloc[0]
+# A search for a building's name gives a place inside it. From there one looks out of its wall: the eye goes ahead to a meter in front of it.
+there = buildings[(buildings["min_height"] <= height) & (buildings["height"] >= height)]
+if there.contains(eye).any():
+    ahead = shapely.LineString([eye, (eye.x + 9999 * np.sin(np.radians(toward)), eye.y + 9999 * np.cos(np.radians(toward)))])
+    walls = there[there.intersects(ahead)].buffer(1).union_all()
+    eye = shapely.get_point(shapely.shortest_line(ahead.difference(walls), eye), 0)
+    print("This place lies in a building, so the eye stands a meter in front of its wall.")
+return gpd.GeoDataFrame({"view_id": ["here"], "bearing": [toward], "pitch": [float([!! pitch !!])]}, geometry=[shapely.force_3d(eye, height)], crs=buildings.crs)
 """
 
 ERRORS_CODE = """import pandas as pd
@@ -395,10 +404,10 @@ def field_example():
 A small network, the view field, learned from 74,020 looks what can be seen from anywhere here.
 
 - **Facades:** choose what to show, such as sky.
-- **Look from here:** choose a place, a height and a direction.
+- **Look from here:** choose a place, a height and a direction. In a building, you look out of its wall.
 - **Find Views:** choose what to look for. Autark then looks from each place found, and says which are as asked.
 
-What the field says is an estimate, off by about 8 points.
+What the field says is an estimate, off by about 8 points out of a window and 11 at street level.
 """, (480, 420), (0, 0, 420, 400)),
         *loading,
 
@@ -422,7 +431,7 @@ The charts show those places: what is seen there, six indices of it, and how far
 
         note("part-windows", "2. Ask about a building", """Pick a building on **City map**, or take one by its height in **Picked buildings**. Then run the steps below it.
 
-Each window is asked for ten points on it, straight out.
+Each window is asked for ten points on it, straight out. One with a wall right in front of it has no view, and stays gray.
 """, (420, 220)),
         node("city-map", AUTARK, "City map", "Draw the city. A pick on a building asks what its windows see.",
              {"map": {"camera": {"zoom": 14.9, "pitch": 55, "bearing": 29}, "highlightColor": PICKED, "showUi": {"legend": False},
@@ -438,12 +447,13 @@ Each window is asked for ten points on it, straight out.
                     "layerRefs": [*ground("input_1", whole=True), *standing("input_1"),
                                   {"dataRef": "[!! input_0 !!]", "layerType": "windows", "replaces": "building_id", "title": shown, "isPick": True, "selectFields": ["windowId"],
                                    "getFnv": "share_[!! shown !!]", "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis", "colorMapRange": [0, "[!! top !!]"], "legend": True}]},
-            "plot": {"id": "facade-plot", "title": "Each line is a window",
+            # A window with no view has no line, and a brush at the top of the first axis would take it all the same.
+            "plot": {"id": "facade-plot", "title": "Each line is a window", "filter": [{"attribute": "share_[!! shown !!]", "op": ">=", "value": 0}],
                      **each_line("[!! input_0 !!]", {"startsWith": "share_", "domain": [0, 1], "except": ["beyond"]}, "windowId", "[!! shown !!]", "[!! top !!]")},
             "links": [{"source": "facade-plot", "target": "facade-map", "layer": shown}]},
              widgets=[widget("choice", "shown", "Class to show", "sky", choices=CLASSES), widget("slider", "top", "Color up to", 1, min=0.1, max=1, step=0.1)], size=(1400, 560), tile=(430, 0, 1420, 760)),
 
-        note("part-place", "3. Ask about one place", "Choose a place, a height and a direction. The field says at once how much of the view each class fills.\n", (420, 180)),
+        note("part-place", "3. Ask about one place", "Choose a place, a height and a direction. In a building, you look out of its wall. The field says at once how much of the view each class fills.\n", (420, 180)),
         node("one-place", PYTHON, "Look from here", "Choose a place, a height and a direction to ask about.", PLACE_CODE, widgets=[
             widget("location", "place", "Place", {"lat": 40.7080, "lon": -74.0018}), number("height", "Height", 80, min=0, units="m"),
             widget("slider", "bearing", "Looking toward", 135, min=0, max=360, step=5, units="degrees"), number("pitch", "Tilt", 0, min=-5, max=5, units="degrees")],
@@ -492,8 +502,9 @@ Each window is asked for ten points on it, straight out.
         ("kept-views", "field-training"), ("field-training", "class-errors"), ("class-errors", "field-closeness"),
         ("field-training", "view-shares"), ("field-training", "index-formulas"), ("index-formulas", "index-plot"),
         ("city-shapes", "city-map"), ("city-shapes", "chosen-buildings"), ("chosen-buildings", "facade-windows"),
-        ("field-training", "window-estimates"), ("facade-windows", "window-estimates"), ("window-estimates", "window-facades"), ("city-shapes", "window-facades"), ("chosen-buildings", "window-facades"),
-        ("field-training", "one-estimate"), ("one-place", "one-estimate"), ("one-estimate", "one-answer"),
+        ("field-training", "window-estimates"), ("facade-windows", "window-estimates"), ("city-shapes", "window-estimates"),
+        ("window-estimates", "window-facades"), ("city-shapes", "window-facades"), ("chosen-buildings", "window-facades"),
+        ("city-shapes", "one-place"), ("field-training", "one-estimate"), ("one-place", "one-estimate"), ("city-shapes", "one-estimate"), ("one-estimate", "one-answer"),
         ("city-shapes", "search-area"), ("search-area", "search-map"), ("search-area", "ground-to-stand"),
         ("field-training", "view-search"), ("ground-to-stand", "view-search"), ("city-shapes", "view-search"),
         ("view-search", "search-check"), ("city-shapes", "search-check"), ("search-check", "estimate-and-truth"),
@@ -561,7 +572,8 @@ LOSS_CODE = """import pandas as pd
 change = [!! input_0:change !!]
 rows = pd.DataFrame(change.drop(columns="geometry")).melt(["building_id", "name"], [c for c in change if c.startswith("result_")], "class", "result")
 rows["class"] = rows["class"].str.removeprefix("result_")
-lost = rows[rows["result"] == "loss"].groupby(["building_id", "name", "class"]).size().rename("windows").reset_index()
+# A building that loses nothing is in it too, with 0. So the chart has its rows when a proposal takes nothing from anyone.
+lost = rows.assign(windows=rows["result"] == "loss").groupby(["building_id", "name", "class"])["windows"].sum().reset_index()
 lost["total"] = lost.groupby("building_id")["windows"].transform("sum")
 # The chart has a bar for each name, so buildings of one name get their number too.
 twice = lost.groupby("name")["building_id"].transform("nunique") > 1
@@ -583,7 +595,7 @@ LOSS_CHART = {
     "mark": {"type": "bar", "cursor": "pointer"},
     "encoding": {
         "y": {"field": "name", "type": "nominal", "sort": {"field": "total", "op": "max", "order": "descending"}, "title": None, "axis": {"labelLimit": 180}},
-        "x": {"field": "windows", "type": "quantitative", "title": "Windows that lose over one point, by class"},
+        "x": {"field": "windows", "type": "quantitative", "title": "Windows that lose over one point, by class", "scale": {"domain": {"unionWith": [0, 1]}}, "axis": {"tickMinStep": 1}},
         "color": {"field": "class", "type": "nominal", "title": None, "scale": {"domain": CLASSES, "range": [COLORS[kind] for kind in CLASSES]}, "legend": {"orient": "top", "columns": 4}},
         "opacity": {"condition": [{"param": "pick", "empty": False, "value": 1}, {"test": "datum.interacted === '1'", "value": 1}], "value": 0.75},
         "tooltip": [{"field": "name", "title": "Building"}, {"field": "class", "title": "Class"}, {"field": "windows", "title": "Windows"}],
@@ -597,7 +609,7 @@ def tower_example():
     nodes = [
         note("what-is-lost", "What a new tower takes", """**What does a new tower take from the windows around it?**
 
-The tower, in violet, is 100 m high. Autark looks out of the 4,963 windows within 80 m of it, with the tower and without it.
+The tower, in violet, is 100 m high. Autark looks out of the 4,963 windows within 80 m of it, with the tower and without it. A third of them stand against another building, and have no view to lose.
 
 - **Class to show** chooses what the colors count. Rust is a loss, blue a gain.
 - Click a bar to light the windows of its building, or a window to find its bar.
@@ -676,7 +688,7 @@ def views_of_a_city():
         "categories": {"city": ["New York"], "topic": ["Building and energy"], "complexity": ["Beginner"]},
         "nodes": nodes, "edges": connected(*edges), "name": "Views of a city",
         "description": (
-            "What can be seen from thousands of places of a city? Sample Views chooses where to look from, in the open, out of walls and from the street, and a render pass of "
+            "What can be seen from thousands of places of a city? Sample Views chooses where to look from, in the open, out of walls and at a person's height, and a render pass of "
             "an Autark node says how much of each view is building, tree, water, road, sidewalk or sky. The table it exports is what Train View Field learns from: example 43's "
             "dataset is this dataflow's, for Lower Manhattan. Another city goes in its first three nodes."
         ),

@@ -6,7 +6,7 @@ buildings.
 Output: points whose third coordinate is the eye's height, each with a bearing
 and a pitch. A render pass of an Autark node measures what is seen from each.
 The Widgets tab sets how many looks there are, from the open, out of walls and
-from the street.
+at a person's height.
 The first step of the neural view field (IEEE TVCG, 2026).
 """
 from view_field.looks import sample_views
