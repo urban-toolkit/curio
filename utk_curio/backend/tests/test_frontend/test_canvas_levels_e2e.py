@@ -91,7 +91,7 @@ def _dataflow() -> dict:
         _node(NOTE, "curio.builtin/note", "Why mornings", (0, 450),
               "- The park closes at noon.\n- Its east side lies in the shade of the towers until ten.\n"
               "- The benches stand along its north path.\n- The lunch stands open at eleven."),
-        _node(SMALL, "curio.builtin/note", SMALL_NAME, (3 * STEP, 450), "How much sun its benches get at noon."),
+        _node(SMALL, "curio.builtin/note", SMALL_NAME, (3 * STEP + 300, 450), "How much sun its benches get at noon."),
         {**_node(FOLDED, "curio.builtin/python-computation", "Folded away", (STEP, 450), "return [1]\n"), "minimized": True},
         _node(WIDE, "curio.builtin/vis-vega", WIDE_NAME, (STEP, 900), BARS),
     ]
@@ -165,8 +165,9 @@ _SHOWN_JS = """(id) => {
         facts: stand ? [...stand.querySelectorAll('[data-curio-summary-fact]')].filter(seen).map((el) => el.textContent) : [],
         icon: seen(stand && stand.querySelector('[data-curio-summary-icon]')),
         text: name ? parseFloat(getComputedStyle(name).fontSize) * zoom : null,
-        // Nothing of the name is cut, and what stands for the node lies over these others.
-        whole: !!name && name.scrollWidth <= name.clientWidth + 1 && name.scrollHeight <= name.clientHeight + 1,
+        // Nothing of the name is cut, and what stands for the node lies over these others. The font's own
+        // box is a little taller than two lines set close, by less than a pixel of the screen.
+        whole: !!name && name.scrollWidth <= name.clientWidth + 1 && (name.scrollHeight - name.clientHeight) * zoom <= 1,
         over: stand ? others.filter((el) => lies(stand, el)).map((el) => el.dataset.id) : [],
         plays: play.map((el) => el.getBoundingClientRect().height),
         header: seen(node.querySelector('.curio-node-header')),
