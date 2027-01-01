@@ -344,5 +344,5 @@ export async function plotPicture(element: Element | null, load?: ImageLoader): 
 }
 
 // The e2e captures and the map framing check read map canvases through it
-// (test_frontend/utils/images.py, node_drawings.py).
+// (tests/_support/map_canvases.py, test_frontend/utils/node_drawings.py).
 if (typeof window !== 'undefined') (window as any).__curio_renderMapsForReading = renderMapsForReading;

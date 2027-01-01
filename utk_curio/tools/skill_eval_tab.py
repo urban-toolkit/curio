@@ -189,15 +189,16 @@ def serve(app) -> str:
 
 #: The dataflow as the tab holds it: the role its room gives the tab, whether
 #: the canvas is bound to the dataflow's doc, and each node, whether it is on
-#: the page, its input, what its last draw or run came to and, when it shows
+#: the page, its input, what its last draw or run came to, with the ``kind`` of
+#: a view that had nothing to draw (``renderCauses.json``), and, when it shows
 #: nothing, what it says in its place (``NodeEmptyState.tsx``). Of an input it
 #: tells what a node's summary reads (``nodeRuntimeSummary.ts``), no rows.
 _CANVAS_JS = """() => {
     const brief = (value) => Array.isArray(value) ? value.map(brief)
         : value && typeof value === 'object' ? { dataType: value.dataType, dataset: value.dataset, path: value.path }
         : value;
-    const said = ({ code, outputType, dataType, content } = {}) =>
-        ({ code, outputType, dataType, content: code === 'error' ? String(content ?? '') : undefined });
+    const said = ({ code, outputType, dataType, kind, content } = {}) =>
+        ({ code, outputType, dataType, kind, content: code === 'error' ? String(content ?? '') : undefined });
     const shown = (node) => document.querySelector(`.react-flow__node[data-id="${CSS.escape(node.id)}"]`);
     return {
         role: document.querySelector('[data-curio-room-role]')?.getAttribute('data-curio-room-role') ?? null,
@@ -418,12 +419,17 @@ class _Chrome:
             self._browser = self._playwright = None
 
     def picture(self, path: Path, whole: bool) -> None:
+        from utk_curio.backend.tests._support.map_canvases import map_canvases_painted
+
         if self._page is not None:
             with contextlib.suppress(Exception):
                 if whole:
                     self._page.evaluate(_WHOLE_JS)
                     self._page.wait_for_timeout(LOOK_MS * STILL)
+                # Once as it is, so a page that paints no map in still leaves a picture.
                 self._page.screenshot(path=str(path))
+                with map_canvases_painted(self._page):
+                    self._page.screenshot(path=str(path))
 
     def adapter(self) -> Mapping | None:
         page = self._new_page()
