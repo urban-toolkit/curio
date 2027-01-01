@@ -58,6 +58,20 @@ LAYERS = json.loads((PACKAGE / "grammars" / "wrf-ensemble.schema.json").read_tex
     "$defs"]["physics"]["properties"]["boundaryLayer"]
 
 
+def _picture(page, name: str, node_id: str | None, right: int = 0, below: int = 0, scale: float = 2) -> None:
+    """A picture of a node and what is around it, or of the whole window, drawn larger."""
+    import base64
+    import os
+
+    folder = os.path.join(os.environ.get("CURIO_E2E_FAILURE_DIR", "ci-report/failures"), "pictures")
+    os.makedirs(folder, exist_ok=True)
+    box = node_locator(page, node_id).bounding_box() if node_id else {"x": 12, "y": 12, **{k: v - 24 for k, v in page.viewport_size.items()}}
+    clip = {"x": box["x"] - 12, "y": box["y"] - 12, "width": box["width"] + 24 + right, "height": box["height"] + 24 + below, "scale": scale}
+    shot = page.context.new_cdp_session(page).send("Page.captureScreenshot", {"format": "png", "clip": clip})
+    with open(os.path.join(folder, f"{name}.png"), "wb") as handle:
+        handle.write(base64.b64decode(shot["data"]))
+
+
 def _dataflow() -> dict:
     """The event, WRF Settings with no scheme yet where :data:`LINE` ends, and what is below it."""
     assert DOCUMENT.count(f'{LINE}"MRF"') == 1
@@ -86,6 +100,7 @@ def test_an_ensemble_from_its_document_to_its_runs_and_domains(app_frontend, cur
     _wait_until_checked(page, SETTINGS)
     _type_at(page, SETTINGS, LINE, '"')
     shown = _suggested(page, SETTINGS, [f'"{name}"' for name in LAYERS["enum"]])
+    _picture(page, "1-the-schemes", SETTINGS, right=300, below=80)
     assert [row["means"] for row in shown] == LAYERS["enumDescriptions"]
     for _ in range(LAYERS["enum"].index("MYJ")):
         page.keyboard.press("ArrowDown")
@@ -97,6 +112,7 @@ def test_an_ensemble_from_its_document_to_its_runs_and_domains(app_frontend, cur
     assert wait_for_node_settled(page, SETTINGS) == "error"
     expect(_output(page, SETTINGS)).to_contain_text(
         "mrf, mrf-bmj: WRF does not run MYJ with the surface layer MM5. It runs with Janjic", timeout=30000)
+    _picture(page, "2-a-pair-that-wrf-refuses", SETTINGS)
     expect(_output(page, SETTINGS)).not_to_contain_text("Traceback")
 
     set_node_code(page, SETTINGS, DOCUMENT)
@@ -105,7 +121,11 @@ def test_an_ensemble_from_its_document_to_its_runs_and_domains(app_frontend, cur
         wait_for_node_done(page, node_id, node_type=node_type, timeout_ms=120000)
     expect(_output(page, SETTINGS)).to_contain_text("5 runs set up: root, wsm6, mrf, mrf-bmj, damped. Nothing was started.")
 
+    zoom_in_on(page, SETTINGS)
+    _picture(page, "3-the-runs-are-set-up", SETTINGS)
     zoom_in_on(page, RUNS)
+    page.wait_for_timeout(1500)
+    _picture(page, "4-every-run-in-full", RUNS)
     view = node_locator(page, RUNS)
     expect(view.locator('[data-testid="simple-view-tabs"] .nav-link')).to_have_text(["runs", "domains", "files"], timeout=60000)
     rows = [row.split("\t")[:5] for row in view.locator("tbody tr").all_inner_texts()]
@@ -115,3 +135,15 @@ def test_an_ensemble_from_its_document_to_its_runs_and_domains(app_frontend, cur
 
     zoom_in_on(page, DOMAINS)
     assert_autark_map_drawn(page, DOMAINS, timeout=60000)
+    import os
+
+    from .utils import frame_nodes, park_pointer
+
+    folder = os.path.join(os.environ.get("CURIO_E2E_FAILURE_DIR", "ci-report/failures"), "pictures")
+    frame_nodes(page, [DOMAINS])
+    park_pointer(page)
+    page.wait_for_timeout(1500)
+    page.screenshot(path=os.path.join(folder, "5-the-domains.png"))
+    frame_nodes(page, [EVENT, SETTINGS, RUNS, DOMAINS])
+    page.wait_for_timeout(1500)
+    page.screenshot(path=os.path.join(folder, "6-the-canvas.png"))
