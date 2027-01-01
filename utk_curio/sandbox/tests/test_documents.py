@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -166,15 +167,16 @@ def workspace(tmp_path, monkeypatch):
 
 
 def _here(workspace, code: str, *, rules=None, modules=MODULES, imports=()) -> dict:
-    """A run through ``/exec``, in this process, after nodes that made the imports *imports*."""
+    """A run through ``/exec``, in this process, after nodes that made the imports *imports*, in a session of its own, which keeps them."""
     from utk_curio.sandbox.app import api, app
 
-    client, previous = app.test_client(), api._isolation_state
+    client, previous, session = app.test_client(), api._isolation_state, f"documents-{uuid4()}"
     api._isolation_state = False
     try:
         for line in imports:
-            client.post("/exec", json={"code": f"    {line}\n    return 1\n", "nodeType": "x", "dataType": "", "file_path": ""}).get_json()
-        body = {"code": code, "nodeType": NODE_TYPE, "dataType": "", "file_path": "", "save_dataset": False}
+            client.post("/exec", json={"code": f"    {line}\n    return 1\n", "nodeType": "x", "dataType": "", "file_path": "",
+                                       "imports_session": session}).get_json()
+        body = {"code": code, "nodeType": NODE_TYPE, "dataType": "", "file_path": "", "save_dataset": False, "imports_session": session}
         if modules is not None:
             body["package_modules"] = modules
         if rules is not None:
