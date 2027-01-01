@@ -52,6 +52,7 @@ from .utils import (
     canvas_node_type,
     dismiss_toasts,
     drag_builtin_to_canvas,
+    enable_save_output,
     node_locator,
     require_owner_view,
     open_tools_palette,
@@ -99,23 +100,6 @@ def _install_save_response(project_id: str, node_id: str):
         return any(isinstance(ref, dict) and ref.get("node_id") == node_id for ref in outputs or [])
 
     return predicate
-
-
-def _enable_save_toggle(page, node_id: str) -> None:
-    """Flip the node's save-output toggle on through the UI.
-
-    The deployment default is off, and "the user enabled the toggle" is the
-    scenario #217 reports. Keying on the aria-label makes the click double as an
-    assertion that it actually flipped.
-    """
-    toggle = node_locator(page, node_id).locator(f"label:has(input#save-output-{node_id})")
-    toggle.wait_for(state="visible", timeout=15000)
-    if "enabled" in (toggle.get_attribute("aria-label") or ""):
-        return
-    toggle.click()
-    expect(toggle).to_have_attribute(
-        "aria-label", "Save output to Data Catalog enabled", timeout=10000
-    )
 
 
 def _open_data_catalog(page):
@@ -179,7 +163,7 @@ def test_a_saved_scalar_output_stays_in_the_data_catalog(
     # "the registry pins this major".
     assert canvas_node_type(page, node_id).split("@")[0] == ANALYSIS_TYPE
     set_node_code(page, node_id, SCALAR_CODE)
-    _enable_save_toggle(page, node_id)
+    enable_save_output(page, node_id)
 
     # Armed BEFORE the run: the install-save is 500 ms debounced after the node
     # reports Done, so asserting at Done asserts against a state that has not
@@ -258,7 +242,7 @@ def test_the_row_survives_a_run_watched_from_an_open_drawer(
 
     node_id = drag_builtin_to_canvas(page, ANALYSIS_TILE, at=(200, 180))
     set_node_code(page, node_id, SCALAR_CODE)
-    _enable_save_toggle(page, node_id)
+    enable_save_output(page, node_id)
 
     # Open FIRST, and pin it so a click on the canvas cannot dismiss it.
     drawer = _open_data_catalog(page)
@@ -300,15 +284,6 @@ _WATCH_PLACEHOLDER = """(panel) => {
   new MutationObserver(look).observe(panel, { childList: true, subtree: true });
 }"""
 
-# Records whether the row's class list changes, which is how the reveal pulse
-# shows (a CSS-module class added, then removed 1.4 s later).
-_WATCH_ROW_CLASS = """(row) => {
-  window.__curioRowPulsed = false;
-  new MutationObserver(() => { window.__curioRowPulsed = true; })
-    .observe(row, { attributes: true, attributeFilter: ["class"] });
-}"""
-
-
 def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
     app_frontend: "FrontendPage",
     current_server: str,
@@ -338,7 +313,7 @@ def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
     # Right of the open panel, which floats over the left of the canvas.
     node_id = drag_builtin_to_canvas(page, ANALYSIS_TILE, at=(860, 220))
     set_node_code(page, node_id, SCALAR_CODE)
-    _enable_save_toggle(page, node_id)
+    enable_save_output(page, node_id)
 
     panel = open_tools_palette(page, "datasets")
     panel.evaluate(_WATCH_PLACEHOLDER)
@@ -372,6 +347,8 @@ def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
         "button", name=re.compile(r"^Reveal output ")
     )
     expect(pill).to_be_visible(timeout=30000)
-    row.evaluate(_WATCH_ROW_CLASS)
+    marked = panel.locator('[data-curio-revealed="true"]')
+    expect(marked).to_have_count(0)
     pill.click()
-    page.wait_for_function("() => window.__curioRowPulsed === true", timeout=10000)
+    expect(row).to_have_attribute("data-curio-revealed", "true", timeout=10000)
+    expect(marked).to_have_count(1)

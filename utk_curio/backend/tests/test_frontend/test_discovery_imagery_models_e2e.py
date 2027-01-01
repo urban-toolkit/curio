@@ -50,6 +50,7 @@ from .utils import (
     run_node_and_wait,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -271,8 +272,10 @@ def test_a_hugging_face_model_goes_onto_a_node_and_runs(
     # which only the account holds.
     page.goto(canvas_url)
     node_locator(page, ROUTE_TWO).locator("[data-curio-node-output]").wait_for(
-        state="visible", timeout=300000
+        state="attached", timeout=300000
     )
+    zoom_in_on(page, ROUTE_TWO)
+    expect(node_locator(page, ROUTE_TWO).locator("[data-curio-node-output]")).to_be_visible(timeout=15000)
     page.locator('[data-tooltip*="Open model palette" i]').click()
     model_row = f'#models-palette [data-model-id="{model_id}"]'
     expect(page.locator(f'#models-palette [data-model-id="{DDRNET}"]')).to_be_visible(timeout=30000)

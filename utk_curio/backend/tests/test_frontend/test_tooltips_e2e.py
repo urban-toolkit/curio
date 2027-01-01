@@ -87,6 +87,7 @@ from .utils import (
     tooltip_saying,
     tooltips_on_screen,
     wait_for_node_done,
+    zoom_in_on,
 )
 from .walkthroughs import load_example_spec
 
@@ -450,6 +451,7 @@ def test_a_tooltip_is_the_same_at_every_canvas_zoom(
         frame_node(page, JOIN, zoom=1.0)
         _open_tab(page, JOIN, "code")
         open_strip_category(page, JOIN, "inputs")
+    zoom_in_on(page, JOIN)
     page.locator(f"{selector}:visible").first.wait_for(state="visible", timeout=30000)
 
     sizes: list[tuple[float, dict]] = []

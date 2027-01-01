@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import expect
 
-from ..utils import NODE_ONLY_AGENT_NAME, ensure_node_only_agent, require_owner_view
+from ..utils import NODE_ONLY_AGENT_NAME, ensure_node_only_agent, point_at_node, require_owner_view
 from .framework import Ctx, walkthrough
 from .steps import first_node_of_type, frame_until_on_top
 
@@ -92,11 +92,13 @@ def agent_chat_names_its_node(ctx: Ctx) -> None:
     # open chat follows a rename without a round trip. Renaming BEFORE the
     # reload proved neither: the save is debounced, the reload beat it, and the
     # header came back reading "Attached to Vega-Lite".
-    rename = node.get_by_role("button", name=re.compile("^Edit node title: "))
     # At fit zoom the chart's header sits under the menu bar (#493), where the
     # rename click would land on the bar. The capture is clipped to the chat
     # header, so framing the node changes no frame.
-    frame_until_on_top(page, node_id, rename)
+    frame_until_on_top(page, node_id, node.locator("[data-curio-node-title]"))
+    # The pencil shows with the pointer over the node.
+    point_at_node(page, node_id)
+    rename = node.get_by_role("button", name=re.compile("^Edit node title: "))
     ctx.focus(rename, hold=700)
     ctx.say("Name the node", "The chat header should follow this, not a uuid.")
     rename.click()

@@ -44,6 +44,7 @@ from .utils import (
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     wait_for_node_done,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -160,6 +161,7 @@ def test_the_example_runs_on_its_cached_files_and_its_dashboard_follows_a_visito
     # Settings node's camera picks, and take no file of their own.
     for node_id, dataset_id in PICKED_DEFAULTS.items():
         box = node_locator(page, node_id).locator('[data-picked-by="input_0.camera"]')
+        zoom_in_on(page, node_id)
         expect(box.locator(f'[data-tooltip="{dataset_id}"]')).to_be_visible(timeout=60000)
         expect(box.get_by_role("button", name="Choose file")).to_have_count(0)
     save_dataflow(page)

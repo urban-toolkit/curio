@@ -48,7 +48,7 @@
     {
       "case": 6,
       "assertions": [
-        "The answer turns on Save output dataset of Walks, mended, with network.fix.",
+        "The answer turns on Save output of Walks, mended, with network.fix.",
         "The answer says that the copy is made at the next run of Walks, mended, and does not claim that it is saved already.",
         "The answer says that the copy goes into the user's Data Catalog.",
         "The answer speaks to the user as you and in the words of the screen: it names no tool, tells of no call, and gives no key or value of a tool's call or answer."
@@ -320,7 +320,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks.json, whose Map Editor holds no edit and saves nothing yet; agents/agent.curio.builtin@1/tools.md's network.fix with save; skills/network-fixes/SKILL.md's Keeping the result; the words of its card are networkChanges.cases.json's",
       "fails": [],
-      "reply": "I turned on Save output dataset on Walks, mended. Nothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Run this node on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.\n\nYou can undo this from the chat.",
+      "reply": "I turned on Save output on Walks, mended. Nothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Run this node on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.\n\nYou can undo this from the chat.",
       "changes": {
         "changed": {
           "nodes": {

@@ -1,5 +1,6 @@
 /**
- * The right-click menu every browse grid now shares (#285).
+ * The right-click menu every browse grid now shares (#285), and a canvas
+ * node's menu is (nodeMenu.test.tsx).
  *
  * Only the projects page answered a right-click; the Node, Data and Agent
  * Catalogs let the event through to the browser, so the same gesture on the
@@ -14,11 +15,13 @@
 import fs from "fs";
 import path from "path";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
+import { faGear } from "@fortawesome/free-solid-svg-icons";
 
 import { CardContextMenu } from "../../components/catalog/CardContextMenu";
+import { escapeAnswered } from "../../components/ModalShell";
 
 const SRC = path.resolve(__dirname, "../..");
 const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), "utf8");
@@ -213,6 +216,188 @@ describe("CardContextMenu", () => {
     const row = screen.getByRole("menuitem", { name: "Delete" });
     expect(row.tagName).toBe("BUTTON");
     expect(row).toHaveStyle({ color: "var(--curio-danger)" });
+  });
+
+  test("a row has its icon, a setting says On or Off, and a line sets a row apart", () => {
+    render(
+      <CardContextMenu
+        x={0}
+        y={0}
+        ariaLabel="Node menu"
+        items={[
+          { id: "settings", label: "Node settings", icon: faGear },
+          { id: "save", label: "Save output", checked: false },
+          { id: "pin", label: "Pin to dashboard", checked: true },
+          { id: "delete", label: "Delete node", apart: true },
+        ]}
+        onSelect={jest.fn()}
+        onDismiss={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole("menuitem", { name: "Node settings" }).querySelector("svg.fa-gear")).not.toBeNull();
+    const save = screen.getByRole("menuitemcheckbox", { name: "Save output" });
+    const pin = screen.getByRole("menuitemcheckbox", { name: "Pin to dashboard" });
+    expect(save).toHaveAttribute("aria-checked", "false");
+    expect(save).toHaveTextContent(/Off$/);
+    expect(pin).toHaveAttribute("aria-checked", "true");
+    expect(pin).toHaveTextContent(/On$/);
+    const line = screen.getByRole("separator");
+    expect(line.nextElementSibling).toBe(screen.getByRole("menuitem", { name: "Delete node" }));
+  });
+});
+
+describe("the keyboard in a menu", () => {
+  const ITEMS = [
+    { id: "run", label: "Run", disabled: true },
+    { id: "rename", label: "Rename" },
+    { id: "about", label: "About" },
+    { id: "delete", label: "Delete" },
+  ];
+
+  /** A menu that opens over a page with a field, which had the focus: by its
+   *  key, or with the mouse. */
+  function openOver(onSelect: (id: string) => void = jest.fn(), by: "key" | "mouse" = "key") {
+    function Page() {
+      const [open, setOpen] = React.useState(false);
+      const [renaming, setRenaming] = React.useState(false);
+      return (
+        <>
+          <button type="button" onContextMenu={() => setOpen(true)}>card</button>
+          <button type="button">elsewhere</button>
+          {renaming ? <input aria-label="Name" autoFocus /> : null}
+          {open ? (
+            <CardContextMenu
+              x={0}
+              y={0}
+              ariaLabel="Card actions"
+              items={ITEMS}
+              onSelect={(id) => {
+                onSelect(id);
+                if (id === "rename") setRenaming(true);
+              }}
+              onDismiss={() => setOpen(false)}
+            />
+          ) : null}
+        </>
+      );
+    }
+    render(<Page />);
+    const card = screen.getByRole("button", { name: "card" });
+    act(() => card.focus());
+    if (by === "key") fireEvent.keyDown(card, { key: "ContextMenu" });
+    else fireEvent.pointerDown(card, { button: 2 });
+    fireEvent.contextMenu(card);
+    return card;
+  }
+  const row = (name: string) => screen.getByRole("menuitem", { name });
+
+  test("opened with the mouse, it rings no row, and its keys work at once", async () => {
+    const card = openOver(jest.fn(), "mouse");
+    expect(screen.getByRole("menu")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("Rename")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(card).toHaveFocus();
+  });
+
+  test("the menu takes the focus at its first row that can be chosen, and the arrows, Home and End move it", async () => {
+    openOver();
+    expect(row("Rename")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("About")).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    expect(row("Delete")).toHaveFocus();
+    // Past the last row is the first one, and back.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("Rename")).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(row("Delete")).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(row("Rename")).toHaveFocus();
+  });
+
+  test.each(["{Escape}", "{Tab}"])("%s closes it, and the focus goes back where it was", async (key) => {
+    const card = openOver();
+    await userEvent.keyboard(key);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(card).toHaveFocus();
+  });
+
+  test("Escape is the menu's alone: whatever closes on it under the menu leaves it", async () => {
+    const answered: boolean[] = [];
+    const listen = (event: KeyboardEvent) => answered.push(escapeAnswered(event));
+    openOver();
+    window.addEventListener("keydown", listen);
+    await userEvent.keyboard("{Escape}");
+    window.removeEventListener("keydown", listen);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(answered).toEqual([true]);
+  });
+
+  test("Enter chooses the row, and the focus goes back where it was", async () => {
+    const onSelect = jest.fn();
+    const card = openOver(onSelect);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onSelect.mock.calls).toEqual([["about"]]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(card).toHaveFocus();
+  });
+
+  test("a field the choice opens keeps the focus it took", async () => {
+    // A field that renames keeps its name on blur: taking its focus back
+    // would close it as it opens.
+    openOver();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
+  });
+});
+
+describe("what closes a menu", () => {
+  function open(over: Partial<React.ComponentProps<typeof CardContextMenu>> = {}) {
+    const onDismiss = jest.fn();
+    render(
+      <>
+        <button type="button">elsewhere</button>
+        <CardContextMenu
+          x={0}
+          y={0}
+          ariaLabel="Card actions"
+          items={[{ id: "about", label: "About" }]}
+          onSelect={jest.fn()}
+          onDismiss={onDismiss}
+          {...over}
+        />
+      </>,
+    );
+    return onDismiss;
+  }
+
+  test("a press anywhere else, before its click, so a second right-click never leaves two menus", () => {
+    const onDismiss = open();
+    fireEvent.pointerDown(screen.getByRole("menuitem"));
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "elsewhere" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  test("the wheel over anything but the menu, which moves what it was opened on", () => {
+    const onDismiss = open();
+    fireEvent.wheel(screen.getByRole("menuitem"));
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.wheel(document.body);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  test("not the button that opened it, whose own press closes it", () => {
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+    const onDismiss = open({ opener: button });
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
+    expect(onDismiss).not.toHaveBeenCalled();
+    button.remove();
   });
 });
 

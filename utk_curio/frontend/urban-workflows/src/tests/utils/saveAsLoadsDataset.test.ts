@@ -57,6 +57,13 @@ test("a copy of Data Loading in a new package declares loadsDataset", () => {
   expect(template.loadsDataset).toBe(true);
 });
 
+test("a copy of Data Loading keeps the icon of each type of data", () => {
+  const dataIconRefs = { csv: "fa-solid:file-csv" };
+  mockDesc = builtinDescriptor("data-loading", { category: "data", loadsDataset: true, dataIconRefs });
+  const [template] = savedTemplates({ kind: "new" });
+  expect(template.dataIconRefs).toEqual(dataIconRefs);
+});
+
 test("a copy of a node whose template declares no loader declares nothing", () => {
   mockDesc = builtinDescriptor("python-computation", { inputPorts: [DATAFRAME] });
   const [template] = savedTemplates({ kind: "new" });

@@ -56,6 +56,8 @@ export interface PackageTemplatePayload {
   backendHandler?: string | null;
   /** Whether a node of this template loads the dataset it names. */
   loadsDataset?: boolean;
+  /** The icon of each type of data such a node can load, or null. */
+  dataIconRefs?: Record<string, string> | null;
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;

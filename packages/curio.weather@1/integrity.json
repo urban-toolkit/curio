@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "c40cdcd557b153eeeda751580972ef7af30d65525ed09dd1d941e6c6999e828e",
-    "manifest.json": "836c3b3343480c9078945a2dbdca1678746a212b51bdcd5ccc200e18514499d2",
+    "manifest.json": "fd51f4d70d53b515584cff1243e915533749b0d941001dd3a3c63a5334cef220",
     "sources/utci-compute.py": "f9e96c52ca956344fa7f4ddeaced7f8f0993e5e8283c2d4b36ee820c400bb548",
     "sources/utci-zonal.py": "67b1775e5dfd4b3887fa6a6b2c83526ccbea382c7a0c1a9d0a9d5976ddc1cb5b",
     "sources/weather_utci.py": "5d12ba5b524d5e0517d304a0c79d729e14ffd8bf5e863f5e07d272ee6f69ba5c",

@@ -1,0 +1,115 @@
+/* A node's icon on its category's tint, 26 px on the canvas. */
+.tile {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--curio-radius-md);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.tile_data {
+  color: var(--curio-category-data-on-tint);
+  background-color: var(--curio-category-data-bg);
+}
+
+.tile_computation {
+  color: var(--curio-category-computation-on-tint);
+  background-color: var(--curio-category-computation-bg);
+}
+
+.tile_vis {
+  color: var(--curio-category-vis-on-tint);
+  background-color: var(--curio-category-vis-bg);
+}
+
+.tile_package {
+  color: var(--curio-category-package-on-tint);
+  background-color: var(--curio-category-package-bg);
+}
+
+/* In a node's summary, whose 1em is 11 px on screen: 22 px. */
+.tileInSummary {
+  width: 1.7em;
+  height: 1.7em;
+  border-radius: 0.35em;
+  font-size: 1.18em;
+}
+
+/* On a folded node: as in a summary while the canvas is zoomed out. */
+.onChip {
+  flex: none;
+  display: inline-flex;
+}
+
+:global([data-curio-far]) .onChip {
+  font-size: calc(11px / var(--curio-zoom));
+}
+
+:global([data-curio-far]) .onChip .tile {
+  width: 1.7em;
+  height: 1.7em;
+  border-radius: 0.35em;
+  font-size: 1.18em;
+}
+
+/* How the node's last run went, on the tile's corner: 12 px beside a 26 px tile. */
+.mark {
+  position: absolute;
+  top: -0.57em;
+  right: -0.57em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.72em;
+  height: 1.72em;
+  border-radius: 50%;
+  color: var(--curio-card-bg);
+  font-size: 0.5em;
+}
+
+/* Before a name: as tall as its letters. */
+.markAlone {
+  position: static;
+  flex: none;
+  font-size: 0.6em;
+}
+
+/* The type of data a loader loads, on the corner under the mark. */
+.badge {
+  position: absolute;
+  right: -0.6em;
+  bottom: -0.6em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9em;
+  height: 1.9em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.5em;
+  box-sizing: border-box;
+  background-color: var(--curio-card-bg);
+  font-size: 0.5em;
+}
+
+.mark_done {
+  background-color: var(--curio-role-installed-fg);
+}
+
+.mark_running {
+  color: var(--curio-text-secondary);
+  background-color: var(--curio-card-bg);
+}
+
+.mark_stale,
+.mark_package {
+  background-color: var(--curio-warning-text);
+}
+
+.mark_error {
+  background-color: var(--curio-danger-text);
+}

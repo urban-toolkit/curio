@@ -45,7 +45,7 @@ AGENT = "agent.curio.node-builder@1"
 PYTHON = "curio.builtin/python-computation"
 READS = "agent-reads-factor"
 #: The mark a node's header shows once it ran, which a node out of date has not.
-EXECUTED = '[data-tooltip="Executed"]'
+EXECUTED = '[data-curio-node-icon] [data-tooltip="Executed"]'
 REPLY = "The factor is 7 now."
 
 

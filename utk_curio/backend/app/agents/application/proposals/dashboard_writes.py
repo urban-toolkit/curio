@@ -1,9 +1,9 @@
 """``dashboard.write``: the View Analyst pins, unpins, places and sizes the tiles of the dataflow's dashboard.
 
-A pin is the pin in a node's header, run by an agent: the node's
+A pin is Pin to dashboard in a node's menu, run by an agent: the node's
 ``dashboardPinned``, which the dataflow's doc keeps in the node's ``pin``
 slots (``src/contracts/dataflowDoc.json``); an unpinned node keeps its place
-and size, as the pin's own unpin does. A place and a size are the fields the
+and size, as the menu's own unpin does. A place and a size are the fields the
 dashboard's Save layout writes, each pair given whole as Save layout takes it
 (``services.invalid_tile_pair``), a size above 0, on a node the call pins or
 one pinned already.

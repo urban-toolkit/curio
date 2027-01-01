@@ -73,7 +73,7 @@ const ToolsMenu = memo(function ToolsMenu() {
         setActivePalette((prev) => (value ? "models" : prev === "models" ? null : prev));
     }, []);
 
-    // A node's PACKAGE button asks the rail to show where the node comes from.
+    // A node's menu, or its WAITING pill, asks the rail to show where the node comes from.
     const { answerReveals } = usePackagePalette();
     useEffect(() => {
         let stop = () => {};

@@ -328,7 +328,7 @@ return [!! input_0:input_0 !!].to_crs(4326)
 with its `segment_id` and its kind, `f_type`. They are 4,522 of the 4,525: three, each shorter than a
 centimeter, are not drawn on a map.
 
-The Map Editor's **Save output dataset** toggle, the database icon in its header, is on. Each run keeps the
+The Map Editor's **Save output**, in its menu, is on. Each run keeps the
 network, the tiles and the judgments together in your Data Catalog, under **Saved outputs**, by the node's
 name, in place of the ones kept before. To use them in another dataflow, find **Sidewalk network, fixed**
 with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, where each says the dataflow it

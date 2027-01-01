@@ -33,7 +33,7 @@ export interface NodeEmptyStateProps {
  * and a genuinely broken one all rendered the same blank rectangle. Saying
  * which of those it is only helps if every node says it the same way.
  *
- * Lives beside SaveOutputToggle, which is where shared node chrome lives.
+ * Lives beside NodeHeader, which is where shared node chrome lives.
  */
 export const NodeEmptyState = memo(function NodeEmptyState({
   reason,

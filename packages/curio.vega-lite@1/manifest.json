@@ -28,7 +28,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:chart-area",
       "id": "lines-with-band",
       "inputPorts": [
         {
@@ -120,7 +120,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:bezier-curve",
       "id": "curves-by-group",
       "inputPorts": [
         {
@@ -206,7 +206,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:chart-simple",
       "id": "bars-with-error-bars",
       "inputPorts": [
         {
@@ -286,7 +286,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:grip-lines-vertical",
       "id": "ensemble-strips",
       "inputPorts": [
         {
@@ -348,7 +348,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:bars-progress",
       "id": "stacked-bars-with-totals",
       "inputPorts": [
         {
@@ -422,7 +422,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:circle-notch",
       "id": "donuts",
       "inputPorts": [
         {
@@ -484,7 +484,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:table-cells",
       "id": "weighted-matrix",
       "inputPorts": [
         {
@@ -540,7 +540,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:arrows-left-right-to-line",
       "id": "dots-with-a-range",
       "inputPorts": [
         {
@@ -608,7 +608,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:chart-bar",
       "id": "bars",
       "inputPorts": [
         {
@@ -680,7 +680,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:chart-column",
       "id": "grouped-bars",
       "inputPorts": [
         {
@@ -862,7 +862,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:circle-dot",
       "id": "points",
       "inputPorts": [
         {
@@ -930,7 +930,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:chart-pie",
       "id": "pie",
       "inputPorts": [
         {
@@ -1002,7 +1002,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:bars-staggered",
       "id": "lollipops",
       "inputPorts": [
         {
@@ -1074,7 +1074,7 @@
       "hasCode": false,
       "hasGrammar": true,
       "hasWidgets": true,
-      "iconRef": "fa-solid:chart-line",
+      "iconRef": "fa-solid:table",
       "id": "table",
       "inputPorts": [
         {

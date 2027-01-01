@@ -1,11 +1,11 @@
 import React from "react";
+import clsx from "clsx";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
-import type CSS from "csstype";
 import { useHeaderIconDragClick } from "../utils/headerIconDragClick";
 
 /**
- * A node-header control: minimize, pin, delete, save-template.
+ * A button of a node's header: rename, minimize, the node's menu, delete.
  *
  * A real ``<button>`` rather than a ``role="button"`` SVG. The previous shape
  * put ``role``, ``tabIndex`` and a hand-rolled ``onKeyDown`` on the icon itself
@@ -14,50 +14,36 @@ import { useHeaderIconDragClick } from "../utils/headerIconDragClick";
  * DOM, and FontAwesome additionally stamps ``aria-hidden="true"`` on any icon
  * with no ``aria-label``. The result was a control that was in the tab order
  * and invisible to assistive technology at the same time, with no hover tooltip
- * either. ``EditableNodeHeaderLabel`` next door already used real
- * ``aria-label``s; this brings the rest of the header band in line.
+ * either.
  *
- * The button carries the name and the tooltip, the icon is decorative, and
- * activation, focus ring and Enter/Space come from the element instead of being
- * re-implemented. ``useHeaderIconDragClick`` is unchanged: it activates on
- * pointerdown+pointerup and swallows the native click, so press-and-drag on the
- * header still moves the node.
+ * The button carries the name and the tooltip, the icon is decorative.
+ * ``useHeaderIconDragClick`` is what makes it press: a press that drags moves
+ * the node. Every one has the same box, 26 px, with a background under the
+ * pointer (`.curio-node-button` in Node.css).
  */
-export function HeaderIconButton({
-  icon,
-  title,
-  style,
-  onActivate,
-}: {
-  icon: IconDefinition;
-  title?: string;
-  style?: CSS.Properties;
-  onActivate: () => void;
-}) {
+export const HeaderIconButton = React.forwardRef<
+  HTMLButtonElement,
+  {
+    icon: IconDefinition;
+    /** Its tooltip, and its name when *name* gives none. */
+    title: string;
+    name?: string;
+    className?: string;
+    onActivate: () => void;
+  } & Pick<React.AriaAttributes, "aria-haspopup" | "aria-expanded">
+>(function HeaderIconButton({ icon, title, name = title, className, onActivate, ...aria }, ref) {
   const handlers = useHeaderIconDragClick(onActivate);
   return (
     <button
+      ref={ref}
       type="button"
-      aria-label={title}
+      className={clsx("curio-node-button", className)}
+      aria-label={name}
       data-tooltip={title}
-      style={{ ...resetStyle, ...style }}
+      {...aria}
       {...handlers}
     >
       <FontAwesomeIcon icon={icon} aria-hidden />
     </button>
   );
-}
-
-/** Strip the native chrome so the button reads as the bare icon it replaces. */
-const resetStyle: CSS.Properties = {
-  background: "none",
-  border: "none",
-  padding: 0,
-  margin: 0,
-  font: "inherit",
-  lineHeight: 1,
-  color: "inherit",
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
+});

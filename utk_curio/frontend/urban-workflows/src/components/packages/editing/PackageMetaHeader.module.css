@@ -6,44 +6,12 @@
   font-family: var(--curio-font-family);
 }
 
-/* The node's category, in the node's category colour — the same palette the
-   canvas paints its left border with. This was a single flat peach for every
-   category, so the pill named the category while the border beside it was the
-   only thing that showed it. */
-.categoryBadge {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--curio-category-package-on-tint);
-  background-color: var(--curio-category-package-bg);
-  padding: 2px 8px;
-  border-radius: var(--curio-radius-pill);
-  line-height: 1.15;
-  white-space: nowrap;
-}
-
-.categoryBadge_data {
-  color: var(--curio-category-data-on-tint);
-  background-color: var(--curio-category-data-bg);
-}
-
-.categoryBadge_computation {
-  color: var(--curio-category-computation-on-tint);
-  background-color: var(--curio-category-computation-bg);
-}
-
-.categoryBadge_vis {
-  color: var(--curio-category-vis-on-tint);
-  background-color: var(--curio-category-vis-bg);
-}
-
-.categoryBadge_package {
-  color: var(--curio-category-package-on-tint);
-  background-color: var(--curio-category-package-bg);
-}
-
+/* The pill of a package that waits for the dataflow owner's review, with its
+   hourglass before the word. */
 .packageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -57,19 +25,6 @@
   white-space: nowrap;
   cursor: pointer;
   font-family: inherit;
-}
-
-/* The pill of a package that waits for the dataflow owner's review, with its
-   hourglass before the word. */
-.packageBadgeWaiting {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* A compact header's pill: the package icon alone. */
-.packageBadgeCompact {
-  padding: 2px 5px;
 }
 
 .packageBadge:hover {

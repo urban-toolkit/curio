@@ -28,6 +28,18 @@ describe("nodeRunKey", () => {
   test("without widgets it is the code, as before widgets were saved", () => {
     expect(nodeRunKey("return 1")).toBe("return 1");
     expect(nodeRunKey("return 1", [])).toBe("return 1");
+    // A node nobody has written has none, and its key is none.
+    expect(nodeRunKey(undefined as unknown as string)).toBeUndefined();
+    expect(nodeRunKey("")).toBe("");
+  });
+
+  test("line ends alone change no key: a file's from Windows are the editor's own once it is open", () => {
+    const code = "import pandas as pd\n\nreturn [!! season !!]";
+    for (const other of [code.replace(/\n/g, "\r\n"), code.replace("\n", "\r\n")]) {
+      expect(nodeRunKey(other)).toBe(nodeRunKey(code));
+      expect(nodeRunKey(other, [season])).toBe(nodeRunKey(code, [season]));
+    }
+    expect(nodeRunKey(`${code}\n`)).not.toBe(nodeRunKey(code));
   });
 
   test("a changed value changes the key, the same value does not", () => {
