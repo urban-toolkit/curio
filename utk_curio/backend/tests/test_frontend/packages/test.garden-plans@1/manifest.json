@@ -1,0 +1,74 @@
+{
+  "$schema": "https://github.com/urban-toolkit/curio/blob/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2027-01-01T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {}
+  },
+  "description": "Two nodes that hold a document in this package's own words: the plan of a garden, and the days to sow it.",
+  "grammars": {
+    "garden-plan": {
+      "schema": "grammars/garden-plan.schema.json",
+      "run": "garden_plan:plan"
+    },
+    "sowing-days": {
+      "schema": "grammars/sowing-days.schema.json",
+      "run": "garden_plan:sowing_days"
+    }
+  },
+  "id": "test.garden-plans",
+  "license": "MIT",
+  "name": "Garden Plans",
+  "permissions": [],
+  "publisher": "Curio",
+  "templates": [
+    {
+      "id": "garden-plan",
+      "label": "Garden Plan",
+      "description": "Plans the beds of a garden from one document: what each bed grows, beside which other bed, and how many plants it takes.",
+      "category": "computation",
+      "engine": "python",
+      "editor": "grammar",
+      "grammarId": "garden-plan",
+      "behavior": "code",
+      "hasWidgets": true,
+      "inputPorts": [
+        {
+          "types": ["DATAFRAME", "GEODATAFRAME", "VALUE", "LIST", "JSON", "RASTER"],
+          "cardinality": "[0,2]"
+        }
+      ],
+      "outputPorts": [
+        {
+          "types": ["DATAFRAME"],
+          "cardinality": "1"
+        }
+      ],
+      "source": "sources/garden-plan.json"
+    },
+    {
+      "id": "sowing-days",
+      "label": "Sowing Days",
+      "description": "Lists the first day to sow each crop, from one document.",
+      "category": "computation",
+      "engine": "python",
+      "editor": "grammar",
+      "grammarId": "sowing-days",
+      "behavior": "code",
+      "inputPorts": [],
+      "outputPorts": [
+        {
+          "types": ["DATAFRAME"],
+          "cardinality": "1"
+        }
+      ],
+      "source": "sources/sowing-days.json"
+    }
+  ],
+  "version": "1.0.0"
+}

@@ -1,4 +1,4 @@
-"""The ``.curio.zip`` archive format: member-name safety, the allowed layout, size caps, extraction, integrity hashing, the staging-dir validation of the manifest, the skills and the tools, and the deterministic re-zip.
+"""The ``.curio.zip`` archive format: member-name safety, the allowed layout, size caps, extraction, integrity hashing, the staging-dir validation of the manifest, the skills, the tools and the grammars, and the deterministic re-zip.
 
 Repositories layer of the packages package (memo dev/143, B2): cut from ``installer.py``
 by responsibility; every function keeps its name and body.
@@ -27,6 +27,7 @@ from utk_curio.backend.app.common.safe_paths import (
 from utk_curio.backend.app.packages.domain.manifest import PackageManifest
 from utk_curio.backend.app.packages.domain.model_block import MODELS_DIR
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
+from utk_curio.backend.app.packages.repositories.grammars import GRAMMARS_DIR, refusal as grammars_refusal
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.publisher_record import RECORD_FILENAME
 from utk_curio.backend.app.packages.repositories.skills import SKILLS_DIR
@@ -49,7 +50,9 @@ _ALLOWED_TOP_DIRS: frozenset[str] = frozenset({
     # inert on disk like sources/; executed ONLY by the backend sandbox.
     # "skills": what the package tells Curio's agents, one folder per skill
     # (repositories/skills.py); text an agent reads, never run.
-    "sources", "starters", "grammars", "widgets", "icons", "scripts", "backend", SKILLS_DIR,
+    # "grammars": the rules of the documents its nodes hold, JSON that the
+    # editor and the sandbox read (repositories/grammars.py).
+    "sources", "starters", GRAMMARS_DIR, "widgets", "icons", "scripts", "backend", SKILLS_DIR,
 })
 
 
@@ -417,7 +420,8 @@ def _extract_into(zf: zipfile.ZipFile, target: Path) -> int:
 def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
     """Load + validate a manifest from a staging dir, then the package's
     skills (:func:`refuse_unreadable_skills`) and the files of its tools
-    (:func:`refuse_unusable_tools`).
+    (:func:`refuse_unusable_tools`) and of its grammars
+    (:func:`refuse_unusable_grammars`).
 
     The on-disk validator in :func:`load_package_manifest` cross-checks the
     dir name against the manifest's ``<packageId>@<major>``. The installer
@@ -473,6 +477,7 @@ def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
         shutil.rmtree(side_parent, ignore_errors=True)
     refuse_unreadable_skills(package_root)
     refuse_unusable_tools(package_root, manifest)
+    refuse_unusable_grammars(package_root, manifest)
     return manifest
 
 
@@ -482,6 +487,16 @@ def refuse_unusable_tools(package_root: Path, manifest: PackageManifest) -> None
     its modules each names (``tools.refusal``). Raises :class:`InstallerError`
     naming every problem."""
     reason = tools_refusal(package_root, manifest)
+    if reason is not None:
+        raise InstallerError(reason)
+
+
+def refuse_unusable_grammars(package_root: Path, manifest: PackageManifest) -> None:
+    """Refuse a package whose files do not hold the grammars its *manifest*
+    names: each one's rules, and the function of its modules that takes a
+    document (``grammars.refusal``). Raises :class:`InstallerError` naming
+    every problem."""
+    reason = grammars_refusal(package_root, manifest)
     if reason is not None:
         raise InstallerError(reason)
 

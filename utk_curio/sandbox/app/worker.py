@@ -591,7 +591,8 @@ def _put_back_the_environment(environment):
 def execute_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
-                 imports_session=None, model_weights=None, tiles=None, output_session=None, accounts=None):
+                 imports_session=None, model_weights=None, tiles=None, output_session=None, accounts=None,
+                 document_rules=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -660,6 +661,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 it loads, name in another account's media folder is opened in
                 that of one of these that holds it.
 
+    document_rules: the rules of the document the node's code gives to a
+                function of its package (``util/documents.py``): the run checks
+                the document by them, and shows the message of an error the
+                package defines alone.
+
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
     import io as _io
@@ -673,7 +679,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
     from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
-    from utk_curio.sandbox.util import input_names, output_files, own_files
+    from utk_curio.sandbox.util import documents, input_names, output_files, own_files
     from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
     from utk_curio.sandbox.util.staging import TilesNotStaged
@@ -756,6 +762,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # statements stay in the function body too - re-importing is a
                 # sys.modules hit, and it keeps a standalone run of this node working.
                 _hoist_user_imports(code, ns, imports_key, skip=modules[1])
+                if document_rules is not None:
+                    # Last, so no name an earlier node imported takes its place.
+                    ns['checked'] = documents.checker(document_rules)
                 # A relative path in docs/ that this folder does not hold reads
                 # the file Curio ships (util/user_code.py).
                 exec(compile_user_code(code, os.getcwd()), ns)
@@ -829,8 +838,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
             # run could not be written now, or a GeoTIFF of the run was left
             # cut short: the run fails in words, as on the isolated path.
             captured_stderr.write(str(unwritten))
-        except BaseException:
-            captured_stderr.write(traceback.format_exc())
+        except BaseException as error:
+            words = documents.words_of(error, modules[1]) if document_rules is not None else None
+            captured_stderr.write(traceback.format_exc() if words is None else words)
 
         finally:
             _put_back_the_environment(original_environment)

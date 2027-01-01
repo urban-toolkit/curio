@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from collections import deque
 
 from utk_curio import shipped
+from utk_curio.backend.app.execution import document_call
 from utk_curio.backend.app.execution.code_references import (
     CodeReferenceError,
     choices_from,
@@ -116,19 +117,27 @@ NAMESPACED_TO_LEGACY: dict[str, str] = {
 }
 
 
+#: What a node whose document a function of its package takes is classified as
+#: (``packages/domain/grammars.py``). No built-in node is one.
+PACKAGE_DOCUMENT = "PACKAGE_DOCUMENT"
 #: The built-in node a shipped package's template runs as, by what it declares
 #: (its ``behavior``, ``engine`` and ``editor``).
 _RUNS_AS = {
     ("code", "python", "code"): "PYTHON_COMPUTATION",
+    ("code", "python", "grammar"): PACKAGE_DOCUMENT,
     ("autk-grammar", "python", "grammar"): "AUTK_GRAMMAR",
 }
 _package_types: dict[str, str] | None = None
+#: The function that takes the documents of each of those templates that is a
+#: :data:`PACKAGE_DOCUMENT`, by namespaced id.
+_document_runs: dict[str, str] = {}
 
 
 def _shipped_package_types() -> dict[str, str]:
     """Shipped package templates that run as a built-in node does, with that
     node's legacy id, by namespaced id: the Python code nodes
-    (:func:`package_code_types`) and the Autark nodes (Media's Mosaic Map),
+    (:func:`package_code_types`), the nodes whose document runs
+    (:data:`PACKAGE_DOCUMENT`) and the Autark nodes (Media's Mosaic Map),
     whose document a run and the e2e suite read as the Autark node's."""
     global _package_types
     if _package_types is None:
@@ -142,8 +151,12 @@ def _shipped_package_types() -> dict[str, str]:
                 manifest = json.load(handle)
             for template in manifest.get("templates") or []:
                 runs_as = _RUNS_AS.get((template.get("behavior"), template.get("engine"), template.get("editor")))
-                if runs_as is not None:
-                    found[f"{manifest['id']}/{template['id']}"] = runs_as
+                if runs_as is None:
+                    continue
+                found[f"{manifest['id']}/{template['id']}"] = runs_as
+                if runs_as == PACKAGE_DOCUMENT:
+                    _document_runs[f"{manifest['id']}/{template['id']}"] = (
+                        manifest["grammars"][template["grammarId"]]["run"])
         _package_types = found
     return _package_types
 
@@ -179,6 +192,20 @@ def normalize_type(node_type: str) -> str:
     return _shipped_package_types().get(node_type, node_type)
 
 
+def document_run_of(node_type: object, templates: dict | None = None) -> str | None:
+    """The function of its package that takes the document of a node of
+    *node_type* as the node runs, ``<module>:<name>``, or None for any other
+    node. The roster row (*templates*) says so; for a type it does not name,
+    the manifests Curio ships do."""
+    if not isinstance(node_type, str) or not node_type:
+        return None
+    key = node_type.split("@", 1)[0]
+    row = (templates or {}).get(key)
+    if isinstance(row, dict):
+        return row.get("runs") or None
+    return _document_runs.get(key) if normalize_type(key) == PACKAGE_DOCUMENT else None
+
+
 def is_executable_kind(node_type: str, templates: dict | None = None) -> bool:
     """dev/118 (DEC-075) → dev/119 (DEC-076): whether the sandbox can RUN a
     node of this kind. With a roster snapshot the template's own facts decide
@@ -210,6 +237,8 @@ def content_kind(node_type: str, templates: dict | None = None) -> str:
     (``contentKind``), and without one the legacy category tables answer —
     ``code`` runs, ``grammar`` is a validated document, and ``datapool`` /
     ``passive`` author nothing at all (they render or forward their input).
+    A document a function of its package takes is ``grammar`` and runs too
+    (:func:`document_run_of`).
     """
     if not isinstance(node_type, str) or not node_type:
         return CONTENT_KIND_NONE
@@ -220,6 +249,8 @@ def content_kind(node_type: str, templates: dict | None = None) -> str:
             return str(row["contentKind"])
     legacy = normalize_type(node_type)
     category = classify_node(legacy)
+    if legacy == PACKAGE_DOCUMENT:
+        return CONTENT_KIND_GRAMMAR
     if category == "code":
         return CONTENT_KIND_CODE
     if category == "grammar":
@@ -242,7 +273,9 @@ def classify_node(node_type: str) -> str:
     """Classify a workflow node type string into a test category.
 
     Categories:
-        "code"     – has a Monaco code editor and a play button
+        "code"     – the sandbox runs it: has a Monaco code editor, of its code
+                     or of a document a function of its package takes, and a
+                     play button
         "grammar"  – has a JSON / grammar editor and a play button
         "datapool" – has ``#data-tabs`` but NO play button
         "passive"  : no standard editor and no play button (e.g. VIS_SIMPLE)
@@ -251,7 +284,7 @@ def classify_node(node_type: str) -> str:
         return "grammar"
     if node_type == "DATA_POOL":
         return "datapool"
-    if node_type in CODE_TYPES:
+    if node_type in CODE_TYPES or node_type == PACKAGE_DOCUMENT:
         return "code"
     # VIS_SIMPLE, COMMENTS, or any unknown type
     return "passive"
@@ -285,6 +318,9 @@ class NodeSpec:
     #: against says (:func:`_widgets_tab`): a run tells a node with none so of
     #: a widget or a selection tag it lacks, rather than to add one there.
     widgets_tab: bool = True
+    #: The function of its package that takes its content, a document, as the
+    #: node runs (:func:`document_run_of`): its code is then the call of it.
+    runs: str | None = None
 
     @property
     def has_play_button(self) -> bool:
@@ -417,7 +453,9 @@ class WorkflowSpec:
         is written in, which a Vega-Lite chart's spec names to write a column's
         name escaped where Vega-Lite reads a field. *picked* is what the run
         read of the circles a picked dataset widget names (:func:`picked_inputs`).
-        Raises ``CodeReferenceError``."""
+        The code of a node whose document a function of its package takes is
+        the call of that function, in Python whatever *language* says
+        (``document_call.as_call``). Raises ``CodeReferenceError``."""
         return _resolved_or_raise(*self.node_code_and_problems(node, language, content, grammar, picked))
 
     def node_code_and_problems(
@@ -427,14 +465,21 @@ class WorkflowSpec:
         """:meth:`node_code`, with each reference *node* cannot resolve yet
         left as written and its problem listed rather than raised: what a check
         of a document an agent proposes reads, since the node may be wired
-        after the proposal."""
+        after the proposal. A document that runs and is no JSON has that one
+        problem, which says where."""
+        text = node.content if content is None else content
+        if node.runs:
+            text, mistake = document_call.as_call(text or "", node.runs)
+            if mistake is not None:
+                return text, [{"reference": "", "message": mistake}]
+            language, grammar = "python", None
         if picked:
             # A menu's refusal names the node its list comes from, as that node's header does.
             for slot, source in zip(self.input_slots(node.id), self.upstream_nodes(node.id)):
                 if slot in picked:
                     picked = {**picked, slot: {"label": self.node_label(source), **picked[slot]}}
         return code_references_and_problems(
-            node.content if content is None else content,
+            text,
             node.widgets,
             language,
             self.input_slots(node.id),
@@ -532,6 +577,7 @@ def parse_workflow(filepath: str) -> WorkflowSpec:
             category=classify_node(normalize_type(n["type"])),
             widgets=normalize_widgets((n.get("metadata") or {}).get("widgets")),
             selections=normalize_selections((n.get("metadata") or {}).get("selections")),
+            runs=document_run_of(n["type"]),
             **_names_of(n),
         )
         for n in dataflow["nodes"]
@@ -645,6 +691,7 @@ def parse_workflow_dict(
             widgets=normalize_widgets((n.get("metadata") or {}).get("widgets")),
             selections=normalize_selections((n.get("metadata") or {}).get("selections")),
             widgets_tab=_widgets_tab(raw_type, templates),
+            runs=document_run_of(raw_type, templates),
             **_names_of(n),
         ))
     edges = [

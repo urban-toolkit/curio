@@ -645,11 +645,12 @@ def _catalog_dataset_paths(code: str) -> dict[str, str]:
 
 def _catalog_resolution(code: str, username: str | None = None, node_type: str | None = None, **on_circles) -> dict:
     """``{"paths", "formats", "collections", "mediaDir", "models", "modelWeights",
-    "packageModules", "tiles"}`` for *code*, as the backend resolves them for
+    "packageModules", "documentRules", "tiles"}`` for *code*, as the backend resolves them for
     ``/processPythonCode``, as *username* when given; see ``_catalog_dataset_paths``.
     ``modelWeights`` are the fetched weights a model reads in place,
     ``packageModules`` what the node of *node_type* may import from its package,
-    and ``tiles`` the map tiles its ``curio_load_tiles`` calls ask for, of a
+    ``documentRules`` the rules of the document it holds, when a function of
+    that package takes it, and ``tiles`` the map tiles its ``curio_load_tiles`` calls ask for, of a
     photo that comes in *on_circles* too: the node's input, its ``filePath``,
     ``dataType`` and ``inputSlots``.
 
@@ -706,6 +707,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         "models": answer.get("models") or {},
         "modelWeights": answer.get("modelWeights") or {},
         "packageModules": answer.get("packageModules"),
+        "documentRules": answer.get("documentRules"),
         "tiles": answer.get("tiles") or {},
     }
 
@@ -769,6 +771,7 @@ def execute_workflow_programmatically(
     from utk_curio.backend.app.execution.autk_spec_kind import classify_autk_spec_string
 
     from ..workflow_spec import (
+        PACKAGE_DOCUMENT,
         PY_CODE_TYPES,
         propagate_node_input,
         resolve_node_input,
@@ -784,8 +787,10 @@ def execute_workflow_programmatically(
         # Non-code nodes — and code nodes whose content is JavaScript
         # (JS_COMPUTATION) — propagate upstream output without execution: the
         # Python-exec path below would parse-error on JS source. A Map Editor
-        # has no code editor, and runs the Python its edits are written in.
-        if node.type != MAP_EDITOR and (node.category != "code" or node.type not in PY_CODE_TYPES):
+        # has no code editor, and runs the Python its edits are written in, and a
+        # document that a function of its package takes runs as the call of it.
+        runs = node.type in (*PY_CODE_TYPES, PACKAGE_DOCUMENT) and node.category == "code"
+        if node.type != MAP_EDITOR and not runs:
             # An Autark compute step, a package's too, hands on what it makes on
             # a graphics card: what it was given is no ground truth of that.
             computes = node.type == "AUTK_GRAMMAR" and classify_autk_spec_string(node.content) == "compute"
@@ -851,6 +856,8 @@ def execute_workflow_programmatically(
                    if resolution.get("modelWeights") else {}),
                 **({"package_modules": resolution["packageModules"]}
                    if resolution["packageModules"] else {}),
+                **({"document_rules": resolution["documentRules"]}
+                   if resolution.get("documentRules") is not None else {}),
                 **({"tiles": resolution["tiles"]} if resolution.get("tiles") else {}),
                 # The wired circles, as the backend's runner sends them: each
                 # circle k is the code's input_k.

@@ -1,0 +1,7 @@
+{
+  "season": "spring",
+  "beds": [
+    { "name": "north", "crop": "Maize", "rows": 3 },
+    { "name": "south", "crop": "Beans", "beside": "north" }
+  ]
+}

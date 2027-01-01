@@ -1,0 +1,82 @@
+{
+  "_comment": "A document that runs, as the call of its package's function: what documentCall.ts writes in the browser and execution/document_call.py on the server, to the letter. Read by src/tests/utils/documentCall.test.ts and by tests/test_execution/test_document_call.py. 'run' is the function every case calls. In 'calls', 'argument' is the Python a document becomes, its chips still in it, or 'mistake' where it is no JSON. In 'runs', 'argument' is what a run sends, its chips written in from 'widgets', 'selections' and the wired circles 'slots', or 'problems' why it cannot.",
+  "run": "garden_plan:plan",
+  "calls": [
+    { "name": "an empty document is an empty object", "document": "", "argument": "{}" },
+    { "name": "a document of white space alone too", "document": " \n\t ", "argument": "{}" },
+    { "name": "an empty object", "document": "{}", "argument": "{}" },
+    { "name": "true, false and null", "document": "{\"a\": true, \"b\": [false, null]}", "argument": "{\"a\": True, \"b\": [False, None]}" },
+    { "name": "the same words in a text stay words", "document": "{\"true\": \"null, or false\"}", "argument": "{\"true\": \"null, or false\"}" },
+    { "name": "numbers as they are written", "document": "[0, -2, 1.50, 2e3, -1.5E-7, 18000.0]", "argument": "[0, -2, 1.50, 2e3, -1.5E-7, 18000.0]" },
+    { "name": "the lines and their spaces", "document": "{\n  \"season\": \"spring\",\n  \"beds\": [\n    { \"name\": \"north\" }\n  ]\n}", "argument": "{\n  \"season\": \"spring\",\n  \"beds\": [\n    { \"name\": \"north\" }\n  ]\n}" },
+    { "name": "quotes, slashes and accents", "document": "{\"a\": \"a \\\"quoted\\\" word, 1\\/2, caf\\u00e9, caf\u00e9, c:\\\\beds, tab\\t, line\\n\"}", "argument": "{\"a\": \"a \\\"quoted\\\" word, 1/2, caf\u00e9, caf\u00e9, c:\\\\beds, tab\\t, line\\n\"}" },
+    { "name": "a character of two halves, and a half alone", "document": "[\"\\ud83c\\udf27\", \"\ud83c\udf27\", \"\\ud83c\"]", "argument": "[\"\ud83c\udf27\", \"\ud83c\udf27\", \"\\ud83c\"]" },
+    { "name": "an input's chip between quotes is the input", "document": "{\"beds\": \"[!! input_1 !!]\"}", "argument": "{\"beds\": [!! input_1 !!]}" },
+    { "name": "and so is a layer's", "document": "{\"beds\": \"[!! input_0:beds !!]\"}", "argument": "{\"beds\": [!! input_0:beds !!]}" },
+    { "name": "one without quotes stays as it is", "document": "{\"beds\": [!! input_1 !!]}", "argument": "{\"beds\": [!! input_1 !!]}" },
+    { "name": "one in a list", "document": "[\"[!! input_0 !!]\", \"[!! input_1 !!]\"]", "argument": "[[!! input_0 !!], [!! input_1 !!]]" },
+    { "name": "a widget's, a selection's and a column's stay texts between quotes", "document": "[\"[!! season !!]\", \"[!! selection picked !!]\", \"[!! input_0.crop !!]\"]", "argument": "[\"[!! season !!]\", \"[!! selection picked !!]\", \"[!! input_0.crop !!]\"]" },
+    { "name": "chips inside a text, beside escapes", "document": "{\"title\": \"caf\\u00e9 \\u2192 [!! season !!] \\\"[!! year !!]\\\"\"}", "argument": "{\"title\": \"caf\u00e9 \u2192 [!! season !!] \\\"[!! year !!]\\\"\"}" },
+    { "name": "an input's chip with words around it stays in its text", "document": "{\"title\": \"of [!! input_0 !!]\"}", "argument": "{\"title\": \"of [!! input_0 !!]\"}" },
+    { "name": "an input's chip as a name stays in its text", "document": "{\"[!! input_0 !!]\": 1}", "argument": "{\"[!! input_0 !!]\": 1}" },
+    { "name": "brackets written as escapes make no chip", "document": "[\"\\u005b!! season !!]\"]", "argument": "[\"\\x5b!! season !!]\"]" },
+    { "name": "a text alone", "document": "\"spring\"", "argument": "\"spring\"" },
+    { "name": "a comma too few", "document": "{\n  \"season\": \"spring\"\n  \"beds\": []\n}", "mistake": "Line 3, column 3 of the document: a comma is missing before this." },
+    { "name": "a comma too many in an object", "document": "{\"season\": \"spring\",}", "mistake": "Line 1, column 21 of the document: there is a comma too many before this." },
+    { "name": "a comma too many in a list", "document": "[1, 2,\n]", "mistake": "Line 2, column 1 of the document: there is a comma too many before this." },
+    { "name": "a name twice", "document": "{\"rows\": 1, \"rows\": 2}", "mistake": "Line 1, column 13 of the document: \"rows\" is there twice." },
+    { "name": "the same name in two objects is two names", "document": "[{\"rows\": 1}, {\"rows\": 2}]", "argument": "[{\"rows\": 1}, {\"rows\": 2}]" },
+    { "name": "a name with no quotes", "document": "{season: 1}", "mistake": "Line 1, column 2 of the document: a name in double quotes is missing before this." },
+    { "name": "a chip as a name", "document": "{[!! season !!]: 1}", "mistake": "Line 1, column 2 of the document: a name in double quotes is missing before this." },
+    { "name": "no colon", "document": "{\"rows\" 1}", "mistake": "Line 1, column 9 of the document: a colon is missing before this." },
+    { "name": "no value", "document": "{\"rows\": }", "mistake": "Line 1, column 10 of the document: a value is missing before this." },
+    { "name": "a word that is none", "document": "{\"rows\": many}", "mistake": "Line 1, column 10 of the document: this is no value: a text stands in double quotes." },
+    { "name": "single quotes", "document": "{\"season\": 'spring'}", "mistake": "Line 1, column 12 of the document: this is no value: a text stands in double quotes." },
+    { "name": "a number with a zero before it", "document": "[07]", "mistake": "Line 1, column 2 of the document: this is no value: a text stands in double quotes." },
+    { "name": "a text that does not end", "document": "{\"season\": \"spring\n}", "mistake": "Line 1, column 12 of the document: this text has no closing quote." },
+    { "name": "a backslash that is no escape", "document": "{\"sign\": \"1\\2\"}", "mistake": "Line 1, column 12 of the document: a text cannot hold this: write \\\\ for a backslash and \\n for a new line." },
+    { "name": "the wrong bracket", "document": "{\"beds\": [1, 2}", "mistake": "Line 1, column 15 of the document: a ] is missing before this." },
+    { "name": "a bracket that is not closed", "document": "{\"beds\": [1, 2]\n", "mistake": "Line 2, column 1 of the document: it ends here, and a } is missing." },
+    { "name": "something after the end", "document": "{} {}", "mistake": "Line 1, column 4 of the document: nothing can follow the document." },
+    { "name": "a comment", "document": "{\"rows\": 1} // three would do", "mistake": "Line 1, column 13 of the document: nothing can follow the document." },
+    { "name": "columns are the editor's, where a character of two halves is two", "document": "{\"\ud83c\udf27\": \"x\", \"b\" 1}", "mistake": "Line 1, column 17 of the document: a colon is missing before this." }
+  ],
+  "runs": [
+    {
+      "name": "widgets by their kind, alone and inside a text",
+      "document": "{\"season\": \"[!! season !!]\", \"rows\": [!! rows !!], \"mulch\": [!! mulch !!], \"title\": \"[!! rows !!] rows of [!! season !!]\"}",
+      "widgets": [
+        { "name": "season", "type": "choice", "options": { "choices": ["spring", "late \"summer\""] }, "default": "spring", "value": "late \"summer\"" },
+        { "name": "rows", "type": "number", "default": 3 },
+        { "name": "mulch", "type": "checkbox", "default": false, "value": true }
+      ],
+      "argument": "{\"season\": \"late \\\"summer\\\"\", \"rows\": 3, \"mulch\": True, \"title\": \"3 rows of late \\\"summer\\\"\"}"
+    },
+    {
+      "name": "inputs, a layer and a column",
+      "document": "{\"beds\": \"[!! input_1 !!]\", \"paths\": \"[!! input_0:paths !!]\", \"by\": \"[!! input_1.crop !!]\"}",
+      "slots": [0, 1],
+      "argument": "{\"beds\": input_1, \"paths\": curio_layer(input_0, \"paths\", 0), \"by\": \"crop\"}"
+    },
+    {
+      "name": "the ids a selection holds",
+      "document": "{\"only\": [!! selection picked !!]}",
+      "selections": [{ "name": "picked", "node": "map", "column": "bed", "ids": ["north", 7] }],
+      "argument": "{\"only\": [\"north\", 7]}"
+    },
+    {
+      "name": "an input with no edge, and one inside a text",
+      "document": "{\"beds\": \"[!! input_1 !!]\", \"title\": \"of [!! input_0 !!]\"}",
+      "slots": [0],
+      "problems": [
+        "[!! input_1 !!]: input_1 has no edge. Connect one to that circle, or drag one of this node's input chips here.",
+        "[!! input_0 !!] is an input, not text. Use it outside quotes and comments."
+      ]
+    },
+    {
+      "name": "a document that is no JSON has that problem alone",
+      "document": "{\"beds\": \"[!! input_4 !!]\" 1}",
+      "problems": ["Line 1, column 28 of the document: a comma is missing before this."]
+    }
+  ]
+}

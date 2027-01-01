@@ -161,8 +161,9 @@ def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None, node=No
     JavaScript goes as written, as ``JavaScriptInterpreter.ts`` posts it (an
     indented ``import`` is no longer a module's own), and so does an Autark
     document, one only a browser runs among them, whose references resolve as
-    a spec's do. Raises ``CodeReferenceError`` for a reference that names
-    nothing."""
+    a spec's do. A document that a function of its package takes goes as the
+    call of it, in Python (``document_call.as_call``). Raises
+    ``CodeReferenceError`` for a reference that names nothing."""
     document = step.autk_data or step.role == "browser"
     language = "json" if document else "javascript" if step.engine == "javascript" else "python"
     node = node or next(n for n in plan.spec.nodes if n.id == step.node_id)

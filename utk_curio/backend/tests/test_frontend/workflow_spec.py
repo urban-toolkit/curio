@@ -14,6 +14,7 @@ from utk_curio.backend.app.execution.workflow_spec import (  # noqa: F401
     CODE_TYPES,
     GRAMMAR_TYPES,
     NAMESPACED_TO_LEGACY,
+    PACKAGE_DOCUMENT,
     PY_CODE_TYPES,
     NodeSpec,
     WorkflowSpec,

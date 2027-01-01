@@ -730,6 +730,18 @@ def resolve_package_modules(
     return modules_for_node(user_key, node_type, dataflow_id, owners=owners)
 
 
+def resolve_document_rules(
+    node_type: str, user_key: str | None, dataflow_id: str | None = None, *, owners=None,
+) -> dict | None:
+    """The rules by which the sandbox checks the document a node holds, when
+    a function of its package takes it: from the copy of the package
+    :func:`resolve_package_modules` hands the run its modules from. None for
+    any other node."""
+    from utk_curio.backend.app.packages.service import document_rules_for_node
+
+    return document_rules_for_node(user_key, node_type, dataflow_id, owners=owners)
+
+
 def owners_packages_for(user, dataflow_id: str | None):
     """What a run of *user* on the dataflow *dataflow_id* reads from its
     owner's store when she invited *user* to edit it: the packages and models
@@ -1986,6 +1998,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         )
         exec_secrets = resolve_secrets(run.code, user)
         package_modules = resolve_package_modules(run.node_type, user_key, run.dataflow_id, owners=owners)
+        document_rules = resolve_document_rules(run.node_type, user_key, run.dataflow_id, owners=owners)
         body.update({
             # A path the code names is given as it is, and is no dataset's id:
             # what the run read (:func:`_what_it_read`) leaves it out.
@@ -2005,6 +2018,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             **({"tiles": map_tiles.tiles} if map_tiles.tiles else {}),
             # And only when the node's package ships modules beside its templates.
             **({"package_modules": package_modules} if package_modules else {}),
+            # And only when a function among them takes the node's document.
+            **({"document_rules": document_rules} if document_rules is not None else {}),
         })
     else:
         endpoint = '/execJs'
