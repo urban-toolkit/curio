@@ -31,7 +31,9 @@ GRAMMARS_DIR = "grammars"
 CURIOS = ("vega-lite", "autk-grammar")
 #: The most bytes of a grammar's rules: every run of its nodes is sent them.
 MAX_RULES_BYTES = 256 * 1024
-#: How deep the rules may nest.
+#: The most grammars of one package: every page is sent the rules of each.
+MAX_GRAMMARS = 8
+#: How deep the rules may nest, and how many references may follow one another.
 MAX_DEPTH = 40
 #: What the sandbox calls the check of a document in its node's code
 #: (``sandbox/util/documents.py``), a name no grammar's function takes.
@@ -65,6 +67,8 @@ def parse_grammars(raw: object) -> dict[str, GrammarManifest]:
         return {}
     if not isinstance(raw, dict):
         raise GrammarsError(f"{FIELD} must be an object, each grammar by its id")
+    if len(raw) > MAX_GRAMMARS:
+        raise GrammarsError(f"{FIELD} holds {len(raw)} grammars: a package brings at most {MAX_GRAMMARS}")
     return {grammar_id: _grammar(grammar_id, entry, f"{FIELD}.{grammar_id}") for grammar_id, entry in raw.items()}
 
 
@@ -157,11 +161,15 @@ KEYWORDS = tuple(sorted((*_PLAIN, *_RULES, *_LISTS, *_BY_NAME, *_ROOT, "$ref")))
 
 def rules_problem(rules: object) -> str | None:
     """Why *rules*, a grammar's file as parsed, are none that both readers
-    work through alike, with the place, or None. No pattern is tried."""
+    work through alike, with the place, or None. No pattern is tried, and each
+    part of the file is looked at once."""
     if not isinstance(rules, dict):
         return "the rules must be an object, a JSON Schema"
+    walk = _Walk(rules)
     try:
-        _check(rules, rules, "", 1)
+        walk.look_at(rules, (), 1)
+        for part, way in walk.references:
+            walk.follow(part, way)
         if "$schema" in _properties_at_root(rules):
             return ("properties.$schema: a document that names its own rules loses these in the editor, so they give "
                     "it no $schema")
@@ -170,62 +178,91 @@ def rules_problem(rules: object) -> str | None:
     return None
 
 
-def _check(rules: object, root: dict, where: str, depth: int) -> None:
-    at = where or "the rules"
-    if isinstance(rules, bool):
-        return
-    if not isinstance(rules, dict):
-        raise GrammarsError(f"{at} must be rules: an object, or true or false")
-    if depth > MAX_DEPTH:
-        raise GrammarsError(f"{at} is nested more than {MAX_DEPTH} deep")
-    for keyword, value in rules.items():
-        here = f"{where}.{keyword}" if where else keyword
-        if keyword in _PLAIN:
-            fits, what = _PLAIN[keyword]
-            if not fits(value):
-                raise GrammarsError(f"{here} must be {what}")
-        elif keyword in _RULES:
-            _check(value, root, here, depth + 1)
-        elif keyword in _LISTS:
-            if not isinstance(value, list) or not value:
-                raise GrammarsError(f"{here} must be a list of rules")
-            for index, inner in enumerate(value):
-                _check(inner, root, f"{here}[{index}]", depth + 1)
-        elif keyword in _BY_NAME:
-            if not isinstance(value, dict):
-                raise GrammarsError(f"{here} must be an object, rules by name")
-            for name, inner in value.items():
-                _check(inner, root, f"{here}.{name}", depth + 1)
-        elif keyword == "$ref":
-            _check_reference(rules, root, here)
-        elif keyword not in _ROOT or where:
-            raise GrammarsError(f"{here} is no keyword that both the editor and the check read: {', '.join(KEYWORDS)}")
-    if "enumDescriptions" in rules and len(rules["enumDescriptions"]) != len(rules.get("enum", ())):
-        raise GrammarsError(f"{at}: enumDescriptions must say what each choice of its enum means, one text for each")
+#: The way to a part of the rules: each step as a message writes it, ``.crop`` or ``[2]``.
+_Way = tuple[str, ...]
 
 
-def _check_reference(rules: dict, root: dict, here: str) -> None:
-    """Refuse a ``$ref`` that leads outside the file, nowhere, or round in a
-    circle, and one beside a keyword that what it refers to has too: the
-    editor takes one of the two, and the check both."""
-    seen: list[str] = []
-    beside: set[str] = set()
-    found: object = rules
-    while isinstance(found, dict) and "$ref" in found:
-        ref = found["$ref"]
-        if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
-            raise GrammarsError(f"{here} must lead to a part of the same file, such as #/$defs/period, not {ref!r}")
-        if ref in seen:
-            raise GrammarsError(f"{here}: {ref} leads back to itself")
-        seen.append(ref)
-        beside |= set(found) - {"$ref"}
-        found = _part(root, ref)
-        if not isinstance(found, (dict, bool)):
-            raise GrammarsError(f"{here}: there is no {ref} in the file")
-        both = sorted(beside & set(found)) if isinstance(found, dict) else []
+def _place(way: _Way) -> str:
+    return "".join(way).removeprefix(".") or "the rules"
+
+
+class _Walk:
+    """One walk through the rules *root*."""
+
+    def __init__(self, root: dict):
+        self.root = root
+        #: The parts that are rules, each by its identity: a reference leads to one of them.
+        self.parts: set[int] = set()
+        #: The parts that hold a reference, each with the way to it.
+        self.references: list[tuple[dict, _Way]] = []
+        #: What a reference leads to, by its text: the keywords there, and how many references follow one another.
+        self.known: dict[str, tuple[frozenset[str], int]] = {}
+
+    def look_at(self, rules: object, way: _Way, depth: int) -> None:
+        if isinstance(rules, bool):
+            return
+        if not isinstance(rules, dict):
+            raise GrammarsError(f"{_place(way)} must be rules: an object, or true or false")
+        if depth > MAX_DEPTH:
+            raise GrammarsError(f"{_place(way)} is nested more than {MAX_DEPTH} deep")
+        self.parts.add(id(rules))
+        for keyword, value in rules.items():
+            here = (*way, f".{keyword}")
+            if keyword in _PLAIN:
+                fits, what = _PLAIN[keyword]
+                if not fits(value):
+                    raise GrammarsError(f"{_place(here)} must be {what}")
+            elif keyword in _RULES:
+                self.look_at(value, here, depth + 1)
+            elif keyword in _LISTS:
+                if not isinstance(value, list) or not value:
+                    raise GrammarsError(f"{_place(here)} must be a list of rules")
+                for index, inner in enumerate(value):
+                    self.look_at(inner, (*here, f"[{index}]"), depth + 1)
+            elif keyword in _BY_NAME:
+                if not isinstance(value, dict):
+                    raise GrammarsError(f"{_place(here)} must be an object, rules by name")
+                for name, inner in value.items():
+                    self.look_at(inner, (*here, f".{name}"), depth + 1)
+            elif keyword == "$ref":
+                self.references.append((rules, here))
+            elif keyword not in _ROOT or way:
+                raise GrammarsError(f"{_place(here)} is no keyword that both the editor and the check read: {', '.join(KEYWORDS)}")
+            elif not isinstance(value, str):
+                raise GrammarsError(f"{_place(here)} must be a text")
+        if "enumDescriptions" in rules and len(rules["enumDescriptions"]) != len(rules.get("enum", ())):
+            raise GrammarsError(f"{_place(way)}: enumDescriptions must say what each choice of its enum means, one text for each")
+
+    def follow(self, part: dict, way: _Way) -> None:
+        """Refuse the ``$ref`` of *part* when it leads outside the file, to
+        what are no rules, or round in a circle, and when it stands beside a
+        keyword that what it refers to has too: the editor takes one of the
+        two, and the check both."""
+        both = sorted(self._leads_to(part["$ref"], way, ())[0].intersection(part))
         if both:
-            raise GrammarsError(f"{here}: {', '.join(both)} stands beside it and in {ref} too, and the editor would "
-                                "read one of the two alone")
+            raise GrammarsError(f"{_place(way)}: {', '.join(both)} stands beside it and in {part['$ref']} too, and the "
+                                "editor would read one of the two alone")
+
+    def _leads_to(self, ref: object, way: _Way, behind: tuple[str, ...]) -> tuple[frozenset[str], int]:
+        """What stands where *ref*, at *way*, leads, through the references
+        that follow one another there (:attr:`known`). *behind* are those
+        that led to it."""
+        if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
+            raise GrammarsError(f"{_place(way)} must lead to a part of the same file, such as #/$defs/period, not {ref!r}")
+        if ref in behind:
+            raise GrammarsError(f"{_place(way)}: {ref} leads back to itself")
+        if ref not in self.known:
+            found = _part(self.root, ref)
+            if not isinstance(found, bool) and id(found) not in self.parts:
+                raise GrammarsError(f"{_place(way)}: there are no rules at {ref} in the file")
+            keywords, following = frozenset(found if isinstance(found, dict) else ()), 1
+            if "$ref" in keywords and len(behind) < MAX_DEPTH:
+                further, after = self._leads_to(found["$ref"], way, (*behind, ref))
+                keywords, following = keywords - {"$ref"} | further, after + 1
+            self.known[ref] = keywords, following
+        if len(behind) + self.known[ref][1] > MAX_DEPTH:
+            raise GrammarsError(f"{_place(way)} leads through more than {MAX_DEPTH} references, one after the other")
+        return self.known[ref]
 
 
 def _part(root: dict, ref: str) -> object:

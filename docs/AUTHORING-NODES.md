@@ -307,8 +307,8 @@ packages/me.garden@1/
     └── garden_plan.py             # the function that takes it
 ```
 
-The manifest names the two under `grammars`, and a template names the grammar
-in `grammarId`. Such a template has `"editor": "grammar"`, `"behavior": "code"`
+The manifest names the two under `grammars`, which holds up to eight, and a
+template names the grammar in `grammarId`. Such a template has `"editor": "grammar"`, `"behavior": "code"`
 and `"engine": "python"`:
 
 ```json
@@ -453,10 +453,12 @@ gives the node, and its tile on a dashboard, a menu of seasons.
   `definitions`, `title`, `description`, `default`, `examples`, `$comment`,
   `$schema`, `$id`, and `enumDescriptions`, a text for each choice of the `enum`
   beside it.
-- `$ref` leads to a part of the same file, such as `#/$defs/bed`. A keyword
-  beside it is one that part does not have.
-- A `pattern` says in the `description` beside it how the text is written. A
-  run that refuses a text quotes that description.
+- `$ref` leads to rules in the same file, such as `#/$defs/bed`, through at most
+  40 references one after the other. A keyword beside it is one that the rules
+  it leads to do not have.
+- A `pattern` is one that JavaScript and Python both read. The `description`
+  beside it says how the text is written, and a run that refuses a text quotes
+  that description.
 
 **What the function is.** `run` names it as `<module>:<name>`, a module in
 `sources/` and a name its `__all__` lists. The document is its first parameter,

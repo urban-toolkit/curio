@@ -148,7 +148,8 @@
     },
     "grammars": {
       "type": "object",
-      "description": "The grammars this package brings, by id: documents in JSON, in the package's own words, which its nodes hold and run. A template names one in grammarId. vega-lite and autk-grammar are Curio's own, and no package takes their names.",
+      "maxProperties": 8,
+      "description": "The grammars this package brings, by id, 8 at most: documents in JSON, in the package's own words, which its nodes hold and run. A template names one in grammarId. vega-lite and autk-grammar are Curio's own, and no package takes their names.",
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,62}$", "not": { "enum": ["vega-lite", "autk-grammar"] } },
       "additionalProperties": { "$ref": "#/$defs/grammar" }
     },

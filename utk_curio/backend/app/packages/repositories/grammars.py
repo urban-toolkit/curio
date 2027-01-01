@@ -10,6 +10,7 @@ the page that edits its document get the rules with :func:`rules`.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from utk_curio.backend.app.packages.domain.function_nodes import KEYWORD_ONLY, FunctionSourceError
@@ -24,6 +25,15 @@ from utk_curio.backend.app.packages.domain.manifest import PackageManifest
 from utk_curio.backend.app.packages.repositories.module_functions import PackageModules
 
 
+def _number(text: str) -> float:
+    """A number of a file of rules, or a refusal of one that JSON cannot hold:
+    ``1e999`` is no number to the page, and nor are ``Infinity`` and ``NaN``."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} is no number that JSON can hold")
+    return number
+
+
 def rules(package_root: Path, grammar: GrammarManifest) -> dict:
     """The rules of *grammar*, from the package at *package_root*, as parsed.
     Raises :class:`GrammarsError` when the file is missing, too large, no JSON
@@ -34,7 +44,7 @@ def rules(package_root: Path, grammar: GrammarManifest) -> dict:
     if path.stat().st_size > MAX_RULES_BYTES:
         raise GrammarsError(f"{grammar.schema} is larger than {MAX_RULES_BYTES // 1024} KB")
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = json.loads(path.read_text(encoding="utf-8"), parse_float=_number, parse_constant=_number)
     except UnicodeDecodeError:
         raise GrammarsError(f"{grammar.schema} is not UTF-8 text") from None
     except (ValueError, RecursionError) as exc:
