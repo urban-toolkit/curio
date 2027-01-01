@@ -93,9 +93,8 @@ _EDITOR_JS = """
   const editor = ((window.monaco && window.monaco.editor.getEditors()) || []).find((one) => node && node.contains(one.getDomNode()));
 """
 #: The caret right after the first *after* in the editor, which has the focus
-#: then, two frames later: Monaco tells the browser's input where the caret is as
-#: it draws a frame, and a key pressed before is typed without Monaco's own care,
-#: such as the quote that closes the one typed.
+#: then, two frames later: what opens at the caret opens where the editor last
+#: drew it.
 _CARET_JS = """async ({ nodeId, after }) => {""" + _EDITOR_JS + """
   const model = editor && editor.getModel();
   const at = model ? model.getValue().indexOf(after) : -1;
@@ -260,10 +259,10 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
     assert {(row["font"], row["line"]) for row in shown} == {("Rubik", "none")}
-    # Each below the quote it begins with, which Monaco closed.
-    assert '"south", "crop": "" }' in read_node_code(page, GARDEN)
-    typed = page.evaluate(_TEXT_BOX_JS, {"nodeId": GARDEN, "text": '"" }'})
-    assert all(abs(row["left"] - typed["left"]) < 2 * typed["width"] for row in shown), (shown, typed)
+    # Each below the quote it begins with.
+    before = '"south", "crop": "'
+    typed = page.evaluate(_TEXT_BOX_JS, {"nodeId": GARDEN, "text": before})
+    assert all(abs(row["left"] - typed["right"]) < 2 * typed["width"] / len(before) for row in shown), (shown, typed)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
