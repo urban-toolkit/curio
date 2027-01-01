@@ -261,6 +261,13 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     assert 20 <= page.evaluate(_CHIP_ICON_JS, FOLDED) <= 24
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="summaries", fit_reactflow=False)
 
+    # No line of a note is cut through, whatever its card has room for.
+    cut = {}
+    for zoom in (0.1, 0.13, 0.16, 0.2, 0.25, 0.3, 0.35, 0.42):
+        _at(page, zoom)
+        cut.update({(zoom, node_id): lines for node_id in (NOTE, SMALL) if (lines := page.evaluate(_CUT_LINES_JS, node_id))})
+    assert not cut, cut
+
     # A card of 84 by 56 px: the icon and the name, still as large.
     _at(page, 0.16)
     for node_id, name in ((LOADER, "Shade readings"), (CODE, "Only the mornings"), (CHART, "Shade by hour")):
@@ -289,13 +296,6 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     code = _shown(page, CODE)
     assert code["icon"] and code["whole"] and code["name"] == "Only the mornings", code
     assert abs(code["text"] - TEXT_PX) < 0.6, code
-
-    # No line of a note is cut through, whatever its card has room for.
-    cut = {}
-    for zoom in (0.1, 0.13, 0.16, 0.2, 0.25, 0.3, 0.35, 0.42):
-        _at(page, zoom)
-        cut.update({(zoom, node_id): lines for node_id in (NOTE, SMALL) if (lines := page.evaluate(_CUT_LINES_JS, node_id))})
-    assert not cut, cut
 
     # Nearer, everything has room: what the node gives, and how its run went.
     _at(page, 0.48)

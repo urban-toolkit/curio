@@ -4,7 +4,7 @@ import { HEADERS_FROM, useSized } from "../../providers/flow/canvasLevel";
 import { noteColors } from "../../utils/noteColors";
 import caption from "../nodes/NodeCaption.module.css";
 import { NodeNameField } from "../nodes/NodeNameField";
-import { besideStyle, roomBeside, sameRoom, type Beside } from "../nodes/roomBeside";
+import { besideStyle, namedOver, roomBeside, sameRoom, type Beside } from "../nodes/roomBeside";
 import { SUMMARY_ATTR } from "../nodes/useHeldWhole";
 import { ScenarioHeadersContext } from "../scenarios/scenarioHeaders";
 import { NoteMarkdown } from "./NoteMarkdown";
@@ -29,7 +29,7 @@ function roomOf(state: ReactFlowState, id: string, headers: readonly Rect[]): Be
   const tall = own?.height ?? 0;
   return {
     lines: Math.max(1, Math.floor((tall * zoom - EDGES_PX) / LINE_PX)),
-    ...roomBeside(state, id, zoom >= HEADERS_FROM ? headers : [], top, top + tall),
+    ...roomBeside(state, id, zoom >= HEADERS_FROM ? headers : [], top, top + tall, namedOver),
   };
 }
 

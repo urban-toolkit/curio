@@ -632,7 +632,8 @@ the farther out you zoom the less a node shows: its icon and its name stay last.
   can still brush, select in or pan, with their name above the card, or on its top
   edge when another node stands close above. A long name goes on over the free canvas
   beside the card.
-- **A note** shows its heading and its first lines.
+- **A note** shows its heading and its first lines. A small one shows its heading alone,
+  which goes on over the free canvas beside the card, as a chart's name does.
 - **A minimized node** shows its icon.
 - **A scenario's** name and its **Collapse** go under 25% zoom, where they are too small
   to read. Its frame stays.

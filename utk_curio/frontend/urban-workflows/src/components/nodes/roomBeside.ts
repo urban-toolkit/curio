@@ -38,20 +38,22 @@ export function eachOther(
 }
 
 /** Whether a name can stand over *node*: it draws a chart, a map or images. */
-function namedOver({ data }: Node): boolean {
+export function namedOver({ data }: Node): boolean {
   const category = tryGetNodeDescriptor(data?.nodeType)?.category;
   return !!category && NODE_CATEGORY_KEY[category] === "vis";
 }
 
 /** The canvas that is free beside the card of node *id*, between the heights
- *  *from* and *to*: up to the next node and the name that can stand over that
- *  one, and before the next of the scenarios' *headers*. */
+ *  *from* and *to*: up to the next node, or to the room for a name over that one
+ *  where *kept* keeps it, and before the next of the scenarios' *headers*. A name
+ *  right over another node's card would read as that node's. */
 export function roomBeside(
   state: ReactFlowState,
   id: string,
   headers: readonly Rect[],
   from: number,
   to: number,
+  kept: (node: Node) => boolean = () => true,
 ): Beside {
   const own = state.nodeInternals.get(id);
   const left = own?.positionAbsolute?.x ?? 0;
@@ -64,7 +66,7 @@ export function roomBeside(
   };
   eachOther(state, id, (node, at, right, bottom) => {
     edge = Math.max(edge, right - left);
-    endsBefore(at.x, namedOver(node) ? at.y - nameOver : at.y, bottom);
+    endsBefore(at.x, kept(node) ? at.y - nameOver : at.y, bottom);
   });
   headers.forEach(({ x, y, height }) => endsBefore(x, y, y + height));
   return { wide, card, edge };
