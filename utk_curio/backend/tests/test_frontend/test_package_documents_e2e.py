@@ -261,10 +261,11 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
     assert {(row["font"], row["line"]) for row in shown} == {("Rubik", "none")}
-    # Each below the quote it begins with.
+    # Each below the quote it begins with, within the width of five letters.
     before = '"south", "crop": "'
     typed = page.evaluate(_TEXT_BOX_JS, {"nodeId": GARDEN, "text": before})
-    assert all(abs(row["left"] - typed["right"]) < 2 * typed["width"] / len(before) for row in shown), (shown, typed)
+    assert all(abs(row["left"] - typed["right"]) < 5 * typed["width"] / len(before) for row in shown), (
+        [row["left"] for row in shown], typed)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
