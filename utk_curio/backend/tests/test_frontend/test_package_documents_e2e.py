@@ -198,6 +198,39 @@ def garden(app_frontend, current_server: str, page, uninstall_packages):  # noqa
         yield open_dataflow
 
 
+#: How a typed character reaches Monaco, and whether its line's tokens are at hand.
+_PROBE_JS = """({ nodeId, line }) => {""" + _EDITOR_JS + """
+  const model = editor.getModel(), view = editor._modelData && editor._modelData.view;
+  const tokens = model.tokenization, controller = view && view._viewController;
+  window.__typed = window.__typed || [];
+  if (controller && !controller.__probed) {
+    controller.__probed = true;
+    for (const name of ["type", "compositionType", "compositionStart", "compositionEnd"]) {
+      const own = controller[name].bind(controller);
+      controller[name] = (...a) => {
+        const at = editor.getPosition();
+        window.__typed.push({ name, a, at: [at.lineNumber, at.column], cheap: tokens.isCheapToTokenize(at.lineNumber), line: model.getLineContent(at.lineNumber) });
+        own(...a);
+        window.__typed.push({ after: model.getLineContent(at.lineNumber) });
+      };
+    }
+  }
+  return {
+    language: model.getLanguageId(), found: Boolean(controller), cheap: tokens.isCheapToTokenize(line), accurate: tokens.hasAccurateTokensForLine(line),
+    cheapLines: model.getLinesContent().map((_, index) => tokens.isCheapToTokenize(index + 1)), idle: typeof window.requestIdleCallback,
+  };
+}"""
+
+
+def _kept(name: str, value) -> None:
+    import os
+
+    folder = os.path.join(os.environ.get("CURIO_E2E_FAILURE_DIR", "ci-report/failures"), "pictures")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=1)
+
+
 def _type_at(page, node_id: str, after: str, keys: str) -> None:
     """Type *keys* right after the first *after* in the node's editor."""
     page.wait_for_function(_CARET_JS, arg={"nodeId": node_id, "after": after}, timeout=30000)
@@ -238,6 +271,20 @@ def _marked(page, node_id: str, *texts: str) -> list[dict]:
     raise AssertionError(f"{node_id}'s editor marks {marks}, not {list(texts)}")
 
 
+def _picture(page, name: str, node_id: str, right: int = 0, below: int = 0) -> None:
+    """A picture of a node and what is around it, drawn three times larger."""
+    import base64
+    import os
+
+    folder = os.path.join(os.environ.get("CURIO_E2E_FAILURE_DIR", "ci-report/failures"), "pictures")
+    os.makedirs(folder, exist_ok=True)
+    box = node_locator(page, node_id).bounding_box()
+    clip = {"x": box["x"] - 12, "y": box["y"] - 12, "width": box["width"] + 24 + right, "height": box["height"] + 24 + below, "scale": 4}
+    shot = page.context.new_cdp_session(page).send("Page.captureScreenshot", {"format": "png", "clip": clip})
+    with open(os.path.join(folder, f"{name}.png"), "wb") as handle:
+        handle.write(base64.b64decode(shot["data"]))
+
+
 def _output(page, node_id: str):
     return node_locator(page, node_id).locator("[data-curio-node-output]").first
 
@@ -255,9 +302,12 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
 
     # A quote typed where the crop goes: the crops, each with what it means.
     _wait_until_checked(page, GARDEN)
+    _kept("quote-before", {node: page.evaluate(_PROBE_JS, {"nodeId": node, "line": line}) for node, line in ((GARDEN, 6), (CHART, 6), (LENGTHS, 1))})
     _type_at(page, GARDEN, '"south", "crop": ', '"')
+    _kept("quote-typed", page.evaluate("window.__typed"))
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
+    _picture(page, "1-suggestions", GARDEN, right=160)
     assert {(row["font"], row["line"]) for row in shown} == {("Rubik", "none")}
     # Each below the quote it begins with.
     before = '"south", "crop": "'
@@ -272,7 +322,10 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     _marked(page, GARDEN)
 
     # Each node has the words of its own grammar, and a chart's editor none.
+    page.evaluate("() => new Promise((done) => { window.__idle = null; const since = performance.now(); requestIdleCallback((left) => { window.__idle = [performance.now() - since, left.timeRemaining()]; }); setTimeout(done, 3000); })")
+    _kept("quote-before-the-second", {"idle": page.evaluate("window.__idle"), **{node: page.evaluate(_PROBE_JS, {"nodeId": node, "line": line}) for node, line in ((SOWING, 3), (CHART, 6), (LENGTHS, 1))}})
     _type_at(page, SOWING, '"crops": [', '"')
+    _kept("quote-typed-in-the-second", page.evaluate("window.__typed"))
     _suggested(page, SOWING, ['"Carrots"', '"Peas"', '"Radishes"'])
     page.keyboard.press("Enter")
     page.wait_for_timeout(300)
@@ -288,11 +341,13 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     box = page.evaluate(_TEXT_BOX_JS, {"nodeId": GARDEN, "text": "Beens"})
     rest_pointer_on(page, box, "the wrong crop")
     tooltip_saying(page, "the wrong crop", [MEANT])
+    _picture(page, "2-a-wrong-word", GARDEN, right=200, below=40)
 
     # Run this node stops with the same words, and no line of Python.
     play_node(page, GARDEN)
     assert wait_for_node_settled(page, GARDEN) == "error"
     expect(_output(page, GARDEN)).to_contain_text(f"beds[1].crop: {MEANT}", timeout=30000)
+    _picture(page, "3-the-run-says-the-same", GARDEN)
     for word in ("Traceback", "checked", "import"):
         expect(_output(page, GARDEN)).not_to_contain_text(word)
 
@@ -330,6 +385,7 @@ def test_a_visitor_picks_another_season_on_the_dashboard(garden, app_frontend, c
         season = tile.get_by_role("combobox", name="Season", exact=True)
         visitor.waits_for("the node's Season on its tile", lambda: expect(season).to_be_enabled(timeout=10000))
         expect(tile.locator(".monaco-editor")).to_have_count(0)
+        _picture(visitor.page, "4-the-tile-on-the-dashboard", GARDEN, right=400)
         season.select_option("fall")
         visitor.waits_for("the table of the fall", lambda: _a_cell_reads(visitor.page, "fall"))
         visitor.waits_for_runs(1)
