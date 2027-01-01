@@ -742,14 +742,16 @@ def _with_its_grammar(
 ) -> TemplateManifest:
     """*template* with the function its documents are given to, when its
     grammar is one of its package's *grammars*. Such a node runs as a Python
-    code node does, so its template says so. A grammar that is neither Curio's
-    nor the package's is refused, but in a package with an interface of its
-    own (*draws*, its ``behaviorScript``), which may read it."""
+    code node does, so its template says so. In a package that brings
+    grammars, a name that is neither Curio's nor one of theirs is refused, but
+    where the package has an interface of its own (*draws*, its
+    ``behaviorScript``), which may read it. In one that brings none, nothing
+    reads the name."""
     if template.grammar_id is None or template.grammar_id in CURIOS_GRAMMARS:
         return template
     grammar = grammars.get(template.grammar_id)
     if grammar is None:
-        if draws:
+        if draws or not grammars:
             return template
         known = ", ".join((*CURIOS_GRAMMARS, *grammars))
         raise ManifestError(f"{where}.grammarId {template.grammar_id!r} is no grammar of Curio's and none of this "

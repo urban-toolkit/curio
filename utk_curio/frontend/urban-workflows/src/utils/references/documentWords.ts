@@ -17,8 +17,6 @@ export type Rules = Record<string, unknown>;
 /** The most choices a mistake names, and the longest value it quotes. */
 const MOST_CHOICES = 24;
 const MOST_QUOTED = 60;
-/** How far references among the rules are followed. */
-const MOST_REFERENCES = 40;
 
 const isRules = (value: unknown): value is Rules => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -107,27 +105,34 @@ function partOf(root: Rules, ref: unknown): unknown {
   return found;
 }
 
-/** Each of the rules in *rules*, a part of *root*, that a value has to fit: its
- * own, those it refers to, and those of its shapes. */
-function shapesOf(root: Rules, rules: unknown, left = MOST_REFERENCES): Rules[] {
-  if (!isRules(rules) || left === 0) return [];
-  const inner = [rules.allOf, rules.anyOf, rules.oneOf].flatMap((shapes) => (Array.isArray(shapes) ? shapes : []));
-  const more = [...inner, rules.then, rules.else, ...("$ref" in rules ? [partOf(root, rules.$ref)] : [])];
-  return [rules, ...more.flatMap((part) => shapesOf(root, part, left - 1))];
+/** Each of the rules in *parts*, parts of *root*, that a value has to fit, once:
+ * their own, those they refer to, and those of their shapes. */
+function shapesOf(root: Rules, parts: readonly unknown[]): Rules[] {
+  const found = new Set<Rules>();
+  const left = [...parts].reverse();
+  while (left.length > 0) {
+    const rules = left.pop();
+    if (!isRules(rules) || found.has(rules)) continue;
+    found.add(rules);
+    const inner = [rules.allOf, rules.anyOf, rules.oneOf].flatMap((shapes) => (Array.isArray(shapes) ? shapes : []));
+    const more = [...inner, rules.then, rules.else, ...("$ref" in rules ? [partOf(root, rules.$ref)] : [])];
+    left.push(...more.reverse());
+  }
+  return [...found];
 }
 
 /** The rules of the value *path* leads to in a document of *root*. */
 function rulesAt(root: Rules, path: readonly DocumentStep[]): Rules[] {
-  let here = shapesOf(root, root);
+  let here = shapesOf(root, [root]);
   for (const step of path) {
-    here = here.flatMap((rules) => {
+    here = shapesOf(root, here.map((rules) => {
       if (typeof step === "number") {
         const first = Array.isArray(rules.prefixItems) ? rules.prefixItems[step] : undefined;
-        return shapesOf(root, first ?? rules.items);
+        return first ?? rules.items;
       }
       const named = isRules(rules.properties) && Object.prototype.hasOwnProperty.call(rules.properties, step);
-      return shapesOf(root, named ? (rules.properties as Rules)[step] : rules.additionalProperties);
-    });
+      return named ? (rules.properties as Rules)[step] : rules.additionalProperties;
+    }));
   }
   return here;
 }

@@ -109,6 +109,12 @@ KEYWORDS = {
         {"anyOf": [{"type": "string"}, {"type": "object", "required": ["from", "to"]}]}, {"from": 1}, "x: 'to' is missing"),
     "allOf": ({"allOf": [{"minimum": 2}]}, 1, "x: 1 is below 2, the least it takes"),
     "then": ({"if": {"type": "string"}, "then": {"minLength": 3}}, "ab", "x: 'ab' is shorter than 3 characters"),
+    "a-name-with-no-place": ({"properties": {"size": {}, "beside": False}}, {"size": 1, "beside": 2}, "x.beside: it cannot be here"),
+    "no-name-of-a-text": ({"type": "object", "properties": {"b": False}}, "abc", "x: 'abc' is not an object"),
+    "a-shape-nothing-fits": ({"anyOf": [False, {"type": "object", "required": ["to"]}]}, {"from": 1}, "x: 'to' is missing"),
+    "no-shape-anything-fits": ({"oneOf": [False, False]}, 1, "x: it cannot be here"),
+    "a-pattern-of-javascripts-alone": (
+        {"pattern": r"^\p{L}+$"}, "a", r"the rules of this document hold a pattern that Python cannot read, '^\p{L}+$': bad escape \p"),
 }
 
 
@@ -134,6 +140,32 @@ def test_the_mistakes_come_in_the_documents_order_and_no_more_than_twenty():
     for ordered in (rules, dict(reversed(rules.items()))):
         assert problems_in({"sise": 1}, ordered) == [
             "the document: there is no 'sise' here. Did you mean size? It takes size", "the document: 'size' is missing"]
+
+
+def test_all_of_the_rules_hold_again_where_they_refer_to_themselves():
+    """A chip's table deep in a document is not asked either, whatever draft the file names."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.documents import problems_in
+
+    rules = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/garden.json", "type": "object",
+             "properties": {"plots": {"type": "array"}, "crop": {"enum": ["Maize"]}, "inner": {"$ref": "#"}}}
+    table = pd.DataFrame({"length": [6]})
+    assert problems_in({"plots": table, "inner": {"plots": table, "inner": {"crop": "Maiz", "plots": 1}}}, rules) == [
+        "inner.inner.crop: 'Maiz' is not one of its choices. Did you mean Maize? It takes Maize", "inner.inner.plots: 1 is not a list"]
+
+
+def test_nothing_is_fetched_for_the_rules(monkeypatch):
+    """An install refuses rules that lead outside their file, and the check asks no address either."""
+    import urllib.request
+
+    from utk_curio.sandbox.util.documents import problems_in
+
+    asked = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **_kw: asked.append(a) or pytest.fail("an address was asked"))
+    with pytest.raises(Exception, match="example.org"):
+        problems_in({"a": 1}, {"$ref": "https://example.org/plan.json"})
+    assert asked == []
 
 
 def test_what_a_chip_brought_that_is_no_json_is_not_asked():

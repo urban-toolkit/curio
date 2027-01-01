@@ -118,6 +118,9 @@ BROKEN = {
     "the-name-of-a-map": (_named("autk-grammar"), "grammars.autk-grammar is a grammar of Curio's", True),
     "a-name-with-capitals": (_named("GardenPlan"), "grammars.GardenPlan: a grammar's id must match", True),
     "a-list-of-grammars": (lambda raw: raw.update(grammars=["garden-plan"]), "grammars must be an object", True),
+    "nine-grammars": (
+        lambda raw: raw["grammars"].update({f"plan-{n}": raw["grammars"]["garden-plan"] for n in range(7)}),
+        "grammars holds 9 grammars: a package brings at most 8", True),
     "no-function": (lambda raw: raw["grammars"]["garden-plan"].pop("run"), "must hold schema, the file of its rules", True),
     "no-rules": (lambda raw: raw["grammars"]["garden-plan"].pop("schema"), "must hold schema, the file of its rules", True),
     "a-field-of-another-name": (_plan(title="Plan"), "and nothing else", True),
@@ -156,6 +159,19 @@ def test_a_grammar_that_the_packages_own_script_draws_is_left_to_it(tmp_path):
     assert manifest.templates[0].document_run is None
 
 
+@pytest.mark.parametrize("fields", [
+    {"editor": "grammar", "behavior": "vega", "grammarId": "vega"}, {"editor": "code", "grammarId": ""},
+], ids=["a-chart-by-another-name", "no-name-on-a-node-of-code"])
+def test_a_package_that_brings_no_grammar_keeps_the_name_it_gives_one(tmp_path, fields):
+    """Nothing reads it, and the package loads, as before a package could bring a grammar."""
+    def before(raw):
+        raw.pop("grammars")
+        raw["templates"] = [{**raw["templates"][0], **fields}]
+
+    (template,) = load_package_manifest(garden_plans.copied(tmp_path, change=before)).templates
+    assert (template.grammar_id, template.document_run) == (fields["grammarId"], None)
+
+
 # --- The files behind the grammars ---------------------------------------------------------
 
 
@@ -173,17 +189,30 @@ def _nested(depth: int) -> dict:
     return {"items": _nested(depth - 1)} if depth else {}
 
 
+def _chain(count: int, name: str = "r") -> dict:
+    """*count* references, each to the next, and what the last one leads to."""
+    return {**{f"{name}{n}": {"$ref": f"#/$defs/{name}{n + 1}"} for n in range(count)}, f"{name}{count}": {"type": "string"}}
+
+
+def _numbered(number: str) -> dict:
+    """The rules' file with *number* written for a bound, as JSON's own writer would not."""
+    return {garden_plans.RULES_FILE: json.dumps(garden_plans.rules()).replace('"spacing": {', f'"spacing": {{"exclusiveMaximum": {number}, ')}
+
+
 #: Each way the files do not hold the grammars: what changes in the test
 #: package, and what the refusal says after naming the grammar.
 FILES = {
     "no-file": ({"files": {garden_plans.RULES_FILE: None}}, "garden-plan: grammars/garden-plan.schema.json is missing"),
     "no-json": ({"files": {garden_plans.RULES_FILE: "{,}"}}, "garden-plan.schema.json is no JSON: Expecting property name"),
     "a-list": ({"files": {garden_plans.RULES_FILE: "[]"}}, "the rules must be an object, a JSON Schema"),
+    "a-number-without-an-end": ({"files": _numbered("Infinity")}, "is no JSON: Infinity is no number that JSON can hold"),
+    "a-number-too-large-to-hold": ({"files": _numbered("1e999")}, "is no JSON: 1e999 is no number that JSON can hold"),
     "too-large": ({"change_rules": lambda rules: rules.update({"$comment": "x" * (256 * 1024)})}, "is larger than 256 KB"),
     "nested-too-deep": ({"change_rules": _with(deep=_nested(41))}, "is nested more than 40 deep"),
     "a-keyword-one-reader-lacks": ({"change_rules": _crop(enums=["Beans"])},
                                    "$defs.bed.properties.crop.enums is no keyword that both the editor and the check read"),
     "a-keyword-of-the-whole-file": ({"change_rules": _crop(**{"$id": "x"})}, "$defs.bed.properties.crop.$id is no keyword"),
+    "a-name-of-the-file-that-is-no-text": ({"change_rules": lambda rules: rules.update({"$id": 5})}, "$id must be a text"),
     "a-type-that-is-none": ({"change_rules": _crop(type="text")},
                             "crop.type must be one or several of string, number, integer, boolean, array, object, null"),
     "a-choice-of-nothing": ({"change_rules": _crop(enum=[], enumDescriptions=[])}, "crop.enum must be a list of the values"),
@@ -202,7 +231,14 @@ FILES = {
     "a-reference-to-another-site": ({"change_rules": _with(shape={"$ref": "https://example.org/plan.json"})},
                                     "$defs.shape.$ref must lead to a part of the same file"),
     "a-reference-to-nothing": ({"change_rules": _with(shape={"$ref": "#/$defs/plot"})},
-                               "$defs.shape.$ref: there is no #/$defs/plot in the file"),
+                               "$defs.shape.$ref: there are no rules at #/$defs/plot in the file"),
+    "a-reference-to-what-is-no-rule": (
+        {"change_rules": _with(shape={"$ref": "#/$defs/far/default"}, far={"default": {"$ref": "https://example.org/plan.json"}})},
+        "$defs.shape.$ref: there are no rules at #/$defs/far/default in the file"),
+    "41-references-one-after-the-other": ({"change_rules": _with(**_chain(41))},
+                                          "$defs.r0.$ref leads through more than 40 references, one after the other"),
+    "41-references-from-their-end": ({"change_rules": _with(**dict(reversed(_chain(41).items())))},
+                                     "leads through more than 40 references, one after the other"),
     "a-reference-in-a-circle": ({"change_rules": _with(a={"$ref": "#/$defs/b"}, b={"$ref": "#/$defs/a"})},
                                 "$defs.a.$ref: #/$defs/b leads back to itself"),
     "a-keyword-on-both-sides-of-a-reference": (
@@ -301,6 +337,19 @@ def test_rules_in_every_keyword_are_taken_and_a_bed_may_hold_beds(tmp_path):
 
     assert rules_problem(every) is None
     assert keywords(every) == set(KEYWORDS)
+
+
+def test_each_reference_is_looked_up_once_however_they_follow_one_another(monkeypatch):
+    """An install, every page and every run of such a node read the shape of
+    the rules, so a file made to take long takes no longer than its size."""
+    from utk_curio.backend.app.packages.domain import grammars
+
+    rules = {"$defs": {name: part for n in range(150) for name, part in _chain(39, f"way{n}-").items()}}
+    looked_up = []
+    real = grammars._part
+    monkeypatch.setattr(grammars, "_part", lambda root, ref: looked_up.append(ref) or real(root, ref))
+    assert grammars.rules_problem(rules) is None
+    assert len(looked_up) == len(set(looked_up)) == 150 * 39
 
 
 def test_nobody_on_the_server_tries_a_pattern_of_the_rules(tmp_path, monkeypatch):
@@ -429,9 +478,13 @@ def test_a_package_that_brings_no_grammar_lists_none(installed):
     assert [row["dirName"] for row in installed_package_payloads("guest") if "grammars" in row] == [garden_plans.GARDEN_PLANS]
 
 
-def test_a_run_gets_the_rules_of_its_nodes_document_and_no_other(installed):
+def test_a_run_gets_the_rules_of_its_nodes_document_and_no_other(installed, monkeypatch):
+    """And it reads them beside the account's other runs: never alone in its store."""
+    from utk_curio.backend.app.packages.application import python_modules
     from utk_curio.backend.app.packages.application.python_modules import document_rules_for_node
 
+    shared, real = [], python_modules.package_seed_lock
+    monkeypatch.setattr(python_modules, "package_seed_lock", lambda key, **how: shared.append(how.get("shared")) or real(key, **how))
     assert document_rules_for_node("guest", f"{garden_plans.PLAN}@1") == garden_plans.rules()
     assert document_rules_for_node("guest", garden_plans.SOWING)["title"] != garden_plans.rules()["title"]
     for other in ("curio.builtin/python-computation", "curio.builtin/vis-vega", "nobody.here/node", None):
@@ -439,6 +492,7 @@ def test_a_run_gets_the_rules_of_its_nodes_document_and_no_other(installed):
     # Every document fits rules that can be read no more: the function still says what it cannot take.
     (installed / garden_plans.RULES_FILE).unlink()
     assert document_rules_for_node("guest", garden_plans.PLAN) == {}
+    assert shared and all(shared)
 
 
 def test_above_the_document_stands_the_one_function_that_takes_it(installed):
