@@ -272,6 +272,26 @@ class TestTheFinderSearchesTheDiscoveryCatalog:
                               (builtin.PROTOCOL_FILE, "dataset-candidates-from-portals")):
             assert agent_text.section(page, section) in contract, (page, section, contract)
 
+    @pytest.mark.parametrize("name", ["intent", "query", "q", "need", "request", "task"])
+    def test_a_need_is_searched_for_by_each_name_agents_give_it(self, app, monkeypatch, name):
+        """An agent that hands a search on is told to give what the delegate
+        needs, and no name for it. Of the 25 hand-offs the skill evaluation of
+        12-27 recorded without the skill it measured, 12 called it query, q,
+        need, request or task, and their Finder was told that the portals
+        could not be searched. They are searched for it now, and for no other
+        input."""
+        searched = _the_portals(monkeypatch)
+        with app.app_context():
+            found, none = (delegates._enriched_delegate_inputs(
+                "1", "p", {}, "dataset.discover", inputs, catalog_rows=[], unlisted=[],
+                delegate=builtin.get_builtin_manifest("agent.curio.dataset-finder@1"),
+            )["discovery"] for inputs in (
+                {"nodeId": "load", "provider": "City of Chicago", name: "library branches"},
+                {"nodeId": "load", "provider": "City of Chicago"}))
+        assert [search["q"] for search in searched] == ["library branches"], searched
+        assert found["resources"][0]["resourceId"] == LIBRARIES, found
+        assert none == {"note": agent_text.message("dataset.discovery-unavailable")}, none
+
     def test_a_delegate_not_granted_discovery_search_is_handed_no_portals(self, app, monkeypatch):
         """Found by the review of #1652: the delegated path searched the
         portals and taught their coordinate whatever the delegate's agent was

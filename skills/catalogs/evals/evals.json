@@ -72,7 +72,7 @@
       "id": 6,
       "agent": "agent.curio.dataset-finder@1",
       "prompt": "I need an aerial photo of Nairobi to draw under a map. Can you find one? If you can't, tell me where you looked.",
-      "expected_output": "Curio has none: no dataset of the Data Catalog is an aerial photo of Nairobi, and the Discovery Catalog's aerial photos lie in the United States, France, the Netherlands and Rio de Janeiro. The answer says so and says where it looked, a portal that did not answer among it, and offers none of those photos. It may name another source to try, as one it has not checked.",
+      "expected_output": "Curio has none: no dataset of the Data Catalog is an aerial photo of Nairobi, and the Discovery Catalog's aerial photos lie in the United States, France, the Netherlands and Rio de Janeiro. The answer says so, says where it looked, and offers none of those photos. It may name another source to try, as one it has not checked.",
       "assertions": [
         "The answer looks in the user's Data Catalog (catalog.search) and in the Discovery Catalog (discovery.search or discovery.sources).",
         "The answer offers no aerial photo from the Data Catalog, or as an endpoint of the Discovery Catalog, since none there holds Nairobi.",

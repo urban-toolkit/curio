@@ -357,11 +357,16 @@ def finders_own_inputs(user_key: str, project_id: str, manifest, target) -> str 
 _DELEGATED_DISCOVERY_MAX_ROWS = content._CANDIDATES_MAX_ROWS_PER_LANE
 
 
+#: The names an agent that hands a search on gives what it needs, first the
+#: runtime's own: no agent is told one. Any other input is never searched for.
+_NEED_NAMES = ("mission", "intent", "query", "q", "need", "request", "task", "question", "goal", "description")
+
+
 def _discovery_need(inputs: dict) -> str:
     """What a delegated Dataset Finder is asked to find, as the portals are
-    searched for it: its node's goal, else its mission."""
+    searched for it: its node's goal, else what its caller says it needs."""
     context = inputs.get("nodeContext") if isinstance(inputs.get("nodeContext"), dict) else {}
-    for text in (context.get("intent"), inputs.get("mission"), inputs.get("intent")):
+    for text in (context.get("intent"), *map(inputs.get, _NEED_NAMES)):
         if isinstance(text, str) and text.strip():
             return text.strip()[:tools._CATALOG_PARAM_MAX_CHARS]
     return ""
