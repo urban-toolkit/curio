@@ -33,11 +33,20 @@ name: Skill evaluations
 # runner itself, with the packages and the built page of main's newest image.
 # Its report, curio-skill-evals-visual-report.html, and its numbers stay apart:
 # neither set is ever compared with the other's run.
+#
+# Four more measure whole builds: a model gets a request of
+# docs/examples/prompts as a person would type it, and the Dataflow Builder
+# plans the dataflow, writes each node's code, runs it and corrects it; then
+# the whole dataflow runs again and opens in Chrome. The job `builds` runs
+# them, on one of arcade's GPU runners, on a Curio started in its container as
+# a hosted one is, with every node's code under its account's own system
+# account: only the driver and Chrome are on the runner. Its report is
+# curio-builds-report.html.
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'auto (what the branch changes against main), smoke (every skill''s first test case once), core (every skill''s test cases), full (every skill''s trigger queries and test cases), graders (each model grades the grader truth''s prepared answers), or skill names, comma-separated. Of the visual set: visual (every test case, 3 runs both ways), visual-smoke (every test case once), visual-blind (every test case that asks for a picture, of a model sent none), visual-capture (a picture of every view, no model asked)'
+        description: 'auto (what the branch changes against main), smoke (every skill''s first test case once), core (every skill''s test cases), full (every skill''s trigger queries and test cases), graders (each model grades the grader truth''s prepared answers), or skill names, comma-separated. Of the visual set: visual (every test case, 3 runs both ways), visual-smoke (every test case once), visual-blind (every test case that asks for a picture, of a model sent none), visual-capture (a picture of every view, no model asked). Of whole builds: builds (every request that needs no GPU and no open web, once), builds-smoke (five of them), builds:<name>,<name> (those named), builds-capture (the dataflows Curio ships for them, run and drawn, no model asked)'
         type: string
         default: auto
       models:
@@ -49,7 +58,7 @@ on:
         type: string
         default: ''
       jobs:
-        description: 'How many workers each model runs, a number or a JSON object of a number per model; empty for the repository variable CURIO_EVAL_JOBS, or 2 for the visual set when that is not set'
+        description: 'How many workers each model runs, a number or a JSON object of a number per model; empty for the repository variable CURIO_EVAL_JOBS, or 2 for the visual set when that is not set, and always 2 for whole builds'
         type: string
         default: ''
 
@@ -58,7 +67,7 @@ permissions:
 
 jobs:
   evaluate:
-    if: ${{ !contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope) }}
+    if: ${{ !contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope) && !startsWith(inputs.scope, 'builds') }}
     runs-on: [self-hosted, arcade, skill-evals]
     # A full run of five models took 571 minutes on 11-17, the slowest
     # model's (Qwen's), most of the 700 the evaluation step had then. A step
@@ -440,6 +449,158 @@ jobs:
       - *results
       - *numbers
       - *tables
+
+      - uses: ./.github/actions/stop-stack
+        if: always()
+        with:
+          project: ${{ env.PROJECT }}
+
+  # Whole builds. Agents write code that runs here, so nothing of it runs on
+  # the runner: Curio is in its container, started as a hosted one is
+  # (docker-compose.ci-builds.yml), and the key is in a file only its backend
+  # reads. The driver and Chrome, whose maps draw on the GPU, are on the
+  # runner. Only the step that probes the models and writes that file, and the
+  # one that scans what is kept, hold the key, and neither does when no model
+  # is asked. It takes the first job's own steps where the two do the same.
+  builds:
+    if: ${{ startsWith(inputs.scope, 'builds') }}
+    runs-on: [self-hosted, arcade, gpu]
+    timeout-minutes: 1020
+    concurrency:
+      group: skill-evals-builds
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PROJECT: curio-ci-evals-builds
+      ARTIFACTS: skill-evals-builds
+      PAGE: curio-builds-report.html
+      COMPOSE_FILE: docker/docker-compose.yml:docker/docker-compose.ci-builds.yml
+      # Ports of this job's own: no other stack of CI or of the deploy takes them.
+      CURIO_E2E_BACKEND_PORT: "5062"
+      CURIO_E2E_FRONTEND_PORT: "8140"
+      CURIO_E2E_BACKEND_URL: "http://localhost:5062"
+      CURIO_WEBGPU_BACKEND: hardware
+    steps:
+      - *reclaim
+
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - *mask
+      - *scope
+      - *written
+
+      # A scope that asks for no build ends the job here. The file goes in the
+      # folder the runner empties as each job starts and ends.
+      - name: 🗂️ Where the models' endpoint goes
+        if: steps.scope.outputs.skill_evals != ''
+        shell: bash
+        run: |
+          grep -q '"set":"builds"' skill-evals/scope.json \
+            || { echo "::error::this scope asks for no builds: $(cat skill-evals/scope.json)"; exit 1; }
+          echo "CURIO_LLM_ENDPOINT_FILE=$RUNNER_TEMP/curio-llm-endpoint" >> "$GITHUB_ENV"
+
+      - *login
+      - *image
+
+      # The image's packages on the runner, for the driver; stop-stack lets them go.
+      - name: 🐍 The image's Python
+        if: steps.scope.outputs.skill_evals != ''
+        uses: ./.github/actions/image-env
+        with:
+          image: ${{ env.PROJECT }}-curio
+
+      # Each model answers one short request, or builds nothing. Those that
+      # answered go into the file the stack gets as a secret.
+      - name: 🔑 Probe the models and write their endpoint's file
+        if: steps.scope.outputs.asks == 'models'
+        env:
+          CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
+          CURIO_EVAL_API_KEY: ${{ secrets.CURIO_EVAL_API_KEY }}
+          CURIO_EVAL_MODELS: ${{ inputs.models || vars.CURIO_EVAL_MODELS }}
+        shell: bash
+        run: |
+          python scripts/ci_skill_evals.py endpoint --out skill-evals --to "$CURIO_LLM_ENDPOINT_FILE"
+          echo "CURIO_BUILDS_MODELS=--llm-endpoint-file /run/secrets/curio_llm_endpoint" >> "$GITHUB_ENV"
+
+      - name: 📄 A stand-in for that file, when no model is asked
+        if: steps.scope.outputs.skill_evals != '' && steps.scope.outputs.asks != 'models'
+        shell: bash
+        run: |
+          umask 077
+          echo "planted in the place of the models' endpoint, not a secret" > "$CURIO_LLM_ENDPOINT_FILE"
+
+      # Main's image, with this checkout's code over it before the stack starts.
+      - uses: ./.github/actions/start-stack
+        if: steps.scope.outputs.skill_evals != ''
+        with:
+          image: ghcr.io/${{ github.repository }}-ci:${{ steps.image.outputs.sha }}
+          project: ${{ env.PROJECT }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          timeout: "420"
+          seed: >-
+            docker build --quiet -f docker/Dockerfile.builds -t "$PROJECT-curio"
+            --build-arg "MAIN=ghcr.io/${{ github.repository }}-ci:${{ steps.image.outputs.sha }}" .
+
+      # The boundary suite's own test of it, before any agent writes any code,
+      # and of the answers the image closes: a dataflow Curio ships, its guide,
+      # its request and what builds one. It asks the backend alone; the
+      # sandbox, whose variable lets the suite run at all, is not published.
+      - name: 🔒 Node code cannot read the models' endpoint, or an answer
+        if: steps.scope.outputs.skill_evals != ''
+        env:
+          CURIO_LIVE_SANDBOX_URL: not-published
+          CURIO_LIVE_CLOSED: "/app/docs/examples/11-autark-pbf-loading.json:/app/docs/examples/11-autark-pbf-loading.md:/app/docs/examples/dataflows/widget.json:/app/docs/examples/prompts/11-autark-pbf-loading.prompt.json:/app/scripts/build_example_shape_classifier.py"
+        run: python -m pytest utk_curio/sandbox/tests/live/test_exec_user_llm_endpoint.py -v -ra
+
+      # As the job above: a Chrome that draws on the CPU draws other maps, slowly.
+      - name: 🎮 Chrome draws on this runner's GPU
+        if: steps.scope.outputs.skill_evals != ''
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python utk_curio/tools/skill_eval_tab.py --page "http://localhost:$CURIO_E2E_FRONTEND_PORT"
+
+      - name: 🧪 Build every dataflow with every model
+        if: steps.scope.outputs.skill_evals != ''
+        timeout-minutes: 960
+        env:
+          TMPDIR: ${{ runner.temp }}
+          CURIO_EVAL_JOBS: ${{ inputs.jobs }}
+        run: >-
+          python scripts/ci_skill_evals.py build --scope skill-evals/scope.json --out skill-evals
+          --backend "$CURIO_E2E_BACKEND_URL" --page "http://localhost:$CURIO_E2E_FRONTEND_PORT"
+
+      # Whatever the builds came to, and before anything is uploaded.
+      - name: 📋 Report what was built, and scan what is kept
+        if: always() && steps.scope.outputs.skill_evals != ''
+        env:
+          CURIO_EVAL_BASE_URL: ${{ steps.scope.outputs.asks == 'models' && secrets.CURIO_EVAL_BASE_URL || '' }}
+          CURIO_EVAL_API_KEY: ${{ steps.scope.outputs.asks == 'models' && secrets.CURIO_EVAL_API_KEY || '' }}
+          CURIO_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python scripts/ci_skill_evals.py builds-report --scope skill-evals/scope.json --out skill-evals
+          --project "$PROJECT"
+
+      - *page
+      - *results
+
+      - name: 📤 Upload Curio's own logs
+        if: always() && steps.scope.outputs.skill_evals != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.ARTIFACTS }}-logs
+          path: skill-evals/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - *tables
+
+      - name: 🧹 Remove the models' endpoint
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/curio-llm-endpoint"
 
       - uses: ./.github/actions/stop-stack
         if: always()

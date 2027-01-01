@@ -23,7 +23,13 @@ What comes out is an **evaluation report**, not a gate: ``report.json`` carries
 Curio passes or fails because of these numbers, and the first thing to do with a
 low score is read the transcript the report kept. Without ``--out``, the
 reports go to ``eval/`` in Curio's state directory: ``.curio/`` in the folder
-the tool runs from, or ``CURIO_STATE_DIR``.
+the tool runs from, or ``CURIO_STATE_DIR``. Each fixture's own
+``build.json`` is written in a folder beside them as it ends.
+
+With ``--page`` the built dataflow is opened in Chrome, and ``build.json`` says
+whether it **works**: every node that runs finished and every chart, map and
+Simple View drew something (``evaluation/builds.py``). ``--shipped`` does the
+same to the dataflow Curio ships for each fixture, and asks no model.
 
 ``run`` never reads a provider key. Which model answers is whatever the
 evaluation account saved in API Settings; the report records the provider type,
@@ -39,8 +45,10 @@ one.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
+import threading
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +100,7 @@ def template_index() -> dict:
                 behavior=template.get("behavior"),
                 backend_handler=template.get("backendHandler"),
                 loads_dataset=bool(template.get("loadsDataset")),
+                view=bool(template.get("view")),
             )
     return index
 
@@ -174,18 +183,89 @@ def _switch_to_model(client, model: str, tag: str) -> tuple[str | None, str | No
     return previous, created["id"]
 
 
+def _signs_up(base_url: str, model: str):
+    """What signs in a new account for each fixture, whose agents all answer
+    with *model*, one of this Curio's own, or with its default when it is empty."""
+    def account():
+        client = live_mod.new_account(base_url)
+        if model:
+            pick = _curio_pick(client.json("/api/agents/llm"), model)
+            if pick is None:
+                raise live_mod.LiveEvalRefused(f"no endpoint of this Curio lists the model {model!r}")
+            # The Builder's, and the default of every agent it hands work to.
+            client.json("/api/agents/llm/assignments", method="PUT", payload={_BUILDER: pick})
+            client.json("/api/agents/llm/default", method="PUT", payload={"configId": pick})
+        return client
+
+    return account
+
+
+def _folder(out: Path, record) -> Path:
+    """Where what came of *record*'s fixture is kept: ``build.json`` and the picture of its page."""
+    folder = out / (record.fixture_id if record.attempt == 1 else f"{record.fixture_id}-{record.attempt}")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _keeper(out: Path):
+    """What writes each fixture under *out* as it ends, and says how it ended."""
+    def kept(record) -> None:
+        (_folder(out, record) / "build.json").write_text(
+            json.dumps(record.as_dict(), indent=2) + "\n", encoding="utf-8")
+        said = {True: "works", False: "does not work", None: "could not be judged"}[record.works]
+        print(f"{record.fixture_id}: {said} ({record.latency_ms // 1000} s)", flush=True)
+        for problem in record.problems:
+            first = str(problem["error"]).strip().splitlines()[-1][:300]
+            print(f"  {problem['part']}, {problem.get('name') or 'the dataflow'}: {first}", flush=True)
+        if record.error or record.fault:
+            print(f"  {record.error or record.fault}", flush=True)
+
+    return kept
+
+
+def _looker(tab, out: Path):
+    """What opens a dataflow in *tab*, one at a time, presses its Run all and
+    keeps the page under *out* (``live.LiveRun.look``). A tab that does not come
+    to that is tried once more, in a new browser."""
+    from utk_curio.tools.skill_eval_tab import Fault
+
+    one_at_a_time = threading.Lock()
+
+    def look(record, project_id: str, token: str, names, ended) -> dict:
+        with one_at_a_time:
+            for _ in range(2):
+                found: dict = {}
+                try:
+                    tab.open(project_id, token, names, ())
+                    found["shown"] = tab.run_all()
+                    found["run"] = ended()
+                except Fault as fault:
+                    found = {"fault": str(fault)}
+                finally:
+                    found["said"] = tab.picture(_folder(out, record) / "page.png", whole=True)
+                    with contextlib.suppress(Fault):  # one that does not close is ended
+                        tab.close(browser="fault" in found)
+                if "fault" not in found:
+                    break
+            return found
+
+    return look
+
+
 def cmd_run(args) -> int:
     try:
-        live_mod.require_opt_in()
+        if not args.shipped:
+            live_mod.require_opt_in()
     except live_mod.LiveEvalRefused as refusal:
         # A refusal is an answer, not a crash: an operator who forgot the flag
         # should read one sentence, not a traceback.
         print(f"refused: {refusal}", file=sys.stderr)
         return 3
-    if not args.token:
+    if not args.token and not args.sign_up:
         print(
             "a token for the evaluation account is required (--token, or "
-            "CURIO_EVAL_TOKEN); run never reads a provider key",
+            "CURIO_EVAL_TOKEN), or --sign-up for a new account; run never "
+            "reads a provider key",
             file=sys.stderr,
         )
         return 2
@@ -203,7 +283,13 @@ def cmd_run(args) -> int:
         price = (float(parts[0]), float(parts[1]))
 
     report = RunReport(run_id=new_run_id(), mode="live", price_per_mtoken=price)
-    client = live_mod.HttpClient(base_url=args.backend_url, token=args.token)
+    client = live_mod.HttpClient(base_url=args.backend_url, token=args.token or "")
+    tab = None
+    if args.page:
+        from utk_curio.tools import skill_eval_tab
+
+        tab = skill_eval_tab.Tab(args.page.rstrip("/"), args.backend_url.rstrip("/"))
+    folder = Path(args.out) / report.run_id
     run = live_mod.LiveRun(
         client=client,
         templates=template_index(),
@@ -211,12 +297,17 @@ def cmd_run(args) -> int:
         attempts_per_fixture=max(1, args.attempts),
         include_external=args.include_external,
         tiers=tiers,
+        jobs=args.jobs,
+        shipped=args.shipped,
+        account=_signs_up(args.backend_url, "" if args.shipped else args.model) if args.sign_up else None,
+        look=_looker(tab, folder) if tab else None,
+        kept=_keeper(folder),
     )
     previous_choice = None
     temporary_id = None
     switched = False
     try:
-        if args.model:
+        if args.model and not args.sign_up and not args.shipped:
             previous_choice, temporary_id = _switch_to_model(client, args.model, report.run_id)
             switched = True
             report.notes.append(
@@ -229,6 +320,9 @@ def cmd_run(args) -> int:
         print(f"refused: {refusal}", file=sys.stderr)
         return 3
     finally:
+        if tab:
+            with contextlib.suppress(skill_eval_tab.Fault):
+                tab.close(browser=True)
         if switched:
             try:
                 client.json(
@@ -246,6 +340,10 @@ def cmd_run(args) -> int:
                     file=sys.stderr,
                 )
 
+    print(f"{sum(record.works is True for record in report.attempts)} of {len(report.attempts)} work, kept in {folder}")
+    if args.shipped:
+        # Nothing was built, so there is nothing to score.
+        return 0
     json_path, markdown_path = report.write(Path(args.out))
     print(markdown_path.read_text(encoding="utf-8"))
     print(f"\nwrote {json_path}\nwrote {markdown_path}")
@@ -289,6 +387,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--token", default=None,
                      help="bearer token for the evaluation account "
                           "(or CURIO_EVAL_TOKEN)")
+    run.add_argument("--sign-up", action="store_true",
+                     help="build each fixture in a new account of its own, in place of --token's")
+    run.add_argument("--page", default="",
+                     help="the address of the running Curio's page, to open each dataflow in Chrome there, press "
+                          "its Run all and say whether it works (needs Chrome, Playwright and a GPU)")
+    run.add_argument("--shipped", action="store_true",
+                     help="run and open the dataflow Curio ships for each fixture, with no model asked")
+    run.add_argument("--jobs", type=int, default=2, help="how many fixtures to build at once (default: 2)")
     run.add_argument("--tier", default="T0,T1")
     run.add_argument("--only", default="", help="comma-separated fixture ids")
     run.add_argument("--attempts", type=int, default=1)

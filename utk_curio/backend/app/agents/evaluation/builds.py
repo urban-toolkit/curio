@@ -1,0 +1,146 @@
+"""Whether a build works: what its run and its page say went wrong.
+
+A *build* is the dataflow a model made of one request of
+``docs/examples/prompts`` on a live Curio (``live.LiveRun``). It **works** when
+every node that runs finished without an error and every chart, map and Simple
+View drew something. Both are read from what Curio says, the steps of a run and
+what each node shows in a browser once the page's Run all ended
+(``utk_curio/tools/skill_eval_tab.py``), never from pixels. The dataflow Curio
+ships for the request says one thing here: whether a build of it should draw at
+all. How close the two are is the score's (``attempt.py``), and no part of this.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from utk_curio.backend.app.agents.evaluation.canonical import TemplateFacts, TemplateIndex
+from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
+from utk_curio.backend.app.packages.service import canonical_template_id
+
+#: What a build is judged by, in the order it comes: its agents made a whole
+#: dataflow, every node that runs finished, and every view drew something.
+BUILT, RAN, DREW = PARTS = ("built", "ran", "drew")
+#: The statuses of a run's step that did what it had to: it ran, or it passes its input on.
+_FINISHED = ("ok", "forwarded")
+
+
+def nodes_of(spec: Mapping) -> list:
+    """The nodes of a dataflow as its file or a project holds it."""
+    inner = spec.get("dataflow")
+    return [node for node in (inner if isinstance(inner, Mapping) else spec).get("nodes") or [] if isinstance(node, Mapping)]
+
+
+def _facts(node: Mapping, templates: TemplateIndex) -> TemplateFacts | None:
+    return templates.get(canonical_template_id(node.get("type")))
+
+
+def _draws(node: Mapping, templates: TemplateIndex) -> bool:
+    facts = _facts(node, templates)
+    return facts is not None and facts.draws
+
+
+def _unfinished(step: Mapping) -> str | None:
+    """Why *step* of a run did not finish; None when it did."""
+    if step["status"] in _FINISHED:
+        return None
+    if step["status"] == "error":
+        return (step.get("stderrTail") or "it failed and gave no reason").strip()
+    return step.get("skipReason") or f"it never finished: the run left it {step['status']}"
+
+
+def _undrawn(state: Mapping | None) -> str | None:
+    """Why a chart, a map or a Simple View whose node a page shows as *state*
+    drew nothing; None when it drew. A node that draws says so (``success``),
+    and one with nothing to show also says what it waits for (``empty``)."""
+    if state is None:
+        return "it is not on the page"
+    output = state.get("output") or {}
+    if output.get("code") == "error":
+        return output.get("content") or "it failed and gave no reason"
+    if state.get("empty"):
+        return f"it shows nothing: {state['empty']}"
+    return None if output.get("code") == "success" else "it drew nothing"
+
+
+def problems(spec: Mapping, *, example: Mapping, templates: TemplateIndex, run: Mapping | None,
+             shown: Mapping | None) -> list:
+    """Everything that keeps the dataflow *spec* from working, each with its
+    ``part`` (:data:`PARTS`), its ``error`` and, when it is a node's, the
+    ``node`` and its ``name``.
+
+    *run* is the last run of all of it, with its steps (``GET /api/runs/<id>``),
+    or the ``error`` of one that could not start, and *shown* each node's state
+    in a browser, by its id (``Tab.run_all``); None for a dataflow that was not
+    opened in one, of which nothing is said of what it drew. *example* is the
+    dataflow Curio ships for the request.
+    """
+    nodes, found = nodes_of(spec), []
+    steps = {step["nodeId"]: step for step in (run or {}).get("steps") or []}
+
+    def add(part: str, error: str, node: Mapping | None = None) -> None:
+        entry = {"part": part, "error": error}
+        if node is not None:
+            entry |= {"node": node["id"], "name": name_of(node, steps)}
+        found.append(entry)
+
+    if not nodes:
+        add(BUILT, "the dataflow has no node")
+        return found
+    views = sum(_draws(node, templates) for node in nodes_of(example))
+    if views and not any(_draws(node, templates) for node in nodes):
+        add(BUILT, f"it has no chart, map or Simple View, and the dataflow Curio ships has {views}")
+    for node in nodes:
+        facts = _facts(node, templates)
+        if facts and (facts.has_code or facts.has_grammar) and is_unwritten(node.get("content")):
+            add(BUILT, "nobody wrote what it holds", node)
+
+    for node in nodes if steps else ():
+        step = steps.get(node["id"])
+        error = _unfinished(step) if step else "the run has no step of it"
+        state = (shown or {}).get(node["id"]) or {}
+        # A node a run only passes through, such as a Data Pool, can still fail on the page.
+        if not error and not _draws(node, templates) and (state.get("output") or {}).get("code") == "error":
+            error = state["output"].get("content") or "it failed and gave no reason"
+        if error:
+            add(RAN, error, node)
+    told = (run or {}).get("error")
+    if not steps or (told and not any(one["part"] == RAN for one in found)):
+        add(RAN, told or "it did not run")
+
+    for node in nodes if shown is not None else ():
+        error = _undrawn(shown.get(node["id"])) if _draws(node, templates) else None
+        if error:
+            add(DREW, error, node)
+    return found
+
+
+def name_of(node: Mapping, steps: Mapping) -> str:
+    """What the run calls *node*, or its id when the run has no step of it."""
+    return (steps.get(node["id"]) or {}).get("label") or str(node["id"])
+
+
+def states_of(spec: Mapping, *, run: Mapping | None, shown: Mapping | None) -> list:
+    """How each node of *spec* ended, in its order: its name and type, its
+    step's ``role``, ``status``, time and error in *run*, and how the page
+    shows it (*shown*): the outcome of its last draw or run, what it failed
+    with, and what it says when it shows nothing."""
+    steps, found = {step["nodeId"]: step for step in (run or {}).get("steps") or []}, []
+    for node in nodes_of(spec):
+        step, state = steps.get(node["id"]) or {}, (shown or {}).get(node["id"])
+        output = (state or {}).get("output") or {}
+        found.append({
+            "node": node["id"], "name": name_of(node, steps), "type": node.get("type"),
+            **{key: step.get(key) for key in ("role", "status", "durationMs", "stderrTail", "skipReason") if step.get(key)},
+            **({} if state is None else {"page": {
+                "code": output.get("code"), "error": output.get("content"), "empty": state.get("empty")}}),
+        })
+    return found
+
+
+def parts_done(found: Iterable, *, ran: bool, looked: bool) -> dict:
+    """Whether each of :data:`PARTS` came out, from the :func:`problems`
+    *found*: None for a dataflow nobody *ran*, and, for what it drew, for one
+    no browser opened (*looked*)."""
+    wrong, known = {one["part"] for one in found}, {BUILT: ran, RAN: ran, DREW: looked}
+    return {part: part not in wrong if known[part] else None for part in PARTS}

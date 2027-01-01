@@ -3,7 +3,10 @@
 Talks to a RUNNING Curio over HTTP, as a browser does: create a project,
 install and attach the Dataflow Builder, send one fixture prompt, apply what
 the fixed user policy allows, Solve, read the persisted dataflow, score it with
-the same library every other tier uses, and write a report.
+the same library every other tier uses, and write a report. Then it runs the
+whole dataflow, has a browser open it when it is given one, and says whether it
+works (``builds.py``). With ``shipped`` it asks no model: it loads the dataflow
+Curio ships for each fixture, and runs and opens that.
 
 Three rules this module exists to hold.
 
@@ -24,17 +27,21 @@ dependency to talk to the product would be one more thing to keep working.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from typing import Callable, Iterable, Iterator, Mapping
 
 from utk_curio.backend.app.agents.evaluation import attempt as attempt_mod
 from utk_curio.backend.app.agents.evaluation import authorization as auth_mod
+from utk_curio.backend.app.agents.evaluation import builds
 from utk_curio.backend.app.agents.evaluation import policy as policy_mod
 from utk_curio.backend.app.agents.evaluation.compare import Universe
 from utk_curio.backend.app.agents.evaluation.dependencies import listed_dataset_ids
@@ -52,6 +59,17 @@ BUDGET_ENV = "CURIO_EVAL_FIXTURE_BUDGET_S"
 DEFAULT_FIXTURE_BUDGET_S = 900
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
+
+#: What a project an evaluation makes is called: its agents read the name, so
+#: it says nothing of the dataflow they are asked for.
+PROJECT_NAME = "My dataflow"
+#: How long the server may take to run a whole dataflow, in seconds.
+RUN_S = 1200
+#: How often what goes on at the server is asked about, and the longest it may
+#: answer nothing, or an error of its own, before that is taken for its end.
+POLL_S, SILENT_S = 1.0, 120
+#: The statuses of a run that goes on, and of a start refused only for now.
+GOING, BUSY = ("queued", "running"), (409, 429)
 
 
 class LiveEvalRefused(Exception):
@@ -89,7 +107,7 @@ class HttpClient:
     def request(self, path: str, *, method: str = "GET", payload: Mapping | None = None):
         url = f"{self.base_url.rstrip('/')}{path}"
         data = None
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -123,6 +141,33 @@ class HttpClient:
             raise LiveEvalRefused(f"{method} {path} -> {status}: {body}")
         return body
 
+    def told(self, path: str):
+        """What a GET of *path* answers, asked again while the server answers
+        nothing or an error of its own, for up to :data:`SILENT_S`: what it is
+        asked about goes on meanwhile."""
+        until = time.monotonic() + SILENT_S
+        while True:
+            try:
+                status, body = self.request(path)
+                if status < 500:
+                    break
+            except LiveEvalRefused:
+                if time.monotonic() > until:
+                    raise
+            if time.monotonic() > until:
+                break
+            time.sleep(POLL_S)
+        if status >= 400:
+            raise LiveEvalRefused(f"GET {path} -> {status}: {body}")
+        return body
+
+
+def new_account(base_url: str) -> HttpClient:
+    """A client signed in as a new account of the Curio at *base_url*."""
+    made = HttpClient(base_url=base_url, token="").json("/api/auth/signup", method="POST", payload={
+        "name": "Ada", "username": f"ada_{secrets.token_hex(8)}", "password": secrets.token_urlsafe(24)})
+    return HttpClient(base_url=base_url, token=made["token"])
+
 
 @dataclass
 class LiveRun:
@@ -135,6 +180,21 @@ class LiveRun:
     include_external: bool = False
     tiers: tuple = ("T0", "T1", "T2", "T3")
     notes: list = field(default_factory=list)
+    #: How many fixtures are built at once.
+    jobs: int = 1
+    #: Whether the dataflows Curio ships are run in place of a model's.
+    shipped: bool = False
+    #: Signs each fixture's own account in; None for *client*'s, for them all.
+    account: Callable[[], HttpClient] | None = None
+    #: Opens a dataflow in a browser and presses its Run all. It is given the
+    #: record, the project's id, a sign-in, the name of each node by its id and
+    #: what reads the page's run once it ended, which it asks before it closes
+    #: the page. It answers each node's state (``shown``) and that run
+    #: (``run``), or the ``fault`` of a browser that did not come to that, and
+    #: what the page ``said``. None to open none.
+    look: Callable[[AttemptRecord, str, str, Mapping, Callable[[], dict]], Mapping] | None = None
+    #: Told of each fixture as it ends, so a run cut short keeps what it has.
+    kept: Callable[[AttemptRecord], None] | None = None
 
     # ── provider identity, never the key ───────────────────────────────────
     def provider_record(self) -> ProviderRecord:
@@ -166,7 +226,10 @@ class LiveRun:
             active.add(f"!{EXTERNAL_ENV_FLAG}")
         return fixture.skips_for(scope="execution", active=active)
 
-    def run_fixture(self, fixture, *, example: Mapping, attempt: int = 1) -> AttemptRecord:
+    @contextlib.contextmanager
+    def _attempted(self, fixture, attempt: int) -> Iterator[AttemptRecord]:
+        """The record of one attempt at *fixture*, which the block fills: its
+        time, and the error of one that could not go on."""
         record = AttemptRecord(
             fixture_id=fixture.fixture_id,
             attempt=attempt,
@@ -174,10 +237,34 @@ class LiveRun:
             needs=fixture.needs,
             review_status=fixture.review_status,
             skipped=self.skip_reasons(fixture),
+            request=fixture.prompt,
         )
         started = time.monotonic()
         try:
-            project_id = self._create_project(fixture)
+            yield record
+        except LiveEvalRefused as refusal:
+            record.error = str(refusal)
+        except Exception as error:  # a harness fault is a harness fault
+            record.error = f"{type(error).__name__}: {error}"
+        record.latency_ms = int((time.monotonic() - started) * 1000)
+
+    def show_fixture(self, fixture, *, example: Mapping, attempt: int = 1) -> AttemptRecord:
+        """The dataflow Curio ships for *fixture*, loaded, run and opened as a
+        build is, with no agent and so no model."""
+        with self._attempted(fixture, attempt) as record:
+            project_id = self._create_project(example)
+            self._provision(project_id, fixture)
+            self._look(record, project_id, example)
+        return record
+
+    def run_fixture(self, fixture, *, example: Mapping, attempt: int = 1) -> AttemptRecord:
+        with self._attempted(fixture, attempt) as record:
+            # Marked as this run's: the marker's fixture id keeps the example under
+            # test out of the worked examples every run in the project is given.
+            project_id = self._create_project(auth_mod.mark_spec(
+                {"dataflow": {"nodes": [], "edges": [], "packages": []}},
+                auth_mod.new_marker(self.report.run_id, fixture.fixture_id),
+            ))
             attachment_id = self._install_and_attach(project_id)
             self._provision(project_id, fixture)
             turn = self.client.json(
@@ -232,42 +319,100 @@ class LiveRun:
             )
             record.score = scored.score
             record.comparison = scored.as_dict()
-        except LiveEvalRefused as refusal:
-            record.error = str(refusal)
-        except Exception as error:  # a harness fault is a harness fault
-            record.error = f"{type(error).__name__}: {error}"
-        record.latency_ms = int((time.monotonic() - started) * 1000)
+            self._look(record, project_id, example)
         return record
 
     def run(self, fixtures: Iterable, *, examples: Mapping) -> RunReport:
-        self.report.provider = self.provider_record()
+        """Every fixture of :attr:`tiers` that needs nothing this run has not
+        (:meth:`skip_reasons`), :attr:`jobs` at once; the report names the
+        others as not covered."""
+        if not self.shipped and self.account is None:
+            self.report.provider = self.provider_record()
+        asked = []
         for fixture in fixtures:
             if fixture.tier not in self.tiers:
                 continue
-            for attempt in range(1, self.attempts_per_fixture + 1):
-                self.report.add(
-                    self.run_fixture(
-                        fixture, example=examples[fixture.fixture_id], attempt=attempt
-                    )
-                )
+            reasons = [] if self.include_external else self.skip_reasons(fixture)
+            if reasons:
+                self.notes.append(f"{fixture.fixture_id}: not covered. {reasons[0]['reason']}")
+                continue
+            asked += [(fixture, attempt) for attempt in range(1, self.attempts_per_fixture + 1)]
+        with ThreadPoolExecutor(max_workers=max(1, self.jobs)) as pool:
+            # Read to the end, so an attempt that raises past its record is not lost.
+            list(pool.map(lambda one: self._attempt(*one, examples), asked))
         for note in self.notes:
             self.report.notes.append(note)
         return self.report
 
+    def _attempt(self, fixture, attempt: int, examples: Mapping) -> None:
+        mine = self
+        if self.account is not None:
+            mine = replace(self, client=self.account())
+            if not self.shipped:
+                self.report.provider = mine.provider_record()
+        make = mine.show_fixture if self.shipped else mine.run_fixture
+        record = make(fixture, example=examples[fixture.fixture_id], attempt=attempt)
+        self.report.add(record)
+        if self.kept is not None:
+            self.kept(record)
+
     # ── the steps ──────────────────────────────────────────────────────────
-    def _create_project(self, fixture) -> str:
-        # Marked as this run's: the marker's fixture id keeps the example under
-        # test out of the worked examples every run in the project is given.
-        spec = auth_mod.mark_spec(
-            {"dataflow": {"nodes": [], "edges": [], "packages": []}},
-            auth_mod.new_marker(self.report.run_id, fixture.fixture_id),
-        )
-        body = {
-            "name": f"eval {fixture.fixture_id}",
-            "spec": spec,
-            "outputs": [],
-        }
+    def _create_project(self, spec: Mapping) -> str:
+        body = {"name": PROJECT_NAME, "spec": spec, "outputs": []}
         return self.client.json("/api/projects", method="POST", payload=body)["id"]
+
+    def _look(self, record: AttemptRecord, project_id: str, example: Mapping) -> None:
+        """Run the whole dataflow on the server, then have :attr:`look` open it
+        and press its Run all, and say on *record* how each node ended and what
+        keeps it from working (``builds.problems``)."""
+        spec = self.client.json(f"/api/projects/{project_id}")["spec"]
+        run, shown = self._run_dataflow(project_id), None
+        record.ran = True
+        if self.look is not None and builds.nodes_of(spec):
+            steps = {step["nodeId"]: step for step in run.get("steps") or []}
+            names = {node["id"]: builds.name_of(node, steps) for node in builds.nodes_of(spec)}
+            seen = self.look(record, project_id, self.client.token, names, lambda: self._last_run(project_id))
+            shown, record.fault, record.page_said = seen.get("shown"), seen.get("fault"), list(seen.get("said") or [])
+            if shown is not None and seen["run"]["id"] == run.get("id"):
+                shown, record.fault = None, "the page's Run all started no run"
+            run = seen.get("run") or run
+        record.looked = self.look is not None and not record.fault
+        record.nodes = builds.states_of(spec, run=run, shown=shown)
+        record.problems = builds.problems(spec, example=example, templates=self.templates, run=run, shown=shown)
+
+    def _run_dataflow(self, project_id: str) -> dict:
+        """Run the whole dataflow on the server, every node computed again, and
+        wait for its end: the run with its steps, or the ``error`` of one that
+        did not start. One past :data:`RUN_S` is cancelled."""
+        until = time.monotonic() + RUN_S
+        while True:
+            status, run = self.client.request(
+                f"/api/projects/{project_id}/runs", method="POST", payload={"fresh": True})
+            if status not in BUSY or time.monotonic() > until:
+                break
+            time.sleep(POLL_S)
+        if status >= 400:
+            return {"error": f"it did not start ({status}): {run.get('error')}"}
+        while run["status"] in GOING:
+            if time.monotonic() > until:
+                self.client.request(f"/api/runs/{run['id']}/cancel", method="POST", payload={})
+                return {**run, "error": f"it still ran after {RUN_S // 60} minutes"}
+            time.sleep(POLL_S)
+            run = self.client.told(f"/api/runs/{run['id']}")
+        return run
+
+    def _last_run(self, project_id: str) -> dict:
+        """The last run of the whole dataflow, with its steps, once no page has
+        any of them left to tell of: what a page ran reaches the server a moment
+        after the page shows it."""
+        until = time.monotonic() + SILENT_S
+        while True:
+            runs = self.client.told(f"/api/projects/{project_id}/runs?limit=1&mine=1&kind=all")["runs"]
+            run = self.client.told(f"/api/runs/{runs[0]['id']}") if runs else {"id": None}
+            left = [step for step in run.get("steps") or [] if step["status"] in ("browser", "waiting")]
+            if (not left and run.get("status") not in GOING) or time.monotonic() > until:
+                return run
+            time.sleep(POLL_S)
 
     def _install_and_attach(self, project_id: str) -> str:
         base = f"/api/agents/projects/{project_id}"

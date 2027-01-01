@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import source_grounding
+from utk_curio.backend.app.agents.evaluation import builds
 from utk_curio.backend.app.agents.evaluation.scoring import Score
 from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
 
@@ -126,7 +127,34 @@ class AttemptRecord:
     generated_spec: dict | None = None
     skipped: list = field(default_factory=list)
     review_status: str = "pending-owner-review"
+    #: What was sent: the request, which a report shows beside what came of it.
+    request: str = ""
+    #: What keeps the dataflow from working (``builds.problems``), and how each
+    #: of its nodes ended, on its run and on its page.
+    problems: list = field(default_factory=list)
+    nodes: list = field(default_factory=list)
+    #: Whether the dataflow was run, and whether a browser opened it: until
+    #: then nothing is said of whether it works.
+    ran: bool = False
+    looked: bool = False
+    #: What the page's console said of what failed there.
+    page_said: list = field(default_factory=list)
+    #: A browser that never came to show the dataflow, which says nothing of it.
+    fault: str | None = None
     error: str | None = None
+
+    @property
+    def parts(self) -> dict:
+        """Whether it was built, ran and drew (``builds.parts_done``), None for
+        what nobody looked at."""
+        return builds.parts_done(self.problems, ran=self.ran, looked=self.looked)
+
+    @property
+    def works(self) -> bool | None:
+        """Whether the dataflow works. None when it could not be judged."""
+        if self.error or self.fault or not self.looked:
+            return None
+        return not self.problems
 
     def as_dict(self, *, secret_values: Mapping | None = None) -> dict:
         return {
@@ -145,6 +173,13 @@ class AttemptRecord:
             "generatedSpec": scrub(self.generated_spec, values=secret_values),
             "skipped": list(self.skipped),
             "reviewStatus": self.review_status,
+            "request": self.request,
+            "works": self.works,
+            "parts": self.parts,
+            "problems": scrub(self.problems, values=secret_values),
+            "nodes": scrub(self.nodes, values=secret_values),
+            "pageSaid": scrub(self.page_said, values=secret_values),
+            "fault": scrub(self.fault, values=secret_values),
             "error": scrub(self.error, values=secret_values),
         }
 

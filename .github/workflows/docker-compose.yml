@@ -1989,6 +1989,10 @@ jobs:
             echo "SECRET_KEY=ci-planted-not-a-secret" > ci-planted.env
             docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'
             stat -c 'ci-planted.env: %A, owned by %U:%G' ci-planted.env
+            # The file of a deployment's LLM endpoints, its owner's alone as
+            # deploy.yml writes it, which the overlay hands over as a secret.
+            install -m 600 /dev/null ci-planted-llm-endpoint
+            echo "api_key=ci-planted-not-a-secret" > ci-planted-llm-endpoint
             # What a pip install keeps after downloading the files its package
             # leaves out (left_out_files.py): one release's folder under
             # .curio/fetched, which the boot's hardening closes as it closes
