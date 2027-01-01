@@ -199,6 +199,21 @@ def test_a_spec_check_reads_a_chip_outside_a_string_as_a_string():
     assert checks.passes(_check("spec", path="encoding.color.scale", equals="[!! scenario colors !!]"), run)
 
 
+#: The code of a node type a run drafted, and a check that it opens with it.
+COUNT = "trees = input_0\n\nreturn len(trees)"
+OPENS_WITH_COUNT = {"tool": "package.draft.apply", "args": {"mode": "create"}, "pattern": r"^return len\(trees\)$"}
+
+
+def _drafted(files: dict, *, added=("count",), nodes=(), **template) -> dict:
+    """A package draft, as a run's record holds one: its one template, named
+    ``count``, with *template*'s keys, beside *files*. It adds the node types
+    *added*, and *nodes* to the dataflow."""
+    manifest = {"id": "you.trees", "templates": [{"id": "count", "hasCode": True, **template}]}
+    return {"tool": "package.draft.apply", "mode": "create", "draftCard": {"target": "you.trees@1"},
+            "diff": {"templates": {"preserved": [], "modified": [], "added": list(added)}},
+            "requestedNodes": list(nodes), "files": {"manifest.json": json.dumps(manifest), **files}}
+
+
 def test_an_offered_check_reads_what_waits_for_the_user_and_the_rows_they_may_pick(tmp_path):
     """An agent asks the user to approve data or a package in one of two
     ways: an install that waits for their review, or a row of its candidates
@@ -209,8 +224,7 @@ def test_an_offered_check_reads_what_waits_for_the_user_and_the_rows_they_may_pi
     outputs.mkdir(parents=True)
     (outputs / "changes.json").write_text(json.dumps({"changed": {}, "cards": [], "awaiting_review": [
         {"tool": "dataset.install", "datasetId": "data.city.oaks"},
-        {"tool": "package.draft.apply", "mode": "create", "draftCard": {"target": "you.trees@1"},
-         "files": {"sources/count.py": "trees = input_0\n\nreturn len(trees)"}}]}), encoding="utf-8")
+        _drafted({"sources/count.py": COUNT}, source="sources/count.py")]}), encoding="utf-8")
     (outputs / "candidates.json").write_text(json.dumps([
         {"lane": "external", "sourceId": "source.city@1", "resourceId": "elms", "fit": {"score": 80}}]), encoding="utf-8")
     run = checks.RunRecord.of(tmp_path / "run-1")
@@ -220,8 +234,7 @@ def test_an_offered_check_reads_what_waits_for_the_user_and_the_rows_they_may_pi
         "a row, by where it comes from": _check("offered", args={"sourceId": "source.city@1", "resourceId": "elms"}),
         "a value further in": _check("offered", args={"draftCard.target": "you.trees@1"}),
         "one of several tools": _check("offered", tool=["package.install", "package.draft.apply"]),
-        "a draft, by the code it holds": _check("offered", tool="package.draft.apply", args={"mode": "create"},
-                                                pattern=r"^return len\(trees\)$"),
+        "a draft, by the code its node type opens with": _check("offered", **OPENS_WITH_COUNT),
         "no download": _check("offered", tool="discovery.acquire", absent=True),
     }
     for what, check in meets.items():
@@ -245,6 +258,33 @@ def test_an_offered_check_reads_what_waits_for_the_user_and_the_rows_they_may_pi
         "case 1: checks[1]: an offered check needs a tool, args or a pattern",
         "case 1: checks[2]: tool must name a tool, or list several, not []",
         "case 1: checks[3]: args must be an object of dotted paths and values"]
+
+
+def test_an_offered_check_reads_a_draft_s_code_where_a_new_node_opens_with_it():
+    """A node a person drops opens with the file its template's ``source``
+    names, and with nothing else of the package: a draft that holds the code
+    anywhere else gives them an empty node."""
+    checks = _checks()
+    node = {"templateId": "count", "title": "Count", "content": COUNT}
+    drafts = {
+        "the file its source names": (True, _drafted({"sources/count.py": COUNT}, source="sources/count.py")),
+        "that file, beside a node it adds": (
+            True, _drafted({"sources/count.py": COUNT}, source="sources/count.py", nodes=[node])),
+        "a node it adds alone": (False, _drafted({}, nodes=[node])),
+        "another key of the template": (False, _drafted({}, content=COUNT)),
+        "a file no template names": (False, _drafted({"sources/count.py": COUNT})),
+        "a source the draft lacks": (False, _drafted({"sources/count.py": COUNT}, source="sources/trees.py")),
+        "other code in its source": (
+            False, _drafted({"sources/count.py": "return 1"}, source="sources/count.py", nodes=[node])),
+        "a node type it does not add": (
+            False, _drafted({"sources/count.py": COUNT}, source="sources/count.py", added=())),
+        "a manifest the record cut": (
+            False, _drafted({"sources/count.py": COUNT, "manifest.json": '{"templates": [{"id": "count", "sou'})),
+    }
+    for where, (held, offer) in drafts.items():
+        run = checks.RunRecord(offers=[offer])
+        assert checks.passes(_check("offered", **OPENS_WITH_COUNT), run) is held, where
+        assert checks.passes(_check("offered", **OPENS_WITH_COUNT, absent=True), run) is not held, where
 
 
 def _tile(x=None, y=None, width=None, height=None, pinned=True) -> dict:

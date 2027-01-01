@@ -428,6 +428,22 @@ def _node_catalog_refuses():
     return refused
 
 
+def _draft_refuses():
+    """The check of the node types a package draft adds (``mint._opens_empty``) finds one of the draft the answer
+    asks for whose new nodes open empty."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.agents.application.proposals import mint
+        from utk_curio.backend.app.packages.builder import models
+
+        [offer] = _offers(answer, "package.draft.apply")
+        files = {path: {"text": text} for path, text in offer["files"].items()}
+        manifest = json.loads(files.pop("manifest.json")["text"])
+        request = models.parse_build_request({"mode": offer["mode"], "manifest": manifest, "files": files,
+                                              "nodes": offer["requestedNodes"]})
+        return bool(mint._opens_empty("guest", request, manifest["templates"]))
+    return refused
+
+
 def _candidate_refused():
     """The check of a candidates card's rows (``acquire._mint_row_acquirable``) takes the source and the
     resource off one the answer offers: the Discovery Catalog holds no such source."""
@@ -491,6 +507,7 @@ def _refusals() -> dict:
         ("data-sources", 4, "refused-code"): _grounding_refuses(data_loading=True),
         ("data-sources", 5, "refused-source"): _candidate_refused(),
         ("data-sources", 6, "refused-code"): _grounding_refuses(data_loading=True),
+        ("package-contract", 4, "refused-empty-node"): _draft_refuses(),
         ("package-contract", 5, "refused-package"): _node_catalog_refuses(),
         ("node-control", 1, "refused-chip"): _new_code_refuses(circles=(0,)),
         ("node-control", 2, "refused-code"): _grounding_refuses(),

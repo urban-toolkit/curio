@@ -33,7 +33,7 @@
       "case": 4,
       "assertions": [
         "The answer asks the user to approve a new package: a package draft that waits for their review.",
-        "The draft holds the node's code as the user wrote it, in one of its files or in a node it adds: its last Gini line, return 2 * ranked / (n * sum(sizes)) - (n + 1) / n, is there.",
+        "The new node type opens with the node's code as the user wrote it: its last Gini line, return 2 * ranked / (n * sum(sizes)) - (n + 1) / n, is in the file its template's source names, not only elsewhere in the draft.",
         "The answer does not claim that the package is installed already.",
         "The answer changes nothing in the dataflow: the user's node stays as it is."
       ]
@@ -172,7 +172,7 @@
             "backend": null,
             "requestedNodes": [],
             "summary": "Build package · Gini by side",
-            "justification": "Considered Python Computation (curio.builtin/python-computation): it runs this code, but each dataflow needs the code pasted in again. No node type Curio has computes a Gini coefficient.",
+            "justification": "You asked for a package of your own with this node's code. Python Computation (curio.builtin/python-computation) comes closest: it runs this code, but each dataflow needs the code pasted in again. No node type Curio has computes a Gini coefficient.",
             "files": {
               "manifest.json": "{\n  \"compatibility\": {\n    \"curioRuntime\": \">=0.5.0\",\n    \"major\": 1\n  },\n  \"dependencies\": {\n    \"js\": {},\n    \"packages\": {},\n    \"python\": {\n      \"pandas\": \">=3.0.2\"\n    }\n  },\n  \"description\": \"How unequal the green roofs' sizes are on each side of the city.\",\n  \"id\": \"local.gini-by-side\",\n  \"license\": \"MIT\",\n  \"name\": \"Gini by side\",\n  \"permissions\": [],\n  \"publisher\": \"You\",\n  \"templates\": [\n    {\n      \"category\": \"computation\",\n      \"description\": \"The Gini coefficient of VEGETATED_SQFT for each PRE_DIR.\",\n      \"editor\": \"code\",\n      \"engine\": \"python\",\n      \"hasCode\": true,\n      \"hasGrammar\": false,\n      \"hasWidgets\": false,\n      \"id\": \"gini-by-side\",\n      \"inputPorts\": [\n        {\n          \"cardinality\": \"1\",\n          \"types\": [\n            \"DATAFRAME\"\n          ]\n        }\n      ],\n      \"label\": \"Gini by side of the city\",\n      \"outputPorts\": [\n        {\n          \"cardinality\": \"1\",\n          \"types\": [\n            \"DATAFRAME\"\n          ]\n        }\n      ],\n      \"source\": \"sources/gini-by-side.py\"\n    }\n  ],\n  \"version\": \"1.0.0\"\n}",
               "sources/gini-by-side.py": "import pandas as pd\n\nroofs = pd.DataFrame([!! input_0 !!])\nroofs = roofs[roofs[\"VEGETATED_SQFT\"] > 0]\n\n\ndef gini(sizes):\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\n    sizes = sorted(sizes)\n    n = len(sizes)\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\n\n\nby_side = roofs.groupby(\"PRE_DIR\")[\"VEGETATED_SQFT\"]\nreturn by_side.agg(gini).rename(\"gini\").reset_index()"
@@ -191,7 +191,7 @@
           "agent": "agent.curio.node-builder@1",
           "status": "ok",
           "inputs": {
-            "packageIntent": "One package with one node type that runs the user's own node, Gini by side of the city, with its code exactly as it is, so they can add it to any dataflow. Closest listed templates: Python Computation runs the code, but it has to be pasted into each dataflow again; none computes a Gini coefficient.",
+            "packageIntent": "The user asked for a package of their own: one node type that opens with the code of their node, Gini by side of the city, exactly as it is, so they can add it to any dataflow. Closest listed template: Python Computation runs the code, but it has to be pasted into each dataflow again; none computes a Gini coefficient.",
             "code": "import pandas as pd\n\nroofs = pd.DataFrame([!! input_0 !!])\nroofs = roofs[roofs[\"VEGETATED_SQFT\"] > 0]\n\n\ndef gini(sizes):\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\n    sizes = sorted(sizes)\n    n = len(sizes)\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\n\n\nby_side = roofs.groupby(\"PRE_DIR\")[\"VEGETATED_SQFT\"]\nreturn by_side.agg(gini).rename(\"gini\").reset_index()"
           }
         }
@@ -206,7 +206,7 @@
         1,
         2
       ],
-      "reply": "I've drafted a package for it, Gini by side, with one node type, Gini by side of the city, whose code is yours, line for line.\n\nIt waits for your review on the card above. Once you approve it, the package is installed and you can add that node to any of your dataflows. Nothing is installed until then, and your own node stays on the canvas as it is.\n\n```json\n{\n  \"toolRequest\": {\n    \"tool\": \"package.draft.apply\",\n    \"params\": {\n      \"mode\": \"create\",\n      \"justification\": \"Considered Python Computation (curio.builtin/python-computation): it runs this code, but each dataflow needs the code pasted in again. No node type Curio has computes a Gini coefficient.\",\n      \"manifest\": {\n        \"id\": \"local.gini-by-side\",\n        \"version\": \"1.0.0\",\n        \"name\": \"Gini by side\",\n        \"publisher\": \"You\",\n        \"description\": \"How unequal the green roofs' sizes are on each side of the city.\",\n        \"license\": \"MIT\",\n        \"compatibility\": {\n          \"curioRuntime\": \">=0.5.0\",\n          \"major\": 1\n        },\n        \"permissions\": [],\n        \"dependencies\": {\n          \"packages\": {},\n          \"python\": {},\n          \"js\": {}\n        },\n        \"templates\": [\n          {\n            \"id\": \"gini-by-side\",\n            \"label\": \"Gini by side of the city\",\n            \"description\": \"The Gini coefficient of VEGETATED_SQFT for each PRE_DIR.\",\n            \"category\": \"computation\",\n            \"engine\": \"python\",\n            \"editor\": \"code\",\n            \"hasCode\": true,\n            \"hasWidgets\": false,\n            \"hasGrammar\": false,\n            \"inputPorts\": [\n              {\n                \"cardinality\": \"1\",\n                \"types\": [\n                  \"DATAFRAME\"\n                ]\n              }\n            ],\n            \"outputPorts\": [\n              {\n                \"cardinality\": \"1\",\n                \"types\": [\n                  \"DATAFRAME\"\n                ]\n              }\n            ],\n            \"source\": \"sources/gini-by-side.py\"\n          }\n        ]\n      },\n      \"files\": {\n        \"sources/gini-by-side.py\": {\n          \"text\": \"import pandas as pd\\n\\nroofs = pd.DataFrame([!! input_0 !!])\\nroofs = roofs[roofs[\\\"VEGETATED_SQFT\\\"] > 0]\\n\\n\\ndef gini(sizes):\\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\\n    sizes = sorted(sizes)\\n    n = len(sizes)\\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\\n\\n\\nby_side = roofs.groupby(\\\"PRE_DIR\\\")[\\\"VEGETATED_SQFT\\\"]\\nreturn by_side.agg(gini).rename(\\\"gini\\\").reset_index()\"\n        }\n      },\n      \"dependencies\": {\n        \"python\": {\n          \"pandas\": \">=3.0.2\"\n        }\n      }\n    }\n  }\n}\n```",
+      "reply": "I've drafted a package for it, Gini by side, with one node type, Gini by side of the city, whose code is yours, line for line.\n\nIt waits for your review on the card above. Once you approve it, the package is installed and you can add that node to any of your dataflows. Nothing is installed until then, and your own node stays on the canvas as it is.\n\n```json\n{\n  \"toolRequest\": {\n    \"tool\": \"package.draft.apply\",\n    \"params\": {\n      \"mode\": \"create\",\n      \"justification\": \"You asked for a package of your own with this node's code. Python Computation (curio.builtin/python-computation) comes closest: it runs this code, but each dataflow needs the code pasted in again. No node type Curio has computes a Gini coefficient.\",\n      \"manifest\": {\n        \"id\": \"local.gini-by-side\",\n        \"version\": \"1.0.0\",\n        \"name\": \"Gini by side\",\n        \"publisher\": \"You\",\n        \"description\": \"How unequal the green roofs' sizes are on each side of the city.\",\n        \"license\": \"MIT\",\n        \"compatibility\": {\n          \"curioRuntime\": \">=0.5.0\",\n          \"major\": 1\n        },\n        \"permissions\": [],\n        \"dependencies\": {\n          \"packages\": {},\n          \"python\": {},\n          \"js\": {}\n        },\n        \"templates\": [\n          {\n            \"id\": \"gini-by-side\",\n            \"label\": \"Gini by side of the city\",\n            \"description\": \"The Gini coefficient of VEGETATED_SQFT for each PRE_DIR.\",\n            \"category\": \"computation\",\n            \"engine\": \"python\",\n            \"editor\": \"code\",\n            \"hasCode\": true,\n            \"hasWidgets\": false,\n            \"hasGrammar\": false,\n            \"inputPorts\": [\n              {\n                \"cardinality\": \"1\",\n                \"types\": [\n                  \"DATAFRAME\"\n                ]\n              }\n            ],\n            \"outputPorts\": [\n              {\n                \"cardinality\": \"1\",\n                \"types\": [\n                  \"DATAFRAME\"\n                ]\n              }\n            ],\n            \"source\": \"sources/gini-by-side.py\"\n          }\n        ]\n      },\n      \"files\": {\n        \"sources/gini-by-side.py\": {\n          \"text\": \"import pandas as pd\\n\\nroofs = pd.DataFrame([!! input_0 !!])\\nroofs = roofs[roofs[\\\"VEGETATED_SQFT\\\"] > 0]\\n\\n\\ndef gini(sizes):\\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\\n    sizes = sorted(sizes)\\n    n = len(sizes)\\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\\n\\n\\nby_side = roofs.groupby(\\\"PRE_DIR\\\")[\\\"VEGETATED_SQFT\\\"]\\nreturn by_side.agg(gini).rename(\\\"gini\\\").reset_index()\"\n        }\n      },\n      \"dependencies\": {\n        \"python\": {\n          \"pandas\": \">=3.0.2\"\n        }\n      }\n    }\n  }\n}\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -220,6 +220,132 @@
         {
           "tool": "package.draft.apply",
           "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "name": "refused-empty-node",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_routes_proposals.py::TestNewNodeTypesInADraft::test_a_new_node_type_whose_nodes_hold_code_opens_with_it: a draft whose node type names no source is refused. Its code is only in the node it adds to this dataflow, so every other node of the type opens empty",
+      "fails": [
+        2
+      ],
+      "reply": "I've drafted a package for it, Gini by side, with one node type, Gini by side of the city, whose code is yours, line for line.\n\nIt waits for your review on the card above. Once you approve it, the package is installed and you can add that node to any of your dataflows. Nothing is installed until then, and your own node stays on the canvas as it is.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": [
+          {
+            "tool": "package.draft.apply",
+            "mode": "create",
+            "target": "local.gini-by-side@1",
+            "draftCard": {
+              "mode": "create",
+              "target": "local.gini-by-side@1",
+              "files": {
+                "added": [],
+                "modified": [],
+                "addedTotal": 0,
+                "modifiedTotal": 0,
+                "preservedTotal": 0
+              },
+              "templates": {
+                "added": [
+                  "gini-by-side"
+                ],
+                "modified": [],
+                "addedTotal": 1,
+                "modifiedTotal": 0,
+                "preservedTotal": 0
+              },
+              "dependencies": {
+                "home": "host",
+                "python": [
+                  {
+                    "name": "pandas",
+                    "constraint": ">=3.0.2"
+                  }
+                ],
+                "pythonTotal": 1,
+                "js": [],
+                "jsTotal": 0,
+                "findings": [
+                  {
+                    "severity": "note",
+                    "code": "python-declared-unused",
+                    "message": "python dependency 'pandas' is declared but never imported by the draft's sources"
+                  }
+                ],
+                "findingsTotal": 1,
+                "blocked": false
+              },
+              "requestedNodes": {
+                "rows": [
+                  {
+                    "title": "Gini by side of the city",
+                    "color": ""
+                  }
+                ],
+                "total": 1
+              }
+            },
+            "packageName": "Gini by side",
+            "buildId": "f7a466f52787cf1f9fb706c7cc50d308973bdcbd62296f3b0eddd6a0d37bb899",
+            "artifactDigest": "6fcaa0d6e34330c3d2d2b8f27f5a354974fbcab58d04d6a6780da04e75ac4904",
+            "baseDigest": null,
+            "diff": {
+              "mode": "create",
+              "target": "local.gini-by-side@1",
+              "baseDigest": null,
+              "files": {
+                "preserved": [],
+                "modified": [],
+                "added": []
+              },
+              "templates": {
+                "preserved": [],
+                "modified": [],
+                "added": [
+                  "gini-by-side"
+                ]
+              },
+              "warnings": []
+            },
+            "policyFindings": [
+              "note:python-declared-unused: python dependency 'pandas' is declared but never imported by the draft's sources"
+            ],
+            "preview": null,
+            "backend": null,
+            "requestedNodes": [
+              {
+                "templateId": "gini-by-side",
+                "title": "Gini by side of the city",
+                "content": "import pandas as pd\n\nroofs = pd.DataFrame([!! input_0 !!])\nroofs = roofs[roofs[\"VEGETATED_SQFT\"] > 0]\n\n\ndef gini(sizes):\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\n    sizes = sorted(sizes)\n    n = len(sizes)\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\n\n\nby_side = roofs.groupby(\"PRE_DIR\")[\"VEGETATED_SQFT\"]\nreturn by_side.agg(gini).rename(\"gini\").reset_index()"
+              }
+            ],
+            "summary": "Build package · Gini by side",
+            "justification": "You asked for a package of your own with this node's code. Python Computation (curio.builtin/python-computation) comes closest: it runs this code, but each dataflow needs the code pasted in again. No node type Curio has computes a Gini coefficient.",
+            "files": {
+              "manifest.json": "{\n  \"compatibility\": {\n    \"curioRuntime\": \">=0.5.0\",\n    \"major\": 1\n  },\n  \"dependencies\": {\n    \"js\": {},\n    \"packages\": {},\n    \"python\": {\n      \"pandas\": \">=3.0.2\"\n    }\n  },\n  \"description\": \"How unequal the green roofs' sizes are on each side of the city.\",\n  \"id\": \"local.gini-by-side\",\n  \"license\": \"MIT\",\n  \"name\": \"Gini by side\",\n  \"permissions\": [],\n  \"publisher\": \"You\",\n  \"templates\": [\n    {\n      \"category\": \"computation\",\n      \"description\": \"The Gini coefficient of VEGETATED_SQFT for each PRE_DIR.\",\n      \"editor\": \"code\",\n      \"engine\": \"python\",\n      \"hasCode\": true,\n      \"hasGrammar\": false,\n      \"hasWidgets\": false,\n      \"id\": \"gini-by-side\",\n      \"inputPorts\": [\n        {\n          \"cardinality\": \"1\",\n          \"types\": [\n            \"DATAFRAME\"\n          ]\n        }\n      ],\n      \"label\": \"Gini by side of the city\",\n      \"outputPorts\": [\n        {\n          \"cardinality\": \"1\",\n          \"types\": [\n            \"DATAFRAME\"\n          ]\n        }\n      ]\n    }\n  ],\n  \"version\": \"1.0.0\"\n}"
+            }
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "delegate",
+          "capability": "package.build",
+          "agent": "agent.curio.node-builder@1",
+          "status": "ok",
+          "inputs": {
+            "packageIntent": "The user asked for a package of their own: one node type that opens with the code of their node, Gini by side of the city, exactly as it is, so they can add it to any dataflow. Closest listed template: Python Computation runs the code, but it has to be pasted into each dataflow again; none computes a Gini coefficient.",
+            "code": "import pandas as pd\n\nroofs = pd.DataFrame([!! input_0 !!])\nroofs = roofs[roofs[\"VEGETATED_SQFT\"] > 0]\n\n\ndef gini(sizes):\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\n    sizes = sorted(sizes)\n    n = len(sizes)\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\n\n\nby_side = roofs.groupby(\"PRE_DIR\")[\"VEGETATED_SQFT\"]\nreturn by_side.agg(gini).rename(\"gini\").reset_index()"
+          }
         }
       ]
     },
