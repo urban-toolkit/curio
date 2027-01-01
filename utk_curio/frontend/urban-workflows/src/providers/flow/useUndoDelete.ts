@@ -13,9 +13,9 @@
  * change to it, by anyone, takes the message away. Undo writes back only what
  * the delete changed, so what someone changes in the same moment stays.
  *
- * Only the two gestures that delete come here, a node's Delete node tool and
- * the Delete key: never a cleared canvas, an agent's plan or another tab's
- * removal.
+ * Only the gestures that delete come here, a node's Delete node, in its header
+ * and its menu, and the Delete key: never a cleared canvas, an agent's plan or
+ * another tab's removal.
  */
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Edge, Node } from "reactflow";

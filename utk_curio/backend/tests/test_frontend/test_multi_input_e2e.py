@@ -45,6 +45,7 @@ from .utils import (
     require_owner_view,
     run_node_and_wait,
     save_dataflow,
+    select_node,
     set_node_code,
     stub_login_and_enter_workflow,
 )
@@ -247,15 +248,7 @@ def _delete_node(page, node_id: str) -> None:
     # scrolled it back before the click landed. The canvas now turns it into a
     # pan (#1539), which no scroll takes back.
     frame_nodes(page, [node_id])
-    box = node_locator(page, node_id).bounding_box()
-    assert box, f"node {node_id} has no layout box"
-    # A point on the header left of its icon buttons selects the node.
-    node_locator(page, node_id).click(position={"x": box["width"] * 0.4, "y": 6})
-    page.wait_for_function(
-        "id => document.querySelector(`.react-flow__node[data-id='${id}']`)?.classList.contains('selected')",
-        arg=node_id,
-        timeout=10000,
-    )
+    select_node(page, node_id)
     page.keyboard.press("Delete")
     page.wait_for_function(
         "id => !document.querySelector(`.react-flow__node[data-id='${id}']`)",

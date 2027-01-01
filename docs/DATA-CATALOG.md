@@ -9,7 +9,7 @@ This guide is in seven parts, plus operator notes:
 - [1. What is the Data Catalog?](#1-what-is-the-data-catalog): datasets, what ships, origins, ids, and the four storage layers.
 - [2. Surfaces and workflows](#2-surfaces-and-workflows): the three places you manage datasets, the action matrix, and walkthroughs.
 - [3. Using a dataset in a dataflow](#3-using-a-dataset-in-a-dataflow): drag and drop, generated loader code, collections, aerial photos as map tiles, and linkage badges.
-- [4. Computed datasets (node outputs)](#4-computed-datasets-node-outputs): the save-output toggle, lineage, and bundles.
+- [4. Computed datasets (node outputs)](#4-computed-datasets-node-outputs): Save output, lineage, and bundles.
 - [5. Previews, schema, and export](#5-previews-schema-and-export): what each format supports.
 - [6. Importing, publishing, and sharing](#6-importing-publishing-and-sharing): supported formats, OSM PBF and GeoPackage, NetCDF groups, publish, unpublish, and delete.
 - [7. The manifest](#7-the-manifest): the fields a dataset declares.
@@ -116,7 +116,7 @@ There are three places you work with datasets, and they are **not** interchangea
 
 **I want a dataset in all my projects, present and future.** On `/catalog/data`, click the dataset's card and then **Add to all projects** in the drawer. It is added to every dataflow you have, and every project you create from then on starts with it. **Remove from all projects** undoes it and keeps the dataset.
 
-**I want to reuse a node's output somewhere else.** Turn on the node's save-output toggle (the database icon among the buttons in its header) and run it: the output is saved as a computed dataset. It is listed under **Saved outputs** in the left Tools panel's **Data Catalog** dropdown, ready to drag. To add it to this dataflow or another one, open the drawer's **Computed** tab and click **Add to project** on it.
+**I want to reuse a node's output somewhere else.** Turn on **Save output** in the node's menu (the **...** in its header) and run it: the output is saved as a computed dataset. It is listed under **Saved outputs** in the left Tools panel's **Data Catalog** dropdown, ready to drag. To add it to this dataflow or another one, open the drawer's **Computed** tab and click **Add to project** on it.
 
 **I want to remove a dataset from one dataflow but keep it.** Use **Remove from project** in the drawer. Only the dataflow's ref goes, with one exception: your own upload is deleted when no other dataflow uses it, and the confirmation says so before anything is deleted.
 
@@ -187,7 +187,21 @@ These calls name the dataset by id instead of a file path, so the code keeps wor
 
 **Clicking** a palette row, rather than dragging it, highlights every node on the canvas that uses that dataset. If none does, a message says so.
 
-A node tied to a dataset shows a pill on its title bar: **DATASET** when it reads one dropped on the canvas or onto the node, **OUTPUT** when it produced one. Clicking a pill reveals the dataset's row in the palette. Palette rows and drawer cards carry a **connection badge** such as `1↑ 2↓`: one upstream producer and two downstream consumers.
+A node tied to a dataset shows a pill on its title bar: **DATASET** when it reads one dropped on the canvas or onto the node, **OUTPUT** when it produced one. Clicking a pill marks the dataset's row in the palette and selects every node tied to it, and the canvas stays where it is. Palette rows and drawer cards carry a **connection badge** such as `1↑ 2↓`: one upstream producer and two downstream consumers.
+
+### What a loader loads
+
+A node that loads data has a small badge on its icon for the type of its data, such as GeoJSON, CSV, Raster or Collection. [Zoomed out](USAGE.md#zoomed-out), it says the type in words, then what it reads and where that is:
+
+| Source | Shown as |
+|---|---|
+| **Data Catalog** | The title of the dataset in its **Data** box, or the one its code loads. |
+| **File** | The file's name. |
+| **API** | The host alone, such as `data.cityofchicago.org`: the path, the query and any key are never shown. |
+| **Defined in code** | A table written out in the code, such as `pd.DataFrame({...})`. |
+| **Custom loader** | Code Curio cannot read a source from. |
+
+The type is the dataset's format in the catalog, else what the code reads, by a reader such as `read_csv` or a file's extension, else the type of the node's last result, else the one type its template gives. Curio never runs a node to find it, so a loader whose code says nothing shows its type once it has run.
 
 ### Collections
 
@@ -243,9 +257,9 @@ A photo's details have an **Endpoint** section: the source it is **From**, how m
 
 ## 4. Computed datasets (node outputs)
 
-### The save-output toggle
+### Save output
 
-A runnable node that produces a dataset has a small database-icon toggle among the buttons in its header, which show while the pointer is over the node. It is **off by default**, so saving is chosen per node. When it is on, running the node saves its output into your store as `computed.<dataflowId>.<nodeId>@1`, titled with the name in the node's header: the name you gave the node, or else its kind, such as **Python Computation**.
+A runnable node that produces a dataset has **Save output** in its menu, which the **...** in its header opens. It is **off by default**, so saving is chosen per node. When it is on, running the node saves its output into your store as `computed.<dataflowId>.<nodeId>@1`, titled with the name in the node's header: the name you gave the node, or else its kind, such as **Python Computation**.
 
 Under its title the catalog says which of your dataflows the output comes from: **From** and the name that dataflow has now, or, once you delete it, the name it had, with **(deleted)**. Two outputs that would still read the same show the day and time each was saved. Other accounts read no such line on a dataset you publish, though its details' **Lineage** tab names the dataflow.
 

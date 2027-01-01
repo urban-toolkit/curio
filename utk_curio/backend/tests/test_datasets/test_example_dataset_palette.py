@@ -16,12 +16,11 @@ Two different listings are involved, and only one of them is forgiving:
   there is no hub row to merge with, and the only row is the placeholder
   ``InstalledDatasetRepository.list_items`` builds in its ``except`` branch.
   That row still passes the palette's ``isInThisDataflow`` filter (the
-  placeholder sets ``installed=True``), so it renders, but with ``title``
-  falling back to the raw ``dirName``, ``format`` defaulting to ``csv``, and no
-  counts.
+  placeholder sets ``installed=True``), so it renders, with the title and the
+  format the Data Catalog's own copy has, but with no counts and no file.
 
 So the failure this guards against is not an error anywhere. It is a palette
-full of rows reading ``data.utk.chicago-boundary@1 / csv / (nothing)``.
+full of rows with nothing behind them.
 
 Run::
 
@@ -106,7 +105,7 @@ def test_the_committed_refs_are_declared_against_real_catalog_datasets():
         assert ref["dirName"] in example_dep_dataset_dirs(), ref["dirName"]
 
 
-def test_without_seeding_the_palette_rows_are_degraded_placeholders(
+def test_without_seeding_the_palette_rows_are_placeholders_as_the_catalog_knows_them(
     client, user_and_token, tmp_path, monkeypatch
 ):
     """Documents the failure mode the seeder exists to prevent.
@@ -114,7 +113,9 @@ def test_without_seeding_the_palette_rows_are_degraded_placeholders(
     Asserted rather than merely described, so that if the placeholder path ever
     changes, whoever changes it learns that the seeder's rationale moved with
     it. Note every row still claims ``installed: True`` - which is exactly why
-    this is invisible without looking at the rendered fields.
+    this is invisible without looking at the rendered fields. The title and the
+    format are the Data Catalog's: a loader on the canvas says them, and said a
+    GeoJSON file was a CSV while they were made up.
     """
     _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -124,14 +125,41 @@ def test_without_seeding_the_palette_rows_are_degraded_placeholders(
     rows = _palette_rows(client, token, project_id)
 
     assert len(rows) == len(refs), "the refs should still produce palette rows"
+    known = {dataset.dataset_id: dataset.manifest for dataset in catalog_datasets()}
     for row in rows:
-        assert row["title"] == row["dirName"], (
-            "expected the placeholder's dirName-as-title; if this now shows a "
-            "real title, the un-seeded path improved and this test should be "
-            "updated rather than deleted"
-        )
+        manifest = known[row["id"]]
+        assert (row["title"], row["format"]) == (manifest.name, manifest.format)
+        assert "formatGuessed" not in row
         assert row["description"] == NOT_INSTALLED
         assert row["rowCount"] is None and row["featureCount"] is None
+
+
+@pytest.mark.parametrize("ref, title, said", [
+    # Of another account, and not in the Data Catalog.
+    ({"datasetId": "imported.parks", "dirName": "imported.parks@1"}, "imported.parks@1", ("csv", True)),
+    ({"datasetId": "imported.parks", "dirName": "imported.parks@1", "format": "geojson"}, "imported.parks@1", ("geojson", None)),
+    # From before datasets had folders.
+    ({"datasetId": "imported.old", "title": "Old parks", "uri": "curio://old"}, "Old parks", ("csv", True)),
+])
+def test_a_format_nobody_knows_is_a_guess_and_says_so(client, user_and_token, tmp_path, monkeypatch, ref, title, said):
+    from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
+
+    user, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    project_id = create_project(client, token, name="A dataset from elsewhere")
+    repository = InstalledDatasetRepository(user)
+    repository.replace_refs(project_id, [ref])
+    (item,) = repository.list_items(project_id)
+    assert item["title"] == title
+    assert (item["format"], item.get("formatGuessed")) == said
+
+
+def test_only_a_datasets_folder_is_looked_for_in_the_data_catalog():
+    from utk_curio.backend.app.datasets.repositories.installed import _in_the_data_catalog
+
+    assert _in_the_data_catalog("data.utk.chicago-boundary@1").format == "geojson"
+    for folder in ("../datasets/data.utk.chicago-boundary@1", "data.utk.chicago-boundary", "imported.parks@1", ""):
+        assert _in_the_data_catalog(folder) is None, folder
 
 
 def test_after_seeding_the_palette_rows_carry_real_metadata(
@@ -172,8 +200,7 @@ def test_after_seeding_the_palette_rows_carry_real_metadata(
             f"{row['id']}: palette would show the directory name as the title"
         )
         assert row["title"] == dataset.manifest.name, row["title"]
-        # The format chip: a lean ref carries none, so a placeholder always says
-        # "csv". Getting the real one is only possible from the store manifest.
+        # The format chip: a lean ref carries none, so it is the manifest's.
         assert row["format"] == dataset.manifest.format, (
             f"{row['id']}: format chip would read {row['format']!r}, not "
             f"{dataset.manifest.format!r}"

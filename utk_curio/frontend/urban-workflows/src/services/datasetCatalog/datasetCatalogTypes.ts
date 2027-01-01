@@ -294,6 +294,9 @@ export interface DatasetCatalogItem {
   description?: string;
   origin: DatasetOrigin;
   format: DatasetFormat;
+  /** Nobody knows the format: the dataset is not on this machine, nor in the
+   *  Data Catalog, and is listed as a table. */
+  formatGuessed?: boolean;
   uri: string;
   path?: string | null;
   /** Folder name in the dataset store (``<datasetId>@<major>``). Present for catalog (hub) datasets. */

@@ -1,20 +1,44 @@
 /**
- * A narrow node's header shows its title (`useHeaderFit`), a step at a time:
- * the pills go compact only while the title would show less than its floor
- * beside them whole, then the tools step aside only while it would still show
- * less beside compact pills; each step is undone, the last first, once the
- * header has room for the title's floor without it. The layout is faked: jsdom
- * measures nothing.
+ * A narrow node's header shows its title (`useHeaderFit`), a step at a time,
+ * each taken only while the title would show less than its floor beside the
+ * header's tools: the pills go compact, the tabs are icons, the tabs and
+ * Minimize are in the node's menu alone, and last so are Rename and Delete
+ * node. Each step is undone, the last first, once the header has room for the
+ * title's floor without it. The title's room is worked out from the other
+ * parts, the hidden tools among them, so the steps are the same with the
+ * pointer over the node and away from it. The layout is faked: jsdom measures
+ * nothing.
  */
 import React, { useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 
-import { TITLE_FLOOR_PX, useHeaderFit } from "../../components/nodes/useHeaderFit";
+import { TITLE_FLOOR_PX, useHeaderFit, type HeaderFit } from "../../components/nodes/useHeaderFit";
 
 /** What the fake layout measures: the header's width, the title's whole width,
- *  and how much of it shows beside the whole pills, beside compact ones, and
- *  beside compact ones with the tools aside. */
-const layout = { header: 340, whole: 250, besideWhole: 0, besideCompact: 60, besideAside: 200 };
+ *  and each other part's, by what the header draws of it. */
+const LAYOUT = {
+  header: 525,
+  whole: 250,
+  playAndIcon: 48,
+  pencil: 26,
+  pills: 60,
+  compactPills: 24,
+  // One place with the tools, as wide as the wider.
+  status: 39,
+  tabWords: 240,
+  tabIcons: 150,
+  menuAndBin: 70,
+  menuAlone: 26,
+};
+const layout: Record<string, number> = { ...LAYOUT };
+
+/** The least header each step leaves the title its floor in, from the widths above. */
+const NEEDS = {
+  whole: TITLE_FLOOR_PX + 48 + 26 + 60 + 240,
+  compact: TITLE_FLOOR_PX + 48 + 26 + 24 + 240,
+  icons: TITLE_FLOOR_PX + 48 + 26 + 24 + 150,
+  inMenu: TITLE_FLOOR_PX + 48 + 26 + 24 + 70,
+};
 
 /** Every fake ResizeObserver made, with the elements it watches now. */
 const observers: Array<{ callback: () => void; watched: Set<Element> }> = [];
@@ -32,30 +56,49 @@ class FakeResizeObserver {
   }
 }
 
-/** A header; with *editing*, its title's field stands in the title's place,
- *  as EditableNodeHeaderLabel's does. */
-function Header({ resetKey = "title", editing = false }: { resetKey?: string; editing?: boolean }) {
+let fit: HeaderFit;
+
+/** A header as NodeHeader draws it; with *editing*, its title's field stands in
+ *  the title's place, as EditableNodeHeaderLabel's does. */
+function Header({ resetKey = "title", editing = false, tabs = ["widgets", "grammar", "output"] }: {
+  resetKey?: string;
+  editing?: boolean;
+  tabs?: string[];
+}) {
   const [header, setHeader] = useState<HTMLElement | null>(null);
-  const { pillsCompact, toolsAside } = useHeaderFit(header, resetKey);
+  fit = useHeaderFit(header, resetKey);
   return (
     <div ref={setHeader} data-testid="header">
-      <span data-curio-node-title-box="true" data-testid="title-box">
+      <span data-part="playAndIcon" />
+      <span data-curio-node-title-box="true">
         {editing ? (
           <input aria-label="Node title" defaultValue="Mean accumulated shadow by scenario" />
         ) : (
           <span data-curio-node-title="true">Mean accumulated shadow by scenario</span>
         )}
       </span>
-      <span data-testid="pills" data-compact={pillsCompact ? "true" : "false"}>
-        {pillsCompact ? "icon" : "VIZ PACKAGE"}
+      {fit.bare ? null : <span data-part="pencil" />}
+      <span data-part={fit.pillsCompact ? "compactPills" : "pills"} />
+      <span data-curio-header-end="true">
+        {fit.bare ? null : <span data-part="status" data-curio-node-status-word="true" />}
+        <span
+          data-testid="tools"
+          data-part={fit.bare ? "menuAlone" : fit.tabsInMenu ? "menuAndBin" : fit.tabIcons ? "tabIcons" : "tabWords"}
+        >
+          {tabs.map((key) => <a key={key} data-rr-ui-event-key={key} />)}
+        </span>
       </span>
-      <span data-testid="tools" data-aside={toolsAside ? "true" : "false"} />
     </div>
   );
 }
 
-const compactPills = () => screen.getByTestId("pills").getAttribute("data-compact") === "true";
-const toolsAside = () => screen.getByTestId("tools").getAttribute("data-aside") === "true";
+/** How many steps the header takes: 0 whole, 1 compact pills, 2 tabs as
+ *  icons, 3 tabs in the menu, 4 bare. Each comes with those before it. */
+function steps(): number {
+  const taken = [fit.pillsCompact, fit.tabIcons, fit.tabsInMenu, fit.bare];
+  expect(taken).toEqual([...taken].sort((a, b) => Number(b) - Number(a)));
+  return taken.filter(Boolean).length;
+}
 
 /** The observers that watch *element* told that it changed size. */
 const sizeChanged = (element: Element) =>
@@ -75,23 +118,21 @@ beforeAll(() => {
     configurable: true,
     get(this: HTMLElement) {
       if (this.dataset.testid === "header") return layout.header;
-      if (this.hasAttribute("data-curio-node-title")) {
-        // A header not laid out (a minimized node's) lays out nothing in it.
-        if (layout.header === 0) return 0;
-        const header = this.closest('[data-testid="header"]');
-        const pills = header?.querySelector('[data-testid="pills"]');
-        const tools = header?.querySelector('[data-testid="tools"]');
-        if (tools?.getAttribute("data-aside") === "true") return layout.besideAside;
-        return pills?.getAttribute("data-compact") === "true" ? layout.besideCompact : layout.besideWhole;
-      }
-      return 0;
+      // With the pointer away, the title runs over the hidden tools: what it
+      // shows then says nothing of its room beside them.
+      return this.hasAttribute("data-curio-node-title") && layout.header > 0 ? layout.whole : 0;
     },
   });
   Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      if (!this.hasAttribute("data-curio-node-title")) return 0;
-      return layout.header === 0 ? 0 : layout.whole;
+      return this.hasAttribute("data-curio-node-title") && layout.header > 0 ? layout.whole : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return layout.header > 0 ? layout[this.dataset.part ?? ""] ?? 0 : 0;
     },
   });
 });
@@ -100,136 +141,129 @@ afterAll(() => {
   delete (globalThis as any).ResizeObserver;
   delete (HTMLElement.prototype as any).clientWidth;
   delete (HTMLElement.prototype as any).scrollWidth;
+  delete (HTMLElement.prototype as any).offsetWidth;
 });
 
 beforeEach(() => {
   observers.length = 0;
-  Object.assign(layout, { header: 340, whole: 250, besideWhole: 0, besideCompact: 60, besideAside: 200 });
+  Object.assign(layout, LAYOUT);
 });
 
-test("a narrow header shows its pills compact, so its title shows", () => {
+test.each([
+  ["keeps its pills whole and its tabs in words", NEEDS.whole, 0],
+  ["has compact pills", NEEDS.whole - 1, 1],
+  ["still has room for its tabs in words beside compact pills", NEEDS.compact, 1],
+  ["has its tabs as icons", NEEDS.compact - 1, 2],
+  ["still has room for its tabs", NEEDS.icons, 2],
+  ["has its tabs and Minimize in its menu alone", NEEDS.icons - 1, 3],
+  ["still has room for the pencil, the status and Delete node", NEEDS.inMenu, 3],
+  ["has no pencil, status or Delete node", NEEDS.inMenu - 1, 4],
+])("a header that %s: %i px wide", (_what, width, taken) => {
+  layout.header = width;
   render(<Header />);
-  expect(compactPills()).toBe(true);
-});
-
-test("a header with room for both keeps its pills whole", () => {
-  layout.besideWhole = TITLE_FLOOR_PX + 80;
-  render(<Header />);
-  expect(compactPills()).toBe(false);
+  expect(steps()).toBe(taken);
 });
 
 test("a short title that shows whole keeps the pills whole", () => {
-  Object.assign(layout, { whole: 30, besideWhole: 30 });
+  Object.assign(layout, { header: NEEDS.whole - TITLE_FLOOR_PX + 30, whole: 30 });
   render(<Header />);
-  expect(compactPills()).toBe(false);
+  expect(steps()).toBe(0);
 });
 
-test("compact pills are whole again once the header has room for them and the title's floor, not before", () => {
+test("a short title that shows whole beside compact pills keeps the tabs in words", () => {
+  // Whole at 40 px, its floor is its width.
+  Object.assign(layout, { header: NEEDS.compact - TITLE_FLOOR_PX + 40, whole: 40 });
   render(<Header />);
-  expect(compactPills()).toBe(true);
-  // The pills went compact on a 340 px header with the title at 0: whole, they
-  // fit back beside the floor at 340 + 64.
-  resize(340 + TITLE_FLOOR_PX - 10);
-  expect(compactPills()).toBe(true);
-  layout.besideWhole = TITLE_FLOOR_PX + 10;
-  resize(340 + TITLE_FLOOR_PX + 10);
-  expect(compactPills()).toBe(false);
+  expect(steps()).toBe(1);
 });
 
-test("a header whose title shows less than its floor beside compact pills sets its tools aside too", () => {
-  // Beside compact pills the title shows 60 px, short of its 64 px floor.
+test("a header made wider undoes each step once it has room for the title's floor without it, not before", () => {
+  layout.header = 200;
   render(<Header />);
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(true);
+  expect(steps()).toBe(4);
+  for (const [width, left] of [
+    [NEEDS.inMenu, 3],
+    [NEEDS.icons, 2],
+    [NEEDS.compact, 1],
+    [NEEDS.whole, 0],
+  ]) {
+    resize(width - 1);
+    expect(steps()).toBe(left + 1);
+    resize(width);
+    expect(steps()).toBe(left);
+  }
 });
 
-test("a header whose title shows its floor beside compact pills keeps its tools in the row", () => {
-  layout.besideCompact = TITLE_FLOOR_PX + 16;
+test("the header is measured again when what sits beside the title grows, though the header keeps its width", () => {
+  // Room at first, with the editor's tabs not there yet. Only the tools report
+  // a change, not the header.
+  Object.assign(layout, { header: NEEDS.icons, tabWords: 60 });
   render(<Header />);
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(false);
+  expect(steps()).toBe(0);
+  layout.tabWords = LAYOUT.tabWords;
+  sizeChanged(screen.getByTestId("tools"));
+  expect(steps()).toBe(2);
 });
 
-test("a header with room for its title keeps its pills whole and its tools in the row", () => {
-  layout.besideWhole = TITLE_FLOOR_PX + 80;
+test("a status word wider than the tools, as Needs a package beside the few a read-only canvas has, takes the room it needs", () => {
+  Object.assign(layout, { header: NEEDS.whole, status: LAYOUT.tabWords });
+  const { unmount } = render(<Header />);
+  expect(steps()).toBe(0);
+  unmount();
+  layout.status = LAYOUT.tabWords + 1;
   render(<Header />);
-  expect(compactPills()).toBe(false);
-  expect(toolsAside()).toBe(false);
+  expect(steps()).toBe(1);
 });
 
-test("a short title that shows whole beside compact pills keeps the tools in the row", () => {
-  // Whole at 40 px, it shows whole beside compact pills: its floor is its width.
-  Object.assign(layout, { whole: 40, besideWhole: 10, besideCompact: 40 });
-  render(<Header />);
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(false);
-});
-
-test("tools set aside come back into the row once the header has room for the title's floor beside them, not before", () => {
-  render(<Header />);
-  expect(toolsAside()).toBe(true);
-  // They stepped aside on a 340 px header with the title at 60 beside compact
-  // pills: back in the row, the title reaches its floor at 340 + 4.
-  resize(340 + (TITLE_FLOOR_PX - 60) - 1);
-  expect(toolsAside()).toBe(true);
-  layout.besideCompact = TITLE_FLOOR_PX + 1;
-  resize(340 + (TITLE_FLOOR_PX - 60) + 1);
-  expect(toolsAside()).toBe(false);
-  expect(compactPills()).toBe(true);
-});
-
-test("the title is measured again when what sits beside it grows, though the header keeps its width", () => {
-  // Room at first, then something beside the title takes room from it. Only
-  // the title's box reports a change, not the header: the header takes both
-  // steps.
-  layout.besideWhole = TITLE_FLOOR_PX + 80;
-  render(<Header />);
-  expect(compactPills()).toBe(false);
-  layout.besideWhole = 20;
-  sizeChanged(screen.getByTestId("title-box"));
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(true);
-});
-
-test("a new key, such as a new title or another run status, measures the header anew from its first step", () => {
+test("a tab that goes measures the header anew, though the tabs are in the menu and no size changes", async () => {
+  layout.header = NEEDS.icons - 1;
   const { rerender } = render(<Header />);
-  expect(toolsAside()).toBe(true);
+  expect(steps()).toBe(3);
+  // One tab is left, which has room as a word.
+  layout.tabWords = 60;
+  await act(async () => {
+    rerender(<Header tabs={["output"]} />);
+  });
+  expect(steps()).toBe(0);
+});
+
+test("a new key, such as a new title or a pill gone, measures the header anew from its first step", () => {
+  layout.header = NEEDS.whole - TITLE_FLOOR_PX + 40;
+  const { rerender } = render(<Header />);
+  expect(steps()).toBe(1);
   // A shorter title that shows whole beside the whole pills.
-  Object.assign(layout, { whole: 40, besideWhole: 40 });
+  layout.whole = 40;
   rerender(<Header resetKey="a shorter title" />);
-  expect(compactPills()).toBe(false);
-  expect(toolsAside()).toBe(false);
+  expect(steps()).toBe(0);
 });
 
 test("a new key while the title is edited keeps the steps, and the title's return measures the header anew", async () => {
+  layout.header = NEEDS.icons;
   const { rerender } = render(<Header />);
-  expect(toolsAside()).toBe(true);
-  // A run ends while the title is edited: its field stands in its place, and
-  // there is no title to measure.
-  rerender(<Header resetKey="title|done" editing />);
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(true);
+  expect(steps()).toBe(2);
+  // The dataset's pill goes while the title is edited: its field stands in its
+  // place, and there is no title to measure.
+  rerender(<Header resetKey="title|no pill" editing />);
+  expect(steps()).toBe(2);
   // The edit ends with no size changed, and the header now has room for the
-  // title beside the whole pills: the title's return alone measures it anew.
-  layout.besideWhole = TITLE_FLOOR_PX + 80;
+  // title beside words: the title's return alone measures it anew.
+  Object.assign(layout, { pills: 0, tabWords: 60 });
   await act(async () => {
-    rerender(<Header resetKey="title|done" />);
+    rerender(<Header resetKey="title|no pill" />);
   });
-  expect(compactPills()).toBe(false);
-  expect(toolsAside()).toBe(false);
+  expect(steps()).toBe(0);
 });
 
 test("a new key while the header is not laid out keeps the steps until it is", () => {
+  layout.header = NEEDS.icons;
   const { rerender } = render(<Header />);
-  expect(toolsAside()).toBe(true);
-  // A run ends while the node is minimized, its header 0 px wide.
+  expect(steps()).toBe(2);
+  // The node is minimized, its header 0 px wide.
   layout.header = 0;
-  rerender(<Header resetKey="title|done" />);
-  expect(compactPills()).toBe(true);
-  expect(toolsAside()).toBe(true);
-  // Opened again, its header has room for the title beside the whole pills.
-  layout.besideWhole = TITLE_FLOOR_PX + 80;
-  resize(340);
-  expect(compactPills()).toBe(false);
-  expect(toolsAside()).toBe(false);
+  rerender(<Header resetKey="title|no pill" />);
+  expect(steps()).toBe(2);
+  // Opened again, its header has room for the title beside words.
+  Object.assign(layout, { pills: 0, tabWords: 60 });
+  resize(NEEDS.icons);
+  expect(steps()).toBe(0);
 });

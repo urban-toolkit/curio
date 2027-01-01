@@ -1,0 +1,157 @@
+/* The name of a chart, a map or images while the canvas is zoomed out, in free
+   room alone (NodeCaption). 1em is 11 px on screen at any zoom, as in a
+   summary (NodeSummary.module.css). */
+
+/* How wide a name can be: as its card at least. Past it, where the canvas is free
+   (roomBeside), up to 26em, and to 7em past the right-most node: a fit of the whole
+   canvas leaves as much there. A small note's is so too (NoteSummary). */
+.beside {
+  /* Each set on the element, in the canvas's px. */
+  --curio-caption-wide: 0px;
+  --curio-caption-card: 0px;
+  --curio-caption-edge: 0px;
+  width: max-content;
+  max-width: min(
+    var(--curio-caption-wide),
+    max(var(--curio-caption-card), min(26em, var(--curio-caption-edge) + 7em))
+  );
+}
+
+.over,
+.line {
+  /* Each set on the element, in the canvas's px (Place). */
+  --curio-caption-over: 0px;
+  --curio-caption-lift: 0px;
+  position: absolute;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  font-family: var(--curio-font-family);
+  font-size: calc(11px / var(--curio-zoom, 1));
+  line-height: 1.3;
+  color: var(--curio-text-primary);
+}
+
+/* Over the card and what stands on its top edge, with room over the icon for its mark. */
+.over {
+  bottom: calc(100% + var(--curio-caption-lift));
+  gap: 0.5em;
+  padding: 0.5em 0 0.35em;
+  /* It is read over the edges and the scenario boxes behind it. */
+  text-shadow:
+    0 0 0.2em var(--curio-page-bg),
+    0 0 0.2em var(--curio-page-bg),
+    0 0 0.2em var(--curio-page-bg);
+}
+
+/* The canvas beside its words is not the node's. */
+.over,
+.over .words {
+  pointer-events: none;
+}
+
+.over > :not(.words),
+.over .words > * {
+  pointer-events: auto;
+}
+
+/* A line at the card's top edge, like the tab of a folder. It ends where the
+   card's empty strip does, 42 px down, and starts in the gap over the card, as
+   high as a line is or as the two leave room for. The dot on that edge lies
+   under it. */
+.line {
+  --curio-caption-tall: min(1.5em, calc(var(--curio-caption-over) + 42px));
+  z-index: 2;
+  top: calc(42px - var(--curio-caption-tall));
+  height: var(--curio-caption-tall);
+  gap: 0.35em;
+  padding: 0 0.5em 0 0.35em;
+  font-size: min(calc(11px / var(--curio-zoom, 1)), calc((var(--curio-caption-over) + 42px) / 1.15));
+  line-height: 1.15;
+  /* The card's own, which is dark on a node a keyword highlights. */
+  background: inherit;
+  border-radius: 0.45em 0.45em 0.45em 0;
+}
+
+:global(.curio-node-card.is-highlighted) > .line {
+  color: var(--curio-text-on-dark);
+}
+
+/* The card's ring goes around the line too, but not between the two: under it
+   only where it reaches past the card. */
+:global([data-curio-far] .curio-node-card:is(.is-selected, [data-curio-node-status="error"])) > .line {
+  box-shadow: 0 0 0 calc(2px / var(--curio-zoom)) var(--curio-node-accent);
+  clip-path: polygon(
+    -1em -1em,
+    calc(100% + 1em) -1em,
+    calc(100% + 1em) calc(100% + 1em),
+    var(--curio-caption-card) calc(100% + 1em),
+    var(--curio-caption-card) 100%,
+    -1em 100%
+  );
+}
+
+:global([data-curio-far] .curio-node-card[data-curio-node-status="error"]) > .line {
+  box-shadow: 0 0 0 calc(2.5px / var(--curio-zoom)) var(--curio-danger-text);
+}
+
+.words {
+  min-width: 0;
+  display: flex;
+  column-gap: 0.6em;
+  overflow: hidden;
+}
+
+/* One line: a type longer than the room beside the name is cut, and one with no
+   room for a word of it wraps out of sight. */
+.over .words {
+  flex-wrap: wrap;
+  height: 1.3em;
+}
+
+.over .words:has(input),
+.line .words:has(input) {
+  flex: none;
+  width: 16em;
+  height: auto;
+}
+
+.over:has(input),
+.line:has(input) {
+  max-width: none;
+}
+
+.name,
+.type {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 700;
+}
+
+.type {
+  flex: 1 1 6em;
+  max-width: max-content;
+  color: var(--curio-text-secondary);
+}
+
+.field {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.1em 0.4em;
+  border: 0.09em solid var(--curio-top-bar-bg);
+  border-radius: 0.35em;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+  font: inherit;
+  font-weight: 700;
+}
+
+.field:focus {
+  outline: none;
+}

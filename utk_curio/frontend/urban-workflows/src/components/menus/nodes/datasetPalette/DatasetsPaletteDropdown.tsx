@@ -19,6 +19,7 @@ import {
   useDatasetCatalog,
   prefetchDatasetCatalog,
 } from "../../../../services/datasetCatalog";
+import { markRevealed } from "../scrollToPaletteItem";
 import { TOOLS_PALETTE_DROPDOWN_ATTR, TOOLS_PALETTE_PANEL_ATTR } from "../toolsPaletteDismiss";
 import { buildSaveableLiveOutputs } from "../../../../utils/saveOutputDataset";
 import { DatasetGroupRow, DatasetRow } from "./DatasetPaletteRows";
@@ -135,7 +136,7 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
   const total = projectCount + savedCount;
 
   // A node's DATASET chip requests a reveal: open the palette, then scroll the
-  // matching row into view and pulse it. Mirrors the package palette behaviour.
+  // matching row into view and mark it, as the other palettes do.
   useEffect(() => {
     if (datasetRevealId) setOpen(true);
   }, [datasetRevealId, setOpen]);
@@ -145,7 +146,6 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
     let cancelled = false;
     let attempts = 0;
     const maxAttempts = 48;
-    let pulseTimer: number | undefined;
 
     const tryReveal = (): void => {
       if (cancelled) return;
@@ -168,8 +168,7 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
         return;
       }
       anchor.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
-      anchor.classList.add(styles.revealPulse);
-      pulseTimer = window.setTimeout(() => anchor.classList.remove(styles.revealPulse), 1400);
+      markRevealed(anchor);
       setDatasetRevealId(null);
     };
 
@@ -177,7 +176,6 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
-      if (pulseTimer !== undefined) window.clearTimeout(pulseTimer);
     };
   }, [open, datasetRevealId, setDatasetRevealId, installedRows, savedOutputRows, catalog.items, openDatasetDetails]);
 

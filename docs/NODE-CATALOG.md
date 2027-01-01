@@ -100,7 +100,7 @@ There are two places you manage node packages:
 
 **I want other users on this install to be able to add a package I built.** Build it with **Save as package node** ([part 4](#4-creating-a-package-from-a-canvas-node)), then click **Publish** on it in the Tools panel's **Node Catalog** dropdown or in the `/catalog/nodes` details drawer.
 
-**I edit someone else's dataflow and want to add a package of mine.** On a dataflow whose owner invited you to edit it ([Collaboration](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a package reaches the dataflow through the owner's review. **Add to project** in the drawer asks the owner to add it, once you confirm, a card you drop on the canvas makes its node at once and asks too, and **Import package** puts an archive's package in your own account and asks. The node's **PACKAGE** pill reads **WAITING** until the owner reviews it. The owner's drawer lists your request under **Waiting for review**, with your name, the package's version and publisher and the permissions it asks for. **Apply** opens the review the owner's own **Add to project** opens; confirming there copies the package into the owner's account, its files checked against the record its install wrote, installs its libraries there and adds it to the dataflow, and your runs then use the owner's copy. **Dismiss** leaves nothing behind. A package of the shared catalog asks the owner too, and the owner's **Apply** installs it from the catalog.
+**I edit someone else's dataflow and want to add a package of mine.** On a dataflow whose owner invited you to edit it ([Collaboration](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a package reaches the dataflow through the owner's review. **Add to project** in the drawer asks the owner to add it, once you confirm, a card you drop on the canvas makes its node at once and asks too, and **Import package** puts an archive's package in your own account and asks. The node has a **WAITING** pill until the owner reviews it. The owner's drawer lists your request under **Waiting for review**, with your name, the package's version and publisher and the permissions it asks for. **Apply** opens the review the owner's own **Add to project** opens; confirming there copies the package into the owner's account, its files checked against the record its install wrote, installs its libraries there and adds it to the dataflow, and your runs then use the owner's copy. **Dismiss** leaves nothing behind. A package of the shared catalog asks the owner too, and the owner's **Apply** installs it from the catalog.
 
 **I want a node of someone else's dataflow in a package of my own.** Save it with **Save as package node**: the package goes into your account, and the node on the dataflow stays as it is ([part 4](#on-someone-elses-dataflow)).
 
@@ -138,7 +138,7 @@ Your canvas of such a dataflow draws the nodes of a package the owner added to i
 When you have only a dataflow's link, its canvas draws the nodes of a package the owner added to it that you do not have from the owner's copy too. That copy never runs for you, and none of its code reaches you:
 
 - A chart, a map, a Simple View or a Data Pool draws its input as the built-in one does.
-- On a node with code, **Run this node** shows the node's stored result while nothing that made it changed, after an update of Curio too. The node's output panel says when the result was made. **Save output dataset** adds nothing to your Data Catalog.
+- On a node with code, **Run this node** shows the node's stored result while nothing that made it changed, after an update of Curio too. The node's output panel says when the result was made. **Save output** adds nothing to your Data Catalog.
 - When the node's code or something above it changed, or no result is stored, its header reads **Needs a package**. Its last result stays, grayed, and the node says which package it needs and how to get it.
 
 How to get the package:
@@ -162,7 +162,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 ### Save as package node
 
 1. Drop a node onto the canvas, either a built-in or one from an installed package, and edit its code as usual.
-2. Click the **cog** on the node header to open the **Node settings** modal. Change the label, ports, or editor mode if you want.
+2. Open **Node settings** in the node's menu, which the **...** in its header opens. Change the label, ports, or editor mode if you want.
 3. Click **Save as package node…**. A picker appears.
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind. A node on someone else's dataflow stays as it is ([below](#on-someone-elses-dataflow)).

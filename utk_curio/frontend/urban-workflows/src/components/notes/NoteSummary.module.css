@@ -1,0 +1,108 @@
+/* A note while the canvas is zoomed out. 1em is 11 px on screen at any zoom, as
+   in the other nodes' summaries (NodeSummary.module.css). */
+.summary {
+  /* How many whole lines its card has room for: set on the element (roomOf). */
+  --curio-note-lines: 1;
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 0.35em 0.6em 0;
+  overflow: hidden;
+  font-family: var(--curio-font-family);
+  font-size: calc(11px / var(--curio-zoom, 1));
+  line-height: 1.3;
+}
+
+/* Whole lines, as many as its card has room for, and the gap under its heading. */
+.lines {
+  max-height: calc(var(--curio-note-lines) * 1.3em + 0.3em);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* A card too small for its text: its heading in the middle, past the card's right
+   edge where the canvas is free (`.beside` in NodeCaption.module.css). */
+.small {
+  right: auto;
+  min-width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 0.35em;
+}
+
+.small .lines {
+  min-width: 0;
+}
+
+/* The card's ring goes around all of it. */
+:global([data-curio-far] .curio-node-card.is-selected) > .small {
+  box-shadow: 0 0 0 calc(2px / var(--curio-zoom)) var(--curio-node-accent);
+}
+
+.heading {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  hyphens: auto;
+  font-weight: 700;
+}
+
+.line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+/* Its markdown at one size, a heading among its lines told by its weight. Its
+   links are read here, not opened: a press is the note's. */
+.text {
+  margin-top: 0.3em;
+  pointer-events: none;
+}
+
+.small .text {
+  display: none;
+}
+
+.text * {
+  margin: 0;
+  color: inherit;
+  font-size: 1em;
+  line-height: inherit;
+}
+
+.text :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+/* Its heading's field, past the edge of a card too small for it. */
+.summary:has(input) {
+  right: auto;
+  min-width: 100%;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
+}
+
+.lines:has(input) {
+  max-height: none;
+  overflow: visible;
+}
+
+.field {
+  width: 16em;
+  box-sizing: border-box;
+  padding: 0.1em 0.4em;
+  border: 0.09em solid var(--curio-top-bar-bg);
+  border-radius: 0.35em;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+  font: inherit;
+  font-weight: 700;
+}
+
+.field:focus {
+  outline: none;
+}

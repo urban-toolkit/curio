@@ -100,6 +100,8 @@ interface RawPackageTemplate {
   backendHandler?: string | null;
   /** Whether a node of this template loads the dataset it names. */
   loadsDataset?: boolean;
+  /** The icon of each type of data such a node can load, or null. */
+  dataIconRefs?: Record<string, string> | null;
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;
@@ -341,6 +343,7 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
     ...(document ? { document } : {}),
     ...(template.behavior ? { behavior: template.behavior } : {}),
     ...(template.loadsDataset === true ? { loadsDataset: true } : {}),
+    ...(template.dataIconRefs ? { dataIconRefs: template.dataIconRefs } : {}),
     ...(template.opensOnControls === true ? { opensOnControls: true } : {}),
     ...(template.starterIsContent === true ? { starterIsContent: true } : {}),
     ...(template.view ? { view: template.view } : {}),
@@ -356,11 +359,11 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
   };
 }
 
-/** Every `iconRef` the packages' templates name. */
+/** Every icon the packages' templates name, each type of data's among them. */
 function templateIconRefs(packages: RawPackage[]): Array<string | null> {
   return packages.flatMap((pkg) => {
     const templates: RawPackageTemplate[] = Array.isArray(pkg.templates) ? pkg.templates : [];
-    return templates.map((template) => template.iconRef);
+    return templates.flatMap((template) => [template.iconRef, ...Object.values(template.dataIconRefs ?? {})]);
   });
 }
 

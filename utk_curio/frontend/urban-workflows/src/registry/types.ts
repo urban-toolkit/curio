@@ -344,6 +344,9 @@ export interface NodeDescriptor {
   /** True when the template declares `loadsDataset`: a node of it loads the
    *  dataset it names (`loadsData` in `registry/declaredNodes`). */
   loadsDataset?: boolean;
+  /** The icon of each type of data such a node can load, by the names its
+   *  manifest gives them: the badge on the node's icon (NodeIconTile). */
+  dataIconRefs?: Record<string, string>;
   /** True when the template declares `opensOnControls`: a node of it shows
    *  only its controls on its Widgets tab, and opens there while its code or
    *  spec reads one of its widgets (NodeEditor). */

@@ -97,6 +97,7 @@ from .utils import (
     api_json,
     assert_vega_canvas_rendered,
     canvas_nodes,
+    choose_in_node_menu,
     connect_nodes,
     dismiss_toasts,
     drag_to_canvas,
@@ -104,6 +105,7 @@ from .utils import (
     node_locator,
     open_tools_palette,
     close_tools_palette,
+    pin_node,
     play_node,
     read_node_error_text,
     read_node_output_text,
@@ -451,38 +453,9 @@ def _clear_canvas(run: StressRun) -> int:
     return len(survivors)
 
 
-#: Node-header icons are FontAwesome SVGs. Their ``title`` prop is consumed by
-#: FontAwesomeIcon (it is in DEFAULT_PROP_KEYS) rather than forwarded as a DOM
-#: attribute, so ``[title="Delete node"]`` matches nothing. The icon class is
-#: the handle the feature tour already relies on for the dashboard pin.
-HEADER_ICONS = {
-    "Minimize": ("fa-minus",),
-    "Delete node": ("fa-xmark",),
-    "Save template": ("fa-floppy-disk",),
-    "Pin to dashboard": ("fa-circle",),
-    "Unpin from dashboard": ("fa-circle-dot",),
-}
-
-
 def _header_icon(page, node_id: str, title: str):
-    """One node-header icon, addressed the only way that is stable.
-
-    Tries the accessible name first - FontAwesome renders ``title`` as a
-    ``<title>`` child with ``aria-labelledby``, which *should* give the button a
-    name - and falls back to the icon class, which is what actually works today.
-    """
-    node = node_locator(page, node_id)
-    named = node.get_by_role("button", name=title, exact=True)
-    if named.count():
-        return named.first
-    classes = HEADER_ICONS.get(title, ())
-    selector = ", ".join(f'svg[role="button"].{cls}' for cls in classes)
-    if not selector:
-        return node.locator(f'[data-tooltip="{title}"]').first
-    # fa-circle also prefix-matches fa-circle-dot in a class selector? No: CSS
-    # class selectors match whole tokens, so .fa-circle never matches
-    # class="fa-circle-dot". The two pin states stay distinguishable.
-    return node.locator(selector).first
+    """One of a node header's buttons, by its name."""
+    return node_locator(page, node_id).get_by_role("button", name=title, exact=True).first
 
 
 #: NodeEditor renders its pills as react-bootstrap ``Nav.Link``s keyed by
@@ -492,7 +465,6 @@ EDITOR_TABS = {
     "Code": "code",
     "Widgets": "widgets",
     "Grammar": "grammar",
-    "Provenance": "provenance",
     "Output": "output",
 }
 
@@ -924,14 +896,14 @@ def chapter_canvas(run: StressRun) -> None:
 
     with run.step("Pin a node to the dashboard, then unpin it"):
         center_on(page, transform, zoom=0.9)
-        activate_header_icon(_header_icon(page, transform, "Pin to dashboard"))
+        pin_node(page, transform)
         page.wait_for_timeout(800)
-        activate_header_icon(_header_icon(page, transform, "Unpin from dashboard"))
+        pin_node(page, transform, on=False)
         page.wait_for_timeout(800)
 
     with run.step("Walk the node editor tabs"):
         center_on(page, transform, zoom=0.9)
-        # Provenance is not among them: its pill opens the provenance drawer
+        # Provenance is not among them: the node's menu opens it in the drawer
         # (the step "A node's own runs in the provenance drawer").
         for tab in ("Code", "Widgets", "Output"):
             pill = _editor_tab(page, transform, tab)
@@ -952,9 +924,7 @@ def chapter_canvas(run: StressRun) -> None:
         _editor_tab(page, transform, "Code").first.dispatch_event("click")
 
     with run.step("Open Node settings and read its whole form"):
-        node = node_locator(page, transform)
-        cog = node.get_by_role("button", name=re.compile("^Node settings for"))
-        activate_header_icon(cog.first)
+        choose_in_node_menu(page, transform, "Node settings")
         expect(page.locator("#kind-config-label")).to_be_visible(timeout=15000)
         run.snap("node-settings-modal")
 
@@ -1372,10 +1342,7 @@ def chapter_nodes(run: StressRun) -> None:
         )
 
     with run.step("Give the new node its identity in Node settings"):
-        node = node_locator(page, node_id)
-        activate_header_icon(
-            node.get_by_role("button", name=re.compile("^Node settings for")).first
-        )
+        choose_in_node_menu(page, node_id, "Node settings")
         expect(page.locator("#kind-config-label")).to_be_visible(timeout=15000)
         page.locator("#kind-config-label").fill("Stress Describe")
         page.locator("#kind-config-description").fill(
@@ -2614,10 +2581,8 @@ def chapter_views(run: StressRun) -> None:
         run_all(run, timeout_ms=420000)
         before = len(canvas_nodes(page))
         for node in canvas_nodes(page)[:2]:
-            pin = _header_icon(page, node["id"], "Pin to dashboard")
-            if pin.count():
-                activate_header_icon(pin)
-                page.wait_for_timeout(500)
+            pin_node(page, node["id"])
+            page.wait_for_timeout(500)
         # The dashboard renders what is saved, so save first. From an unsaved
         # dataflow this also creates the project the dashboard's URL names.
         tour.click(page.locator("[data-curio-save-state]").first, force=True)
@@ -2663,13 +2628,11 @@ def chapter_views(run: StressRun) -> None:
         if nodes:
             node_id = nodes[0]["id"]
             center_on(page, node_id, zoom=1.0)
-            pill = _editor_tab(page, node_id, "Provenance")
-            if pill.count():
-                pill.first.dispatch_event("click")
-                page.get_by_role("dialog", name="Node provenance").wait_for(state="visible", timeout=20000)
-                page.wait_for_timeout(1800)
-                run.snap("node-provenance")
-                _close_modal(page)
+            choose_in_node_menu(page, node_id, "Provenance")
+            page.get_by_role("dialog", name="Node provenance").wait_for(state="visible", timeout=20000)
+            page.wait_for_timeout(1800)
+            run.snap("node-provenance")
+            _close_modal(page)
 
     with run.step("Share the dataflow read-only", may_fail=True):
         share = page.get_by_test_id("share-menu-btn")

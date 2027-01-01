@@ -5,14 +5,14 @@ import type { NodeCategory } from "../registry/types";
  *
  * Colour on a node means its category, and that has to hold everywhere the
  * node shows up: the left border the canvas paints, the miniature inside a
- * project card's thumbnail, the category pill in the node's own title bar, the
+ * project card's thumbnail, the tile of the icon in the node's own header, the
  * package card in the Node Catalog (browse page and canvas drawer), and the
  * category chips in the catalog's filter bar.
  *
  * Those surfaces used to each pick their own colour. Two of them hand-kept
  * copies of the same hex map, the catalog picked one by hashing the package's
  * directory name (so three `data` packages could render in three unrelated
- * colours), and the title-bar pill was a single flat peach for every category.
+ * colours), and the node's header had a single flat peach for every category.
  *
  * The values live in `src/styles/curioTokens.css` under "Node category
  * palette". Everything here is a `var(--curio-category-*)` reference rather

@@ -500,7 +500,7 @@
         "saves": {
           "type": "boolean",
           "default": false,
-          "description": "For a tool that changes lines: when true, Curio adds 'save' to its parameters, which turns on Save output dataset on the Map Editor the changes go into."
+          "description": "For a tool that changes lines: when true, Curio adds 'save' to its parameters, which turns on Save output on the Map Editor the changes go into."
         }
       },
       "additionalProperties": false,
@@ -666,6 +666,15 @@
           "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*$",
           "description": "Any Font Awesome solid or brands icon, as 'fa-solid:<name>' or 'fa-brands:<name>' (e.g. 'fa-solid:upload', 'fa-brands:python', 'fa-solid:tree'). The frontend loads the icon when it builds the palette; a name Font Awesome does not have shows a cube."
         },
+        "dataIconRefs": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]*$" },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*$"
+          },
+          "description": "For a template that declares loadsDataset: the icon of each type of data a node of it can load, named as iconRef names one. A node's icon carries it as a small badge. A type is a format of the Data Catalog ('geojson', 'csv', 'geotiff', 'collection', ...), or what a run returned when no format is known: 'dataframe', 'geodataframe' or 'raster'. A type left out has no badge."
+        },
         "paletteOrder": {
           "type": "integer",
           "description": "Sort key in the palette (lower = earlier). Omit to use the default 1000+offset (third-party packages sort after built-ins)."
@@ -710,7 +719,7 @@
         },
         "hasProvenance": {
           "type": "boolean",
-          "description": "Whether the node's header has a Provenance button, which opens its runs in the provenance drawer. Defaults to true; set to false to suppress (e.g. on display-only kinds)."
+          "description": "Whether the node's menu has Provenance, which opens its runs in the provenance drawer. Defaults to true; set to false to suppress (e.g. on display-only kinds)."
         },
         "backendHandler": {
           "type": "string",

@@ -52,6 +52,7 @@ from .utils import (
     stub_db_login,
     tooltip_saying,
     wait_for_node_settled,
+    zoom_in_on,
 )
 
 pytestmark = pytest.mark.accounts
@@ -199,7 +200,8 @@ def garden(app_frontend, current_server: str, page, uninstall_packages):  # noqa
 
 
 def _type_at(page, node_id: str, after: str, keys: str) -> None:
-    """Type *keys* right after the first *after* in the node's editor."""
+    """Type *keys* right after the first *after* in the node's editor, zoomed in on the node."""
+    zoom_in_on(page, node_id)
     page.wait_for_function(_CARET_JS, arg={"nodeId": node_id, "after": after}, timeout=30000)
     page.keyboard.type(keys)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from ..utils import frame_node, play_node
+from ..utils import frame_node, play_node, zoom_in_on
 from .framework import Ctx, walkthrough
 from .steps import first_node_of_type
 from .agent_catalog import TAG_ROW_FIRST_CARD
@@ -276,6 +276,7 @@ def data_pool_scrolls_sideways(ctx: Ctx) -> None:
     ctx.say("Run the pool", "It needs a table before there is anything to scroll.")
     play_node(page, node_id)
 
+    zoom_in_on(page, node_id)
     scroller = pool.locator('[data-curio-datapool-scroll="true"]').first
     scroller.wait_for(state="visible", timeout=120000)
     ctx.focus(pool, hold=1200)

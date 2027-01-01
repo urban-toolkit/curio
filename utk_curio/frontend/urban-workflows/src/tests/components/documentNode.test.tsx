@@ -124,8 +124,7 @@ function mount(nodeType: string, document: string, data: Record<string, unknown>
 describe("its Grammar tab", () => {
   test("is the code editor in JSON, under its grammar's rules, with the text output below", () => {
     const { container, unmount } = mount(GARDEN_PLAN, DOCUMENT, { widgets: [SEASON], input: TABLE, inputSlots: [TABLE] });
-    expect([...container.querySelectorAll(".nav-link")].map((tab) => tab.getAttribute("aria-label"))).toEqual(
-      ["Widgets", "Grammar", "Provenance"]);
+    expect([...container.querySelectorAll(".nav-link")].map((tab) => tab.getAttribute("aria-label"))).toEqual(["Widgets", "Grammar"]);
     const [monaco, ...others] = screen.getAllByTestId("monaco");
     expect(others).toEqual([]);
     expect([monaco.dataset.language, monaco.dataset.path]).toEqual(["json", "document-garden.json"]);

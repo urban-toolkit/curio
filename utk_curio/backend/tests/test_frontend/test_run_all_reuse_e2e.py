@@ -307,7 +307,7 @@ def test_a_reopened_dataflow_shows_each_node_its_last_result_and_runs_nothing(
         _wait_for_output(page, node_id, name, "The dataflow opened again")
     assert_vega_canvas_rendered(page, CHART_ID, timeout=90000)
     for node_id, marks in ((LOADER_ID, 1), (SAYER_ID, 1), (READER_ID, 0)):
-        expect(node_locator(page, node_id).locator('[data-tooltip="Executed"]')).to_have_count(marks, timeout=30000)
+        expect(node_locator(page, node_id).locator('[data-curio-node-icon] [data-tooltip="Executed"]')).to_have_count(marks, timeout=30000)
     assert runs.stop() == [], "opening the dataflow again ran a node"
 
 

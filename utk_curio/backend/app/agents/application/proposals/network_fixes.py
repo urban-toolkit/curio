@@ -11,7 +11,7 @@ agent's name, and a person undoes one fix or all of them, as any change of a
 map's lines does (``map_changes.py``, which says who may ask one, and where and
 when it writes). That no Map Editor feeds the map is said before a line or a
 fix is read. With ``save`` in place of either, the call turns on that Map
-Editor's Save output dataset (``map_changes.save``).
+Editor's Save output (``map_changes.save``).
 """
 
 from __future__ import annotations

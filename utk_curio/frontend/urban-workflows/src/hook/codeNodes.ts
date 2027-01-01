@@ -97,7 +97,7 @@ export interface CodeNodeRuntime {
     outputCallback: unknown;
     interactionsCallback: unknown;
     propagationCallback: unknown;
-    /** The deployment's default for a node's "Save output dataset". */
+    /** The deployment's default for a node's "Save output". */
     defaultSaveOutputDataset: boolean;
     /** Where a node with no place of its own goes. */
     position: () => { x: number; y: number };

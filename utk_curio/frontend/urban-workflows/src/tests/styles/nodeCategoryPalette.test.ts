@@ -13,9 +13,10 @@ import type { NodeCategory } from "../../registry/types";
  * Node colour means node category, and it has to mean that everywhere.
  *
  * A node shows up in five places: its left border on the canvas, the miniature
- * inside a project card's thumbnail, the category pill in its own title bar,
- * the package card in the Node Catalog browse page, and the package card in
- * the in-canvas Node Catalog drawer. Those used to disagree:
+ * inside a project card's thumbnail, the tile of its icon in its own title bar
+ * (a pill naming the category, before), the package card in the Node Catalog
+ * browse page, and the package card in the in-canvas Node Catalog drawer. Those
+ * used to disagree:
  *
  *  - the canvas and the thumbnail held two hand-kept copies of the same hexes;
  *  - both catalog cards picked a colour by hashing the package's *directory
@@ -55,9 +56,9 @@ const CATEGORY_SURFACES: { file: string; prefixes: string[] }[] = [
     prefixes: ["categoryBadge"],
   },
   {
-    // The pill in a node's own title bar on the canvas.
-    file: "components/packages/editing/PackageMetaHeader.module.css",
-    prefixes: ["categoryBadge"],
+    // The tile of a node's icon, in its header on the canvas and on its chip.
+    file: "components/nodes/NodeIconTile.module.css",
+    prefixes: ["tile"],
   },
 ];
 
