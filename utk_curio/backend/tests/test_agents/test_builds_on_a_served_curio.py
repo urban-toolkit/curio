@@ -181,6 +181,11 @@ def test_a_node_gets_its_tries_over_every_pass_of_a_solve_and_no_more(driven, mo
     unwritten = record.problems[0]
     assert (unwritten["part"], unwritten["name"]) == ("built", "Doubled")
     assert unwritten["error"].startswith("nobody wrote what it holds: ") and "no such row" in unwritten["error"]
+    # Each try is kept, by its node: what was wrong with it, and its code.
+    doubled = next(node["node"] for node in record.nodes if node["name"] == "Doubled")
+    tried = record.as_dict()["tried"][doubled]
+    assert len(tried) >= 3, tried
+    assert all("no such row" in one["code"] and "no such row" in one["detail"] for one in tried), tried
 
 
 def test_what_a_solve_left_when_its_own_time_was_over_is_solved_in_the_next(driven, monkeypatch):

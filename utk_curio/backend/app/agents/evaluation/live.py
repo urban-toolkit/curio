@@ -328,6 +328,8 @@ class LiveRun:
                 self._apply_under_policy(project_id, attachment_id, proposals, fixture)
                 if any(part.get("tool") == "dataflow.plan.write" for part in changes) and time.monotonic() < deadline:
                     solve_results, record.tries = self._solve(project_id, attachment_id, deadline)
+                    record.tried = {node: result["attempts"] for node, result in solve_results.items()
+                                    if result.get("attempts")}
                 timed_out = time.monotonic() > deadline
             finally:
                 # Whatever came of it, it was spent.

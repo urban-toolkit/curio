@@ -137,6 +137,8 @@ class AttemptRecord:
     #: :attr:`usage` sums, and how often Solve tried each node, by its id.
     runs: list = field(default_factory=list)
     tries: dict = field(default_factory=dict)
+    #: Each of those tries as Solve tells it, by its node's id: what was wrong with it, and the code it tried.
+    tried: dict = field(default_factory=dict)
     #: How long the agents worked, in milliseconds, of the whole :attr:`latency_ms`.
     agents_ms: int = 0
     #: Whether the dataflow was run, and whether a browser showed it: until
@@ -187,6 +189,7 @@ class AttemptRecord:
             "problems": scrub(self.problems, values=secret_values),
             "nodes": scrub(self.nodes, values=secret_values),
             "triedOut": [node["name"] for node in self.nodes if node.get("tries", 0) >= builds.TRIES],
+            "tried": scrub(self.tried, values=secret_values),
             "runs": list(self.runs),
             "pageSaid": scrub(self.page_said, values=secret_values),
             "fault": scrub(self.fault, values=secret_values),
