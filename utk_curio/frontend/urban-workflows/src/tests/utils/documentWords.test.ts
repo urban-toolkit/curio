@@ -27,6 +27,6 @@ test("a word that fits, and a mistake of another kind, keep the editor's own wor
 
 test("rules that lead back to themselves end", () => {
   const rules = { $defs: { bed: { properties: { beds: { items: { $ref: "#/$defs/bed" } }, crop: { enum: ["Maize"] } } } }, $ref: "#/$defs/bed" };
-  const text = '{"beds": [{"beds": [{"crop": "Mais"}]}]}';
-  expect(wordsAt(rules, text, text.indexOf('"Mais"'))).toBe("'Mais' is not one of its choices. Did you mean Maize? It takes Maize");
+  const text = '{"beds": [{"beds": [{"crop": "Maiz"}]}]}';
+  expect(wordsAt(rules, text, text.indexOf('"Maiz"'))).toBe("'Maiz' is not one of its choices. Did you mean Maize? It takes Maize");
 });

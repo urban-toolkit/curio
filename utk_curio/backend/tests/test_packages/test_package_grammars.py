@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -287,8 +288,6 @@ def test_rules_in_every_keyword_are_taken_and_a_bed_may_hold_beds(tmp_path):
 def test_nobody_on_the_server_tries_a_pattern_of_the_rules(tmp_path, monkeypatch):
     """A pattern can be made to run for hours, and a few processes serve
     everybody: an install reads the rules' shape alone (``rules_problem``)."""
-    import re
-
     from utk_curio.backend.app.packages.repositories.grammars import refusal
 
     pattern = "^(a+)+$"
@@ -433,3 +432,41 @@ def test_above_the_document_stands_the_one_function_that_takes_it(installed):
         "package": garden_plans.GARDEN_PLANS, "module": "garden_plan", "problem": None, "functions": [
             {"name": "plan", "call": "plan(document)", "doc": "Each bed's plants, from the plan of a garden."}],
     }]}
+
+
+# --- The guide -----------------------------------------------------------------------------
+
+
+@pytest.mark.checkout
+def test_the_package_the_guide_writes_keeps_the_rules_it_gives(tmp_path):
+    """Authoring nodes, "A document of your own": the package made of its own
+    blocks is one that installs, its document fits its rules, the mistakes it
+    shows are said so, and its keywords and its limits are those there are."""
+    from utk_curio.backend.app.agents.domain.dataflow_block import MAX_RULES_CHARS
+    from utk_curio.backend.app.packages.domain.grammars import KEYWORDS, MAX_RULES_BYTES
+    from utk_curio.backend.app.packages.repositories.grammars import refusal
+    from utk_curio.sandbox.util.documents import problems_in, wrong_choice
+
+    guide = (REPO_ROOT / "docs" / "AUTHORING-NODES.md").read_text(encoding="utf-8")
+    section = guide.split("### A document of your own\n", 1)[1].split("\n### ", 1)[0]
+    blocks = re.findall(r"^```(\w*)\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
+    _tree, says = [body for kind, body in blocks if not kind]
+    manifest, rules, document = [json.loads(body) for kind, body in blocks if kind == "json"]
+    (module,) = [body for kind, body in blocks if kind == "python"]
+    raw = {**garden_plans.manifest(), **manifest}
+    root = tmp_path / "me.garden@1"
+    for name, text in (("manifest.json", json.dumps(raw)), ("grammars/garden-plan.schema.json", json.dumps(rules)),
+                       ("sources/garden-plan.json", json.dumps(document)), ("sources/garden_plan.py", module)):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+
+    assert refusal(root, load_package_manifest(root)) is None
+    assert _schema_errors(lambda test_package: test_package.update(raw)) == []
+    assert problems_in(document, rules) == []
+    north, _south = document["beds"]
+    assert problems_in({"season": "sprng", "beds": [north, {"name": "south"}]}, rules) == says.splitlines()
+    words = " ".join(section.split())
+    assert wrong_choice("Bean", rules["$defs"]["bed"]["properties"]["crop"]["enum"]) in words
+    listed = words.split("in these keywords:", 1)[1].split("a text for each choice", 1)[0]
+    assert sorted(re.findall(r"`([^`]+)`", listed)) == sorted(KEYWORDS)
+    assert f"at most {MAX_RULES_BYTES // 1024} KB" in words and f"up to {MAX_RULES_CHARS:,} characters" in words

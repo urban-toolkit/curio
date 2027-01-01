@@ -490,6 +490,15 @@ In the code or spec, **Ctrl+Z** (Cmd+Z on a Mac) undoes your own typing in that
 node, and **Ctrl+Shift+Z** or **Ctrl+Y** redoes it. When others have the
 dataflow open, their typing shows as they type, with each person's cursor in
 their color and their name over it ([Real-time collaboration](#real-time-collaboration)).
+A node from a package can hold a document in the package's own words in place of
+code, such as the plan of a garden, on its **Grammar** tab. Type a quote to see
+the names and the choices that fit there, each with what it means. A wrong word
+is underlined in red: hover it to read what was meant. **Run this node** runs the
+document as it runs code, with the output below it, and a document with mistakes
+stops with each one and its place, such as `beds[1].crop: 'Bean' is not one of
+its choices. Did you mean Beans?`. Any value in it can be a chip, of an input or
+of a widget, so a menu on the node's **Widgets** tab or on a dashboard can set it.
+
 A Data Loading node opens on its **Widgets** tab, which holds only its **Data**
 box: drop a file or a Data Catalog dataset on the node, or click **Choose file**
 to pick a file, and its code, on the **Code** tab, loads it ([Data Catalog](#data-catalog)).
@@ -579,7 +588,8 @@ whose node has not run says which node to run.
   `deep_umbra`, Rasterization's functions under its modules, and Curio's. Hover
   a function to read its call and the first paragraph of its docstring; click
   it to write its call at the cursor, with its import line when the code lacks
-  it ([Node Catalog](NODE-CATALOG.md#functions-a-node-can-call)).
+  it ([Node Catalog](NODE-CATALOG.md#functions-a-node-can-call)). Above a
+  package's document, it is the one function that takes the document.
 - **Scenarios**: in a Vega-Lite or Autark spec whose node has an input from a
   scenario box, the chips of the boxes' colors and names
   ([Scenario colors and order](#scenario-colors-and-order)).

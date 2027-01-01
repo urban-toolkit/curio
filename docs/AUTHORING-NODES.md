@@ -290,6 +290,188 @@ return convert_raster(input_0, zoom=[!! zoom !!])
 - Imports inside your modules are not detected: list the libraries they need in
   `manifest.dependencies.python`.
 
+### A document of your own
+
+A node of your package can hold a document in your package's own words in place
+of code: the plan of a garden, or every run of a model with its settings. Your
+package brings the document's **grammar**, a file of rules and a Python
+function that takes the document:
+
+```
+packages/me.garden@1/
+├── manifest.json
+├── grammars/
+│   └── garden-plan.schema.json    # the rules
+└── sources/
+    ├── garden-plan.json           # the document a new node opens with
+    └── garden_plan.py             # the function that takes it
+```
+
+The manifest names the two under `grammars`, and a template names the grammar
+in `grammarId`. Such a template has `"editor": "grammar"`, `"behavior": "code"`
+and `"engine": "python"`:
+
+```json
+{
+  "id": "me.garden",
+  "grammars": {
+    "garden-plan": {
+      "schema": "grammars/garden-plan.schema.json",
+      "run": "garden_plan:plan"
+    }
+  },
+  "templates": [
+    {
+      "id": "garden-plan",
+      "label": "Garden Plan",
+      "category": "computation",
+      "engine": "python",
+      "editor": "grammar",
+      "grammarId": "garden-plan",
+      "behavior": "code",
+      "hasWidgets": true,
+      "inputPorts": [],
+      "outputPorts": [{ "types": ["DATAFRAME"], "cardinality": "1" }],
+      "source": "sources/garden-plan.json"
+    }
+  ]
+}
+```
+
+The rules, `grammars/garden-plan.schema.json`, are a
+[JSON Schema](https://json-schema.org/):
+
+```json
+{
+  "type": "object",
+  "required": ["season", "beds"],
+  "additionalProperties": false,
+  "properties": {
+    "season": {
+      "enum": ["spring", "summer", "fall"],
+      "description": "When the beds are planted"
+    },
+    "beds": { "type": "array", "items": { "$ref": "#/$defs/bed" } }
+  },
+  "$defs": {
+    "bed": {
+      "type": "object",
+      "required": ["name", "crop"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "crop": {
+          "enum": ["Beans", "Maize", "Onions"],
+          "enumDescriptions": [
+            "climb on maize, and feed the soil",
+            "tall, in the middle of a bed",
+            "keep the flies away, but not beside beans"
+          ]
+        },
+        "beside": { "type": "string", "description": "The name of a bed next to it" }
+      }
+    }
+  }
+}
+```
+
+The function, in `sources/garden_plan.py`, gets the document as a dict, and
+what it returns is the node's output:
+
+```python
+"""The plan of a garden, from one document."""
+import pandas as pd
+
+__all__ = ["plan"]
+
+
+class DoesNotGrow(ValueError):
+    """A plan that no garden can have."""
+
+
+def plan(document):
+    """One row for each bed of a garden: its crop, its season and the bed beside it."""
+    crops = {bed["name"]: bed["crop"] for bed in document["beds"]}
+    for bed in document["beds"]:
+        if {bed["crop"], crops.get(bed.get("beside"))} == {"Beans", "Onions"}:
+            raise DoesNotGrow(f"{bed['name']}: beans do not grow beside onions")
+    return pd.DataFrame(document["beds"]).assign(season=document["season"])
+```
+
+And `sources/garden-plan.json` is a document, JSON with chips:
+
+```json
+{
+  "season": "spring",
+  "beds": [
+    { "name": "north", "crop": "Maize" },
+    { "name": "south", "crop": "Beans", "beside": "north" }
+  ]
+}
+```
+
+As the node runs, Curio writes the document as the argument of the function,
+`return plan({...})`. The node then runs, keeps its result and goes out of
+date as a node with code does.
+
+**What the editor does with the rules.** On the node's **Grammar** tab it
+suggests the names an object takes and the choices of an `enum`, in the order
+of the file, each with its text from `description` or `enumDescriptions`. It
+underlines what the rules do not take, and its tooltip says what was meant:
+`'Bean' is not one of its choices. Did you mean Beans? It takes Beans, Maize,
+Onions`.
+
+**What a run does with them.** It checks the document before your function
+gets it, and stops with every mistake at once, each with its place:
+
+```
+season: 'sprng' is not one of its choices. Did you mean spring? It takes spring, summer, fall
+beds[1]: 'crop' is missing
+```
+
+So your function gets a document that fits the rules. What the rules cannot
+say, such as two crops that do not go together, the function says: it raises an
+error whose class one of your package's modules defines, and the node shows
+that error's message alone. Any other error shows with its whole traceback.
+
+**Chips.** A chip that is a whole value is that value, with quotes or without:
+`"beds": "[!! input_0 !!]"` hands your function the table, the layer or the
+list on `input_0`. The rules are asked about a list, an object, a number or a
+text that an input brings, and not about a table, a layer or a raster. A
+widget's chip between quotes is the widget's text, so `"season": "[!! season !!]"`
+gives the node, and its tile on a dashboard, a menu of seasons.
+
+**What the rules are written in.**
+
+- JSON Schema 2020-12, in one file of at most 256 KB, in these keywords: `type`,
+  `enum`, `const`, `required`, `dependentRequired`, `properties`,
+  `patternProperties`, `additionalProperties`, `propertyNames`,
+  `minProperties`, `maxProperties`, `items`, `prefixItems`, `minItems`,
+  `maxItems`, `uniqueItems`, `minimum`, `maximum`, `exclusiveMinimum`,
+  `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`,
+  `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `$ref`, `$defs`,
+  `definitions`, `title`, `description`, `default`, `examples`, `$comment`,
+  `$schema`, `$id`, and `enumDescriptions`, a text for each choice of the `enum`
+  beside it.
+- `$ref` leads to a part of the same file, such as `#/$defs/bed`. A keyword
+  beside it is one that part does not have.
+- A `pattern` says in the `description` beside it how the text is written. A
+  run that refuses a text quotes that description.
+
+**What the function is.** `run` names it as `<module>:<name>`, a module in
+`sources/` and a name its `__all__` lists. The document is its first parameter,
+and every other one has a default. The first paragraph of its docstring says
+what the node does: the row of chips above the document shows the function
+under **Functions**, and agents read it.
+
+An install refuses a package whose manifest, rules or function break these
+rules, and the message names each problem. A Garden Plan node saved with **Save
+as package node** stays in its package, whose function its document needs.
+
+Agents write such a document by the same rules: one that writes the node reads
+the file, up to 24,000 characters of it, and the function's docstring, and
+corrects what the run names.
+
 ### Tags and data types
 
 The **Projects** page files each dataflow under tags and data types

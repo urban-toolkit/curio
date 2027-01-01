@@ -212,7 +212,9 @@ describe("what else the page knows it by", () => {
     expect(Object.keys((documentRunOf(GARDEN_PLAN)!.rules as any).properties)).toEqual(Object.keys(gardenRules().properties));
     expect([documentRunOf(BUILT_IN), documentRunOf("nobody.here/node@1"), documentRunOf(null)]).toEqual([null, null, null]);
     // A grammar that only its package's own script draws is no function's.
-    const [drawn] = registerPackageTemplates([{ ...gardenPlans(), packageId: "test.drawn", grammars: undefined }]);
+    const { templates, ...rest } = gardenPlans();
+    const own = templates.map((template: any) => ({ ...template, id: `test.drawn/${template.templateId}@1` }));
+    const [drawn] = registerPackageTemplates([{ ...rest, packageId: "test.drawn", templates: own, grammars: undefined }]);
     expect(drawn.document).toBeUndefined();
   });
 

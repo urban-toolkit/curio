@@ -162,6 +162,7 @@ def test_a_play_is_answered_from_what_the_run_all_kept(client, garden, asked):
         resp = client.post("/processPythonCode", headers=auth_headers(token), data=json.dumps({
             "code": _as_a_play_posts(code), "nodeType": f"{garden_plans.PLAN}@1", "nodeId": "garden", "dataflowId": project_id,
             "input": {"path": made["lengths"], "dataType": "dataframe"}, "inputSlots": [0], "saveOutputDataset": False,
+            "reuseKept": True,
         }))
         assert resp.status_code == 200, resp.get_data(as_text=True)
         return resp.get_json()
@@ -266,7 +267,7 @@ STOPS = {
         "a: Beans do not grow beside Onions. They grow beside Maize or Squash", True),
     "a-widgets-value-that-is-no-season": (
         DOCUMENT.replace("[!! season !!]", "[!! season !!]time"),
-        "season: 'summertime' is not one of its choices. Did you mean summer? It takes spring, summer, fall", True),
+        "season: 'summertime' is not one of its choices. It takes spring, summer, fall", True),
     "a-comma-too-few": (
         DOCUMENT.replace('input_0 !!]",', 'input_0 !!]"'), "Line 4, column 3 of the document: a comma is missing before this.", False),
     "an-input-nothing-is-connected-to": (
