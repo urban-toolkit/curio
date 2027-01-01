@@ -63,13 +63,13 @@ class Builds:
     def count(self, part: str) -> int:
         return sum(1 for one in self.found.values() if (one.get("parts") or {}).get(part) is True)
 
-    @property
-    def works(self) -> int:
-        return sum(1 for one in self.found.values() if one.get("works") is True)
+    def ended(self, works: bool | None) -> list[str]:
+        """The builds that work, that do not, or that could not be judged (None), as they were asked for."""
+        return [name for name in self.asked if name in self.found and self.found[name].get("works") is works]
 
     @property
-    def unjudged(self) -> list[str]:
-        return [name for name, one in self.found.items() if one.get("works") is None]
+    def works(self) -> int:
+        return len(self.ended(True))
 
     @property
     def missing(self) -> list[str]:
@@ -188,10 +188,10 @@ def gate(models: list[Builds], scope: dict) -> list[str]:
             continue
         if one.exit_code:
             problems.append(f"{one.model}'s driver ended with {one.exit_code}")
-        for said, names in (("have no result", one.missing), ("could not be judged", one.unjudged)):
+        for said, names in (("have no result", one.missing), ("could not be judged", one.ended(None))):
             if names:
                 problems.append(f"{one.model}: {len(names)} of {len(one.asked)} {said}: {', '.join(names)}")
-        broken = [name for name, record in one.found.items() if record.get("works") is False]
+        broken = one.ended(False)
         if scope.get("capture") and broken:
             problems.append(f"{len(broken)} of the dataflows Curio ships do not work: {', '.join(broken)}")
     return problems
