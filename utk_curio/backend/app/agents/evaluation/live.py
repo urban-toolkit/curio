@@ -578,15 +578,17 @@ class LiveRun:
         each pass may try a node as often as Curio was started to let it. Here
         a node is tried ``builds.TRIES`` times in all: a pass that would try
         one again is cancelled as it starts, and the nodes with tries left are
-        solved on. One past *deadline* is cancelled, and so is one that went
-        on waiting for :data:`WAITS_S`: a download it waits for has come by
-        then, and nobody is there to pick or confirm anything.
+        solved on. So are those of a Solve that spent the time Curio gives one
+        (``endedBy`` ``budget``), as long as it tried any. One past *deadline*
+        is cancelled, and so is one that went on waiting for :data:`WAITS_S`:
+        a download it waits for has come by then, and nobody is there to pick
+        or confirm anything.
         """
         base = f"/api/agents/projects/{project_id}/attachments/{attachment_id}"
         results, tries, left = {}, Counter(), None
         while True:
             stopped: list = []
-            counted, waited = Counter(), 0
+            counted, waited, ended = Counter(), 0, None
 
             def cancel(why: str = "time") -> None:
                 if not stopped:
@@ -612,6 +614,7 @@ class LiveRun:
                         raise LiveEvalRefused(f"the Solve failed: {data.get('error')}")
                     elif kind == "done":
                         results.update(data.get("results") or {})
+                        ended = data.get("endedBy")
                         break
             except LiveEvalRefused as refusal:
                 if refusal.status != 409:
@@ -620,7 +623,8 @@ class LiveRun:
             tries += counted
             left = [node for node, result in results.items()
                     if result.get("status") in ("pending", "failed") and tries[node] < builds.TRIES]
-            if stopped != ["tries"] or not left:
+            goes_on = stopped == ["tries"] or (not stopped and ended == "budget" and counted)
+            if not goes_on or not left or time.monotonic() > deadline:
                 return results, dict(tries)
 
     def _agent_runs(self, project_id: str) -> list:

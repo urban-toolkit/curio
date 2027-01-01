@@ -177,6 +177,22 @@ def test_a_node_gets_its_tries_over_every_pass_of_a_solve_and_no_more(driven, mo
     assert unwritten["error"].startswith("nobody wrote what it holds: ") and "no such row" in unwritten["error"]
 
 
+def test_what_a_solve_left_when_its_own_time_was_over_is_solved_in_the_next(driven, monkeypatch):
+    """Curio ends a Solve after a quarter of an hour, which a slow model needs
+    for a few nodes alone, and a build has twice that."""
+    monkeypatch.setenv("CURIO_SOLVE_SESSION_DEADLINE", "3")
+
+    def slowly(at):
+        time.sleep(4 if at == 1 else 0)
+        return NUMBERS
+
+    Model(monkeypatch, numbers=slowly, doubled=DOUBLED)
+    record = driven.build()
+    assert record.error is None, record.error
+    assert driven.asked.count("solve/stream") >= 2 and "solve/cancel" not in driven.asked
+    assert (record.works, record.problems) == (True, []), record.problems
+
+
 def test_a_solve_past_the_builds_time_is_cancelled_and_the_build_does_not_work(driven, monkeypatch):
     """A builder that thinks past the build's time sends nothing, so the
     driver looks at the clock while the stream is silent too."""

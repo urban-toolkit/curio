@@ -411,6 +411,27 @@ def test_the_nodes_with_tries_left_are_solved_on_when_another_spent_its_own():
                             ("solve/stream", {"verify": True, "nodeIds": ["y"]})]
 
 
+def test_a_solve_that_spent_its_own_time_is_asked_again_for_what_is_left():
+    """Curio gives one Solve a quarter of an hour, half of a build's time. After
+    one that tried nothing in it none is asked: the next would try nothing
+    either."""
+    def spent(**statuses: str) -> tuple:
+        return "done", {**_done(**statuses)[1], "endedBy": "budget"}
+
+    client = Solving([_pass(1, "x", "y"), *_tried("x", 1), *_tried("y", 3), spent(x="solved", y="failed")],
+                     [_pass(1, "y"), *_tried("y", 2), spent(y="pending")], [_pass(1, "y"), spent(y="pending")])
+    results, tries, _ = _solved(client)
+    assert {node: result["status"] for node, result in results.items()} == {"x": "solved", "y": "pending"}
+    assert tries == {"x": 1, "y": 5}
+    assert client.asked == [("solve/stream", {"verify": True})] + [
+        ("solve/stream", {"verify": True, "nodeIds": ["y"]})] * 2
+    # Past the build's time none is asked again, and one that ended for another reason has ended.
+    for left, end in ((-1, spent(x="failed")), (60, _done(x="failed"))):
+        client = Solving([_pass(1, "x"), *_tried("x", 1), end])
+        assert _solved(client, left)[1] == {"x": 1}
+        assert [path for path, _ in client.asked].count("solve/stream") == 1
+
+
 def test_a_stream_followed_again_tells_every_try_again_and_each_counts_once():
     """A Solve goes on at the server while its stream is silent or lost, and
     the next one tells it from its start."""
