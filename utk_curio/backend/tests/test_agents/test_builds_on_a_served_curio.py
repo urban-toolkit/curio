@@ -66,8 +66,9 @@ class Model:
             return f"Here is the plan.\n```curio.v1\n{json.dumps({'dataflowPlan': PLAN})}\n```"
         if after_the_plan(messages):
             return PLAN_LANDED
-        intent = str(InProcessDriver.delegate_inputs(messages).get("intent") or "")
-        word = next(word for word in self.codes if intent.startswith(f"{word}:"))
+        asked = InProcessDriver.delegate_inputs(messages)
+        word = next((word for word in self.codes if f"{word}:" in str(asked.get("intent"))), None)
+        assert word, f"no code for the node asked for: {asked or messages[-1]}"
         self.tries[word] = self.tries.get(word, 0) + 1
         code = self.codes[word]
         return code(self.tries[word]) if callable(code) else code
