@@ -50,8 +50,13 @@ def _unfinished(step: Mapping) -> str | None:
     if step["status"] in _FINISHED:
         return None
     if step["status"] == "error":
-        return (step.get("stderrTail") or "it failed and gave no reason").strip()
+        return _said(step.get("stderrTail"))
     return step.get("skipReason") or f"it never finished: the run left it {step['status']}"
+
+
+def _said(error: object) -> str:
+    """What a node that failed said, or that it said nothing."""
+    return str(error or "").strip() or "it failed and gave no reason"
 
 
 def _undrawn(state: Mapping | None) -> str | None:
@@ -62,7 +67,7 @@ def _undrawn(state: Mapping | None) -> str | None:
         return "it is not on the page"
     output = state.get("output") or {}
     if output.get("code") == "error":
-        return output.get("content") or "it failed and gave no reason"
+        return _said(output.get("content"))
     if state.get("empty"):
         return f"it shows nothing: {state['empty']}"
     return None if output.get("code") == "success" else "it drew nothing"
@@ -109,7 +114,7 @@ def problems(spec: Mapping, *, example: Mapping, templates: TemplateIndex, run: 
         state = (shown or {}).get(node["id"]) or {}
         # A node a run only passes through, such as a Data Pool, can still fail on the page.
         if not error and not _draws(node, templates) and (state.get("output") or {}).get("code") == "error":
-            error = state["output"].get("content") or "it failed and gave no reason"
+            error = _said(state["output"].get("content"))
         if error:
             add(RAN, error, node)
     told = (run or {}).get("error")

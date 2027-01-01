@@ -226,7 +226,7 @@ def markdown(models: list[Builds], problems: list[str], *, scope: dict) -> str:
     lines += _markdown_table(*totals(models, scope)) + _markdown_table(*rows_of(models, scope))
     uncovered = scope.get("uncovered") or {}
     if uncovered:
-        lines += ["<details><summary>Not covered: " + f"{len(uncovered)} requests that need a GPU or the open web</summary>",
+        lines += [f"<details><summary>Not covered: {len(uncovered)} request(s) that need a GPU or the open web</summary>",
                   "", *(f"- {name}: {needs}" for name, needs in uncovered.items()), "", "</details>", ""]
     return "\n".join(lines)
 

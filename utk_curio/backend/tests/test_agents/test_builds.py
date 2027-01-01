@@ -71,7 +71,7 @@ def test_a_node_that_failed_or_never_finished_says_why():
         ("ran", "Chart", "it never finished: the run left it waiting"),
         ("ran", "View", "it never finished: the run left it cancelled")]
     # One the run has nothing of, one that gave no reason, and a run that ended of itself.
-    assert _problems(steps=[_step("load", "error"), *STEPS[2:]]) == [
+    assert _problems(steps=[_step("load", "error", stderrTail=" \n"), *STEPS[2:]]) == [
         ("ran", "Load", "it failed and gave no reason"), ("ran", "code", "the run has no step of it")]
     assert _problems(error="The run was interrupted.") == [("ran", None, "The run was interrupted.")]
     assert _problems(steps=[], error="it did not start (400): nothing to run") == [
