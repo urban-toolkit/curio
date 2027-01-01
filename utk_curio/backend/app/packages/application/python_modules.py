@@ -271,7 +271,7 @@ def node_template(user_key: str | None, node_type: object, project_id: str | Non
         dir_name = _installed_dir_for(node_type, package_id, majors_by_pkg, pins)
         if dir_name is None:
             return None
-        with package_seed_lock(user_key):
+        with package_seed_lock(user_key, shared=True):
             manifest = load_package_manifest(package_dir(user_key, dir_name))
     except Exception as exc:  # noqa: BLE001 - a node whose template cannot be read lists nothing
         log.warning("Could not read the template of %s: %s", node_type, exc)
@@ -288,6 +288,8 @@ def document_rules_for_node(
     function from, with *owners* as there. None for any other node. Rules that
     cannot be read, which an install refuses, are ``{}``, which every document
     fits: the function still says what it cannot take. Never raises."""
+    if packages_templates.canonical_template_id(node_type).startswith(f"{BUILTIN_PACKAGE_ID}/"):
+        return None
     user_key = _store_of_node(user_key, node_type, project_id, owners)
     template = node_template(user_key, node_type, project_id)
     if template is None or template.document_run is None:
