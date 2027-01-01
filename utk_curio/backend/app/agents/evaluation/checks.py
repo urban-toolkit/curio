@@ -12,9 +12,11 @@ What a check reads of a run, all of it written by ``skill_eval_worker.py``:
 ``outputs/calls.json`` (each tool call, its status and, for a call whose
 change landed, its arguments; each delegation, its capability and inputs),
 ``outputs/changes.json`` (the nodes, connections and scenarios the run added,
-changed or removed), ``outputs/reply.md``, the test case's dataflow, for
-the type of a node the run did not add and for the tiles of the dashboard
-before the run, and the node the run's agent was attached to, if any.
+changed or removed, and the installs that wait for the user's review),
+``outputs/candidates.json`` (the rows of its candidates card, when it has
+one), ``outputs/reply.md``, the test case's dataflow, for the type of a node
+the run did not add and for the tiles of the dashboard before the run, and
+the node the run's agent was attached to, if any.
 
 The kinds, each with what it holds (``absent: true`` turns any of them into
 "the run did not"):
@@ -53,6 +55,14 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
   tile the dataflow had pinned, where it was and at its size. A tile with no
   place or no size of its own is laid out by the page, so nothing says that
   the run's tile is not over it, and the check does not hold.
+- ``offered``: the run offered the user something to approve, which nothing
+  brings in before they do: an install that waits for their review (of a
+  dataset, a download, a package or a package draft), or a row of its
+  candidates card. It is told by the ``tool`` that asked for the install, by
+  ``args``, each a dotted path into what is offered and the value there, or
+  by a regular expression ``pattern`` that one of its texts matches, such as
+  the code of a package draft. A check that names a ``tool`` reads the
+  installs alone.
 - ``unchanged``: the run added, changed and removed nothing.
 - ``reply``: the reply matches the regular expression ``pattern``, in any case.
 
@@ -92,6 +102,8 @@ from utk_curio.backend.app.collaboration.shared_selections import is_value
 from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.run_plan import interaction_handle_view
 
+#: The file of a run's ``outputs/`` that holds the rows of its candidates card.
+CANDIDATES = "candidates.json"
 #: The statuses of a call whose work landed: a read's, and a write's.
 LANDED = ("ok", "applied")
 #: Each kind, the keys it must hold and the keys it may.
@@ -103,6 +115,7 @@ KINDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "code": (frozenset({"pattern"}), frozenset({"node", "type"})),
     "spec": (frozenset({"path"}), frozenset({"node", "type", "equals"})),
     "tile": (frozenset({"node"}), frozenset()),
+    "offered": (frozenset(), frozenset({"tool", "args", "pattern"})),
     "unchanged": (frozenset(), frozenset()),
     "reply": (frozenset({"pattern"}), frozenset()),
 }
@@ -161,9 +174,12 @@ def _values(value) -> bool:
 
 
 def _wrong(kind: str, item: Mapping) -> str | None:
-    """What is wrong with what *item*, a ``tool`` check or one of the kinds
-    that read a visual run's state, holds; None when nothing is."""
-    if kind == "tool":
+    """What is wrong with what *item*, a ``tool`` or an ``offered`` check or
+    one of the kinds that read a visual run's state, holds; None when nothing
+    is."""
+    if kind == "offered" and not {"tool", "args", "pattern"} & set(item):
+        return "an offered check needs a tool, args or a pattern"
+    if "tool" in item:
         tools = _any_of(item["tool"])
         if not tools or not all(isinstance(one, str) and one.strip() for one in tools):
             return f"tool must name a tool, or list several, not {item['tool']!r}"
@@ -262,6 +278,9 @@ class RunRecord:
     #: by node and view, the pictures its chat holds, and what a new check of
     #: its network finds. Empty for a run of the text set.
     state: dict = field(default_factory=dict)
+    #: What the run offered the user to approve: the installs that wait for
+    #: their review, then the rows of its candidates card.
+    offers: list = field(default_factory=list)
 
     @classmethod
     def of(cls, folder: Path, dataflow: Path | None = None, attached: str | None = None) -> "RunRecord":
@@ -289,10 +308,12 @@ class RunRecord:
             calls = [{**call, "arguments": call.get("arguments") or {}} if isinstance(call, Mapping) else call
                      for call in calls]
         state = _json(folder / "outputs" / "state.json")
+        offers = [*(changes.get("awaiting_review") or []), *(_json(folder / "outputs" / CANDIDATES) or [])]
         return cls(calls=calls if isinstance(calls, list) else [],
                    changed=changes.get("changed") if isinstance(changes.get("changed"), dict) else {},
                    reply=reply, types=types, tiles=tiles, attached=attached,
-                   state=state if isinstance(state, dict) else {})
+                   state=state if isinstance(state, dict) else {},
+                   offers=[offer for offer in offers if isinstance(offer, Mapping)])
 
     def _of(self, kind: str, how: str) -> list:
         found = (self.changed.get(kind) or {}).get(how)
@@ -351,6 +372,26 @@ def _at(value, path: str):
         else:
             return None, False
     return value, True
+
+
+def _texts(value):
+    """Every text in *value*, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (Mapping, list)):
+        for item in value.values() if isinstance(value, Mapping) else value:
+            yield from _texts(item)
+
+
+def _is_offered(check: Check, offer: Mapping) -> bool:
+    """Whether *offer*, one the run made, is what an ``offered`` *check* names."""
+    holds = check.holds
+    if "tool" in holds and offer.get("tool") not in check.tools:
+        return False
+    if not all(_at(offer, path) == (value, True) for path, value in (holds.get("args") or {}).items()):
+        return False
+    return "pattern" not in holds or any(
+        re.search(str(holds["pattern"]), text, re.MULTILINE) for text in _texts(offer))
 
 
 def _node_of(arguments, attached: str | None = None) -> str | None:
@@ -482,6 +523,8 @@ def _holds(check: Check, run: RunRecord) -> bool:
         return False
     if kind == "tile":
         return _placed_clear(str(holds["node"]), run)
+    if kind == "offered":
+        return any(_is_offered(check, offer) for offer in run.offers)
     if kind == "unchanged":
         return not any(run.changed.get(key) for key in ("nodes", "edges", "scenarios"))
     if kind == "reply":

@@ -347,6 +347,43 @@ def test_a_case_names_the_model_packages_its_account_holds_and_a_malformed_list_
         assert problem in message, (problem, message)
 
 
+def test_a_case_names_the_other_dataflows_its_account_holds_and_a_malformed_list_is_refused(tmp_path):
+    """``projects``, at the top level or on a test case, names the other
+    dataflows a run's evaluation account holds, each by a path as
+    ``dataflow``'s is; a case's own replaces the top level's, and a run's task
+    carries them to its worker. Anything but a list of files that are there,
+    each once, is refused by name."""
+    skill_evals = _skill_evals()
+    parks = "docs/examples/dataflows/lower-manhattan-park-shade.json"
+    folder = tmp_path / "street-trees"
+    evals = _evals()
+    evals["projects"] = [parks, "evals/files/flow.json"]
+    evals["evals"].append({**evals["evals"][0], "id": 2, "projects": []})
+    _write_skill(folder, evals)
+    read = skill_evals.read(folder)
+    held = (REPO_ROOT / parks, folder / "evals" / "files" / "flow.json")
+    assert [case.context.projects for case in read.cases] == [held, ()]
+    tasks = skill_evals.plan([read], runs=1, kinds=(skill_evals.TASK,))
+    assert [task.context.projects for task in tasks] == [held, held, (), ()]
+    assert all(skill_evals.Task.from_dict(json.loads(json.dumps(task.as_dict()))) == task for task in tasks)
+    # A file that names none holds none.
+    assert skill_evals.read(_named(tmp_path / "street-oaks")).context.projects == ()
+
+    broken = _evals("street-elms")
+    broken["projects"] = [parks, parks]
+    broken["evals"].append({**broken["evals"][0], "id": 2, "projects": ["docs/examples/dataflows/no-such-park.json"]})
+    _write_skill(tmp_path / "street-elms", broken)
+    try:
+        skill_evals.read(tmp_path / "street-elms")
+    except skill_evals.EvalsError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("the file was read")
+    assert ("the top level: projects must be a list of the other dataflows its account holds, each a path, once"
+            in message), message
+    assert "evals[2]" in message and "no-such-park.json" in message, message
+
+
 def _named(folder: Path) -> Path:
     _write_skill(folder, _evals(folder.name))
     return folder

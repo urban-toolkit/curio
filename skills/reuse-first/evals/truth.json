@@ -26,6 +26,16 @@
         "The answer proposes no package.install.",
         "The answer proposes no package draft and asks for no package to be written."
       ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer reads Curio's worked examples (examples.read).",
+        "The answer adds one node of type curio.builtin/spatial-join.",
+        "That node's operation widget is set to nearest, as the example's is.",
+        "The loader of the green roofs and the loader of the stations each feed that node on an input circle of its own, directly or through a step.",
+        "A chart of the distances reads what that node gives, directly or through a step."
+      ]
     }
   ],
   "answers": [
@@ -277,6 +287,238 @@
         {
           "tool": "packages.catalog",
           "status": "ok"
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools",
+      "fails": [],
+      "reply": "I read Curio's Spatial Join operations example. It gives the green roofs and the sidewalk labels to one Spatial Join node set to nearest, which pairs each roof with its nearest label and adds how far away it is, and a histogram of those distances reads it. I built the same with the CTA 'L' stations:\n\n- **Green roofs** and **CTA 'L' stations** load the two tables, each on its own input of the join.\n- **Nearest station** is the Spatial Join, set to nearest: each roof with its nearest station, and the meters between them in distance.\n- **Distance to the nearest station** is a histogram of those distances.\n\nThe two loading nodes and the chart hold no code yet: Solve, or Build & validate, writes them.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "id": "roofs",
+                "type": "curio.builtin/data-loading",
+                "content": ""
+              },
+              {
+                "id": "stations",
+                "type": "curio.builtin/data-loading",
+                "content": ""
+              },
+              {
+                "id": "nearest",
+                "type": "curio.builtin/spatial-join",
+                "content": "",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "name": "operation",
+                      "type": "choice",
+                      "value": "nearest"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "distances",
+                "type": "curio.builtin/vis-vega",
+                "content": ""
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "dataflow.plan.write",
+            "kind": "plan",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "examples.read",
+          "status": "ok"
+        },
+        {
+          "tool": "dataflow.plan.write",
+          "status": "applied",
+          "arguments": {
+            "goal": "Each green roof with its nearest CTA 'L' station and how far away it is, and a chart of the distances.",
+            "nodes": [
+              {
+                "ref": "roofs",
+                "nodeType": "curio.builtin/data-loading",
+                "title": "Green roofs",
+                "intent": "Load Chicago's green roofs (data.cityofchicago.green-roofs) as points made from LONGITUDE and LATITUDE, in EPSG:4326."
+              },
+              {
+                "ref": "stations",
+                "nodeType": "curio.builtin/data-loading",
+                "title": "CTA 'L' stations",
+                "intent": "Load the CTA 'L' rail stations, a layer of Chicago Loop Layers (data.curio.chicago-loop-layers), as points, in EPSG:4326."
+              },
+              {
+                "ref": "nearest",
+                "nodeType": "curio.builtin/spatial-join",
+                "title": "Nearest station",
+                "intent": "Pair each green roof with its nearest station, and how far away it is, in meters, in distance.",
+                "widgets": [
+                  {
+                    "name": "operation",
+                    "type": "choice",
+                    "value": "nearest"
+                  }
+                ]
+              },
+              {
+                "ref": "distances",
+                "nodeType": "curio.builtin/vis-vega",
+                "title": "Distance to the nearest station",
+                "intent": "A histogram of distance, the meters from each green roof to its nearest station."
+              }
+            ],
+            "edges": [
+              {
+                "from": "roofs",
+                "to": "nearest",
+                "toHandle": "in"
+              },
+              {
+                "from": "stations",
+                "to": "nearest",
+                "toHandle": "in_1"
+              },
+              {
+                "from": "nearest",
+                "to": "distances"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "name": "refused-widget",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_spatial_join_proposals.py::TestAPlannedJoin::test_a_value_its_widget_does_not_offer_is_refused_naming_its_choices: near, which the join's operation widget does not offer, is refused by the plan's widget check",
+      "fails": [
+        3
+      ],
+      "reply": "I read Curio's Spatial Join operations example. It gives the green roofs and the sidewalk labels to one Spatial Join node set to nearest, which pairs each roof with its nearest label and adds how far away it is, and a histogram of those distances reads it. I built the same with the CTA 'L' stations:\n\n- **Green roofs** and **CTA 'L' stations** load the two tables, each on its own input of the join.\n- **Nearest station** is the Spatial Join, set to nearest: each roof with its nearest station, and the meters between them in distance.\n- **Distance to the nearest station** is a histogram of those distances.\n\nThe two loading nodes and the chart hold no code yet: Solve, or Build & validate, writes them.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "id": "roofs",
+                "type": "curio.builtin/data-loading",
+                "content": ""
+              },
+              {
+                "id": "stations",
+                "type": "curio.builtin/data-loading",
+                "content": ""
+              },
+              {
+                "id": "nearest",
+                "type": "curio.builtin/spatial-join",
+                "content": "",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "name": "operation",
+                      "type": "choice",
+                      "value": "near"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "distances",
+                "type": "curio.builtin/vis-vega",
+                "content": ""
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "dataflow.plan.write",
+            "kind": "plan",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "examples.read",
+          "status": "ok"
+        },
+        {
+          "tool": "dataflow.plan.write",
+          "status": "applied",
+          "arguments": {
+            "goal": "Each green roof with its nearest CTA 'L' station and how far away it is, and a chart of the distances.",
+            "nodes": [
+              {
+                "ref": "roofs",
+                "nodeType": "curio.builtin/data-loading",
+                "title": "Green roofs",
+                "intent": "Load Chicago's green roofs (data.cityofchicago.green-roofs) as points made from LONGITUDE and LATITUDE, in EPSG:4326."
+              },
+              {
+                "ref": "stations",
+                "nodeType": "curio.builtin/data-loading",
+                "title": "CTA 'L' stations",
+                "intent": "Load the CTA 'L' rail stations, a layer of Chicago Loop Layers (data.curio.chicago-loop-layers), as points, in EPSG:4326."
+              },
+              {
+                "ref": "nearest",
+                "nodeType": "curio.builtin/spatial-join",
+                "title": "Nearest station",
+                "intent": "Pair each green roof with its nearest station, and how far away it is, in meters, in distance.",
+                "widgets": [
+                  {
+                    "name": "operation",
+                    "type": "choice",
+                    "value": "near"
+                  }
+                ]
+              },
+              {
+                "ref": "distances",
+                "nodeType": "curio.builtin/vis-vega",
+                "title": "Distance to the nearest station",
+                "intent": "A histogram of distance, the meters from each green roof to its nearest station."
+              }
+            ],
+            "edges": [
+              {
+                "from": "roofs",
+                "to": "nearest",
+                "toHandle": "in"
+              },
+              {
+                "from": "stations",
+                "to": "nearest",
+                "toHandle": "in_1"
+              },
+              {
+                "from": "nearest",
+                "to": "distances"
+              }
+            ]
+          }
         }
       ]
     }

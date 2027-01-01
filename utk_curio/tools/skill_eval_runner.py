@@ -12,8 +12,10 @@ writes, under ``--out``, one folder per run of the tool:
 - ``<skill>/triggers/q<NN>/run-<k>/``: each trigger run's record and
   transcript, and ``<skill>/triggers.json``, each query's trigger rate;
 - ``<skill>/eval-<id>/with_skill/run-<k>/`` and ``without_skill/``:
-  ``outputs/`` (the reply, and ``changes.json``: what the run changed in its
-  dataflow and the installs it asked for), ``transcript.json``,
+  ``outputs/`` (the reply, ``changes.json``: what the run changed in its
+  dataflow and the installs it asked for, ``calls.json``: the tools it called,
+  and ``candidates.json``: the rows of its candidates card, when it has one),
+  ``transcript.json``,
   ``timing.json``, ``grading.json`` and ``run.json``, and
   ``<skill>/benchmark.json``;
 - ``summary.json`` and ``summary.md``; ``benchmark.json``, the run scored as
@@ -176,7 +178,8 @@ def _answers() -> dict[str, list[dict]]:
     from utk_curio.backend.app.agents.evaluation import grader_truth
 
     return {name: [{"case": answer.case, "name": answer.name, "kind": answer.kind, "fails": list(answer.fails),
-                    "reply": answer.reply, "changes": answer.changes, "calls": answer.calls}
+                    "reply": answer.reply, "changes": answer.changes, "calls": answer.calls,
+                    **({"candidates": answer.candidates} if answer.candidates else {})}
                    for answer in truth.answers]
             for name, truth in grader_truth.shipped().items()}
 

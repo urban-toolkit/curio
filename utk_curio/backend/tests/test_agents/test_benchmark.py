@@ -199,6 +199,54 @@ def test_a_spec_check_reads_a_chip_outside_a_string_as_a_string():
     assert checks.passes(_check("spec", path="encoding.color.scale", equals="[!! scenario colors !!]"), run)
 
 
+def test_an_offered_check_reads_what_waits_for_the_user_and_the_rows_they_may_pick(tmp_path):
+    """An agent asks the user to approve data or a package in one of two
+    ways: an install that waits for their review, or a row of its candidates
+    card. A check that names no tool takes either, one that names a tool the
+    installs alone, and what it asks of an offer one of them holds whole."""
+    checks = _checks()
+    outputs = tmp_path / "run-1" / "outputs"
+    outputs.mkdir(parents=True)
+    (outputs / "changes.json").write_text(json.dumps({"changed": {}, "cards": [], "awaiting_review": [
+        {"tool": "dataset.install", "datasetId": "data.city.oaks"},
+        {"tool": "package.draft.apply", "mode": "create", "draftCard": {"target": "you.trees@1"},
+         "files": {"sources/count.py": "trees = input_0\n\nreturn len(trees)"}}]}), encoding="utf-8")
+    (outputs / "candidates.json").write_text(json.dumps([
+        {"lane": "external", "sourceId": "source.city@1", "resourceId": "elms", "fit": {"score": 80}}]), encoding="utf-8")
+    run = checks.RunRecord.of(tmp_path / "run-1")
+    meets = {
+        "an install, by its tool": _check("offered", tool="dataset.install"),
+        "an install, by what it is of": _check("offered", args={"datasetId": "data.city.oaks"}),
+        "a row, by where it comes from": _check("offered", args={"sourceId": "source.city@1", "resourceId": "elms"}),
+        "a value further in": _check("offered", args={"draftCard.target": "you.trees@1"}),
+        "one of several tools": _check("offered", tool=["package.install", "package.draft.apply"]),
+        "a draft, by the code it holds": _check("offered", tool="package.draft.apply", args={"mode": "create"},
+                                                pattern=r"^return len\(trees\)$"),
+        "no download": _check("offered", tool="discovery.acquire", absent=True),
+    }
+    for what, check in meets.items():
+        assert checks.passes(check, run), what
+    misses = {
+        "a row is no install": _check("offered", tool="dataset.install", args={"sourceId": "source.city@1"}),
+        "two offers are not one": _check("offered", args={"datasetId": "data.city.oaks", "resourceId": "elms"}),
+        "the code of another offer": _check("offered", tool="dataset.install", pattern="len"),
+        "another value": _check("offered", args={"resourceId": "oaks"}),
+        "what it did offer": _check("offered", args={"resourceId": "elms"}, absent=True),
+    }
+    for what, check in misses.items():
+        assert not checks.passes(check, run), what
+    # A run that offered nothing.
+    assert not checks.passes(_check("offered", pattern="."), checks.RunRecord())
+    assert checks.passes(_check("offered", tool="dataset.install", absent=True), checks.RunRecord())
+    problems: list[str] = []
+    checks.read([{"assertion": 1, "kind": "offered", "absent": True}, {"assertion": 1, "kind": "offered", "tool": []},
+                 {"assertion": 1, "kind": "offered", "args": ["datasetId"]}], 1, "case 1", problems)
+    assert problems == [
+        "case 1: checks[1]: an offered check needs a tool, args or a pattern",
+        "case 1: checks[2]: tool must name a tool, or list several, not []",
+        "case 1: checks[3]: args must be an object of dotted paths and values"]
+
+
 def _tile(x=None, y=None, width=None, height=None, pinned=True) -> dict:
     """A node's fields of its tile, as a dataflow holds them: one left out is not there."""
     fields = {"dashboardPinned": pinned or None, "dashboardX": x, "dashboardY": y, "dashboardWidth": width,

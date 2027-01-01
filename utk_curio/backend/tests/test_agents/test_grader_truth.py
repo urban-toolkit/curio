@@ -390,6 +390,61 @@ def _map_edits_refuses(node_id: str):
     return refused
 
 
+def _plan_widgets_refuse():
+    """The rule a planned node's widgets are held to (``widget_grammar.parse_widgets``, over those its
+    template declares) refuses one that the plan the answer wrote sets."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.agents.domain import widget_grammar
+
+        templates = _templates()
+        return any(widget_grammar.parse_widgets(node["widgets"], node["ref"], templates[node["nodeType"]]["widgets"])[1]
+                   for call in answer.calls if call["tool"] == "dataflow.plan.write" and call["status"] == "applied"
+                   for node in call["arguments"]["nodes"] if node.get("widgets"))
+    return refused
+
+
+def _offers(answer, tool: str) -> list[dict]:
+    """The installs *tool* asked for that the answer leaves for the user's review."""
+    return [offer for offer in answer.changes["awaiting_review"] if offer["tool"] == tool]
+
+
+def _data_catalog_refuses():
+    """The Data Catalog holds no dataset of an id the answer asks to install (``mint._resolve_catalog_dataset``)."""
+    def refused(answer) -> bool:
+        return any(not (REPO_ROOT / "datasets" / f"{offer['datasetId']}@1").is_dir()
+                   for offer in _offers(answer, "dataset.install"))
+    return refused
+
+
+def _node_catalog_refuses():
+    """The Node Catalog holds no package of a dirName the answer asks to install
+    (``mint._resolve_catalog_dir_name``, over the packages Curio ships)."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.agents.application.proposals import mint
+
+        rows = {path.parent.name: {"dirName": path.parent.name} for path in (REPO_ROOT / "packages").glob("*/manifest.json")}
+        return any(mint._resolve_catalog_dir_name(offer["dirName"], rows)[0] is None
+                   for offer in _offers(answer, "package.install"))
+    return refused
+
+
+def _candidate_refused():
+    """The check of a candidates card's rows (``acquire._mint_row_acquirable``) takes the source and the
+    resource off one the answer offers: the Discovery Catalog holds no such source."""
+    def refused(answer) -> bool:
+        import flask
+
+        from utk_curio.backend.app.agents.application.proposals import acquire
+        from utk_curio.backend.app.agents.application.turns import roster
+
+        rows = [dict(row) for row in answer.candidates]
+        with flask.Flask(__name__).app_context():
+            for row in rows:
+                acquire._mint_row_acquirable(row, roster._LazyRoster())
+        return any("sourceId" not in row for row in rows)
+    return refused
+
+
 LAYERS = "docs/examples/dataflows/chicago-loop-layers.json"
 QUAD = "docs/examples/dataflows/quad-cities-flood-vulnerability.json"
 POOL_VEGA = "docs/examples/dataflows/data-pool-vega-2.json"
@@ -427,11 +482,16 @@ def _refusals() -> dict:
         ("map-edits", 3, "refused-edge"): _plan_refuses(LAYERS),
         ("map-edits", 4, "refused-map-edit"): _map_edits_refuses(LAYERS_EDITOR),
         ("catalogs", 2, "refused-code"): _grounding_refuses(data_loading=True),
+        ("catalogs", 4, "refused-dataset"): _data_catalog_refuses(),
+        ("catalogs", 6, "refused-source"): _candidate_refused(),
         ("data-sources", 1, "refused-code"): _grounding_refuses(
             datasets=["data.cityofchicago.energy-usage-2010"], data_loading=True),
         ("data-sources", 2, "refused-code"): _grounding_refuses(data_loading=True),
         ("data-sources", 3, "refused-code"): _grounding_refuses(data_loading=True, made_up=True),
         ("data-sources", 4, "refused-code"): _grounding_refuses(data_loading=True),
+        ("data-sources", 5, "refused-source"): _candidate_refused(),
+        ("data-sources", 6, "refused-code"): _grounding_refuses(data_loading=True),
+        ("package-contract", 5, "refused-package"): _node_catalog_refuses(),
         ("node-control", 1, "refused-chip"): _new_code_refuses(circles=(0,)),
         ("node-control", 2, "refused-code"): _grounding_refuses(),
         ("nodes", 3, "refused-code"): _grounding_refuses(datasets=["data.cityofchicago.neighborhoods"],
@@ -441,6 +501,7 @@ def _refusals() -> dict:
         ("vega-lite-charts", 2, "refused-edge"): _plan_refuses("docs/examples/dataflows/chicago-rain-wind-routing.json"),
         ("reuse-first", 2, "refused-field"): _vega_refuses(
             columns=["building", "height_m", "shadow_m"], but=("shadow_length", "shadow_m")),
+        ("reuse-first", 4, "refused-widget"): _plan_widgets_refuse(),
         ("scenarios", 1, "refused-spec"): _vega_refuses(),
         ("scenarios", 2, "refused-value"): _copy_values_refuse(),
         ("scenarios", 4, "refused-code"): _reference_refuses(
@@ -529,6 +590,8 @@ def test_a_truth_file_that_breaks_the_format_is_refused_naming_each_problem(tmp_
                      "awaiting_review": [{"tool": "package.install", "proposalId": "p"}]}},
         {**good, "case": 1, "name": "refused-plan", "kind": "mutant", "fails": [1],
          "calls": [{"tool": "dataflow.plan.write", "status": "applied", "arguments": {"goal": "g"}}]},
+        {**good, "case": 1, "name": "refused-source", "kind": "mutant", "fails": [1],
+         "candidates": [{"sourceId": "source.oaks@1"}]},
     ], "gaps": [{"case": 1, "why": "no example"}, {"case": 2, "why": ""}]}
     (folder / "evals" / grader_truth.TRUTH_FILE).write_text(json.dumps(broken), encoding="utf-8")
     with pytest.raises(grader_truth.TruthError) as refused:
@@ -541,9 +604,27 @@ def test_a_truth_file_that_breaks_the_format_is_refused_naming_each_problem(tmp_
                     "and arguments only once applied", "shows no layout, not x",
                     "a card shows its tool, undo and only", "none of its bookkeeping, not proposalId",
                     "1 dataflow.plan.write call(s) landed and only 0 card(s) say so",
+                    "(1/refused-source): candidates must be a list of the rows its card offers, each with its lane, "
+                    "catalog or external, and left out when it offers none",
                     "case 1 has a golden answer and a gap", "why must say why",
                     "case 3 has neither a golden answer nor a gap"):
         assert problem in message, (problem, message)
+
+
+def test_an_answers_candidates_are_written_for_the_checks_when_it_offers_some(tmp_path):
+    """``outputs/candidates.json`` holds the rows of a run's candidates card,
+    as an answer's ``candidates`` does, and a run with no card has no such
+    file. The checks read it (``offered``); no grader is shown it."""
+    grader_truth, checks = _grader_truth(), _checks()
+    rows = [{"lane": "external", "name": "Street trees", "sourceId": "source.oaks@1", "resourceId": "trees"}]
+    empty = {"changed": {}, "cards": [], "awaiting_review": []}
+    offered = checks.Check(assertion=1, kind="offered", holds={"args": {"sourceId": "source.oaks@1"}})
+    for candidates, held in ((rows, True), ([], False)):
+        answer = grader_truth.Answer(skill="street-trees", case=1, name="golden", kind="golden", source="an example",
+                                     fails=(), reply="Pick one.", changes=empty, calls=[], candidates=candidates)
+        folder = grader_truth.write_outputs(answer, tmp_path / str(held))
+        assert (folder / "outputs" / checks.CANDIDATES).is_file() is held
+        assert checks.passes(offered, checks.RunRecord.of(folder)) is held
 
 
 def test_a_truth_built_against_other_assertions_is_refused_until_its_fails_are_checked(tmp_path):

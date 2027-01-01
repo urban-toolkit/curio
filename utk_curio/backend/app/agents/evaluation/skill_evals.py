@@ -25,8 +25,11 @@ default, or ``{"kind": "node", "node": <id>}``); and ``models``, the model
 packages Curio ships that the run's evaluation account holds, each
 ``<id>@<major>``, which its worker adds to the account before the run, as the
 Model Catalog's Add adds one, so ``models.search`` lists them (none by
-default). A test case may also hold ``checks``: assertions decided from a
-run's own record, with no model (``checks.py``).
+default); and ``projects``, the other dataflows that account holds, each a
+path as ``dataflow`` is, which its worker saves there first under their own
+names, so ``scenarios.search`` finds their scenarios (none by default). A test
+case may also hold ``checks``: assertions decided from a run's own record,
+with no model (``checks.py``).
 
 These are the **text set** (:data:`TEXT`), whose dataflows never run. A
 skill's folder may also hold ``evals/visual.json``, its part of the **visual
@@ -167,6 +170,8 @@ class Context:
     node: str | None = None
     #: The model packages its evaluation account holds, each ``<id>@<major>``.
     models: tuple[str, ...] = ()
+    #: The files of the other dataflows its evaluation account holds.
+    projects: tuple[Path, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -175,6 +180,7 @@ class Context:
             "target": self.target,
             "node": self.node,
             "models": list(self.models),
+            "projects": list(map(str, self.projects)),
         }
 
     @classmethod
@@ -182,7 +188,7 @@ class Context:
         dataflow = data.get("dataflow")
         return cls(agent=data["agent"], dataflow=Path(dataflow) if dataflow else None,
                    target=data.get("target") or CANVAS, node=data.get("node"),
-                   models=tuple(data.get("models") or ()))
+                   models=tuple(data.get("models") or ()), projects=tuple(map(Path, data.get("projects") or ())))
 
 
 @dataclass(frozen=True)
@@ -275,7 +281,10 @@ def _context(data: Mapping, folder: Path, default: Context | None, where: str,
     models = default.models if default else ()
     if "models" in data:
         models = _models(data["models"], where, problems)
-    return Context(agent=agent, dataflow=dataflow, target=target, node=node, models=models)
+    projects = default.projects if default else ()
+    if "projects" in data:
+        projects = _projects(data["projects"], folder, where, problems)
+    return Context(agent=agent, dataflow=dataflow, target=target, node=node, models=models, projects=projects)
 
 
 def _models(raw, where: str, problems: list[str]) -> tuple[str, ...]:
@@ -305,6 +314,16 @@ def _ships_model(name: str) -> bool:
     except (OSError, ValueError):
         return False
     return isinstance(manifest, Mapping) and manifest.get("kind") == MODEL_KIND
+
+
+def _projects(raw, folder: Path, where: str, problems: list[str]) -> tuple[Path, ...]:
+    """The files of the other dataflows *raw* names, each once, by a path as
+    ``dataflow``'s is."""
+    if not isinstance(raw, list) or not all(map(_text, raw)) or len(set(raw)) < len(raw):
+        problems.append(f"{where}: projects must be a list of the other dataflows its account holds, each a path, "
+                        f"once, not {raw!r}")
+        return ()
+    return tuple(filter(None, (_dataflow_path(value, folder, where, problems) for value in raw)))
 
 
 def _dataflow_path(value, folder: Path, where: str, problems: list[str]) -> Path | None:
@@ -907,6 +926,23 @@ def change_cards(content: Iterable[Mapping]) -> list[dict]:
         {**{key: part[key] for key in _CARD_KEYS if key in part},
          "undo": bool(part.get("changeId")) and part.get("status") != "undone"}
         for part in content or () if isinstance(part, Mapping) and part.get("type") == "change"
+    ]
+
+
+#: What is not kept of a candidate row: what the probe of its link answered,
+#: and the steps of a download by hand.
+_ROW_LEFT_OUT = ("verification", "accessWhy", "downloadSteps")
+
+
+def candidate_rows(content: Iterable[Mapping]) -> list[dict]:
+    """The rows a run offers the user to pick from, those of the candidates
+    cards among its reply's *content*, each with its ``lane``, for the checks
+    (``offered``) and for people: no grader is shown them, and the reply's
+    words need not name them."""
+    return [
+        {"lane": lane, **{key: value for key, value in row.items() if key not in _ROW_LEFT_OUT}}
+        for part in content or () if isinstance(part, Mapping) and part.get("type") == "datasetCandidates"
+        for lane, rows in (part.get("lanes") or {}).items() for row in rows or ()
     ]
 
 
