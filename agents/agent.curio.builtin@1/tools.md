@@ -219,22 +219,22 @@ Duplicate ONE scenario of the dataflow, as Duplicate scenario on its card does: 
 
 ## package.draft.apply
 
-Propose ONE built node package as a reviewed draft. Params: the typed build request, {"mode": "create"|"extend", "baseDigest": "<64-hex, extend only>", "manifest": {...}, "files": {"<path>": {"text"|"base64": "..."}}, The draft's identity is manifest.id + compatibility.major; the package id MUST be reverse-DNS (two or more dot-separated segments, e.g. curio.notes, never a single segment like curio-notes). An optional "target": "<packageId>@<major>" may restate it but must agree. Other params: "behaviorEntries": ["sources/<entry>.tsx", ...], "dependencies": {"python"|"js"|"packages": {name: constraint}}, "previewTemplates": [...], "nodes": [{"templateId": "...", "title": "...", "content": "...", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}}], "justification": "<the closest existing templates and why each is inadequate>"}. A draft that adds a template (every template of a create, a new one in an extend) needs the justification, which the user judges during review, and gives each new template a label no existing template has: one that already does the job is reused, not drafted again, unless the user asked for a package of their own. A template whose nodes run code names in its "source" the file of files that a new node of it opens with, such as "sources/<template id>.py", and that file holds the whole code: nodes only adds nodes to this dataflow. The build service compiles/validates/previews the draft; the user reviews the diff, dependencies, and preview before anything installs. Never claim the package exists before the user applies it.
+Propose ONE built node package as a reviewed draft. Params: the typed build request, {"mode": "create"|"extend", "baseDigest": "<64-hex, extend only>", "manifest": {...}, "files": {"<path>": {"text"|"base64": "..."}}, The draft's identity is manifest.id + compatibility.major; the package id MUST be reverse-DNS (two or more dot-separated segments, e.g. curio.notes, never a single segment like curio-notes). An optional "target": "<packageId>@<major>" may restate it but must agree. Other params: "behaviorEntries": ["sources/<entry>.tsx", ...], "dependencies": {"python"|"js"|"packages": {name: constraint}}, "previewTemplates": [...], "nodes": [{"templateId": "...", "title": "...", "content": "...", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}}], "justification": "<the closest existing templates and why each is inadequate>"}. A draft that adds a template (every template of a create, a new one in an extend) needs the justification, which the user judges during review, and gives each new template a label no existing template has: one that already does the job is reused, not drafted again. The build service compiles/validates/previews the draft; the user reviews the diff, dependencies, and preview before anything installs. Never claim the package exists before the user applies it.
 
 ### Native
 
-Propose ONE built node package as a reviewed draft, from the typed build request in the params. Its identity is manifest.id + compatibility.major; the id MUST be reverse-DNS (two or more dot-separated segments: curio.notes, never curio-notes), and an optional "target": "<packageId>@<major>" must agree with it. A draft that adds a template (every template of a create, a new one in an extend) needs the "justification" and gives each new template a label no existing template has: one that already does the job is reused, not drafted again, unless the user asked for a package of their own. A template whose nodes run code names in its "source" the file of files that a new node of it opens with, and that file holds the whole code: nodes only adds nodes to this dataflow. The user reviews the built draft's diff, dependencies and preview before anything installs. Never claim the package exists before the user applies it.
+Propose ONE built node package as a reviewed draft, from the typed build request in the params. Its identity is manifest.id + compatibility.major; the id MUST be reverse-DNS (two or more dot-separated segments: curio.notes, never curio-notes), and an optional "target": "<packageId>@<major>" must agree with it. A draft that adds a template (every template of a create, a new one in an extend) needs the "justification" and gives each new template a label no existing template has: one that already does the job is reused, not drafted again. The user reviews the built draft's diff, dependencies and preview before anything installs. Never claim the package exists before the user applies it.
 
 ### Parameters
 
 - baseDigest: The installed target's 64-hex digest. Extend only.
 - target: <packageId>@<major>, which must agree with the manifest.
-- manifest: The package manifest, as JSON, with each code template's "source".
-- files: Each file path mapped to {"text": ...} or {"base64": ...}, each "source" among them.
+- manifest: The package manifest, as JSON.
+- files: Each file path mapped to {"text": ...} or {"base64": ...}.
 - behaviorEntries: The behavior sources, such as sources/<entry>.tsx.
-- dependencies: {"python"|"js"|"packages": {name: constraint}}, never in the manifest.
+- dependencies: {"python"|"js"|"packages": {name: constraint}}.
 - previewTemplates: The ids of the templates to preview.
-- nodes: Nodes to add to this dataflow once the package is applied.
+- nodes: Nodes to add once the package is applied.
 - nodes.templateId: A template id from the manifest.
 - nodes.title: The node's title.
 - nodes.content: The node's content.

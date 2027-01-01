@@ -33,7 +33,7 @@
   "agent.curio.dataset-finder@1 dataset.select": 27600,
   "agent.curio.dataflow-builder@1 chat": 68000,
   "agent.curio.dataflow-builder@1 chat, native tools": 58500,
-  "agent.curio.dataflow-builder@1 chat, native tool definitions": 24900,
+  "agent.curio.dataflow-builder@1 chat, native tool definitions": 23400,
   "agent.curio.dataflow-builder@1 dataflow.orchestrate": 46300,
   "agent.curio.generated-content-evaluator@1 chat": 50800,
   "agent.curio.generated-content-evaluator@1 chat, native tools": 40700,

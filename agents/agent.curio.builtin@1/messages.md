@@ -406,21 +406,7 @@ the node template registry is unavailable: {exc}
 
 ## mint.draft-template-duplicates
 
-the new template {template_id} matches the existing template {twin_id} ({twin_label}): that is reuse territory. Use {twin_id} instead of a new node type; when it cannot do the job, or the user asked for a package of their own, give the new template a label no existing template has, and say in the justification why {twin_id} is inadequate, or that they asked
-
-## mint.draft-opens-empty
-
-every new node of these templates would open empty, with none of its code:
-{listed}
-No other key of a template holds code, and "nodes" only adds nodes to this dataflow
-
-## mint.template-names-no-source
-
-- {template_id} names no "source": in the manifest, give it "source": "{path}", and add that file to "files", with the whole code
-
-## mint.template-source-missing
-
-- {template_id} names {source} as its "source", which "files" lacks: add that file, with the whole code
+the new template {template_id} matches the existing template {twin_id} ({twin_label}): that is reuse territory. Use {twin_id} instead of a new node type; when it cannot do the job, give the new template a label no existing template has, and say in the justification why {twin_id} is inadequate
 
 ## mint.new-template-ungrounded
 
@@ -1921,7 +1907,7 @@ It is installed but NOT in this project: propose package.install for {dir_name} 
 
 ## delegate.reuse-existing
 
-the authoring delegate reports that {dir_name} already does this{reason}. Nothing was authored, which is the correct outcome.{hint} Do NOT ask for a new package that duplicates it, unless the user asked for a package of their own: then ask again, and say in packageIntent that they did.
+the authoring delegate reports that {dir_name} already does this{reason}. Nothing was authored, which is the correct outcome.{hint} Do NOT ask for a new package that duplicates it.
 
 ## delegate.search-no-question
 
@@ -2021,7 +2007,7 @@ Packages that exist for this user: the only packages you may recommend. installe
 
 ## delegate.reuse-evidence
 
-Packages that already exist for this user. If one of these already satisfies the requested need, and packageIntent does not say that the user asked for a package of their own, author nothing and say which: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
+Packages that already exist for this user. If one of these already satisfies the requested need, say so and author nothing: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
 
 ## delegate.no-delegates
 

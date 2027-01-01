@@ -704,9 +704,8 @@ repo's build list:
    `scripts/` is builder-owned: agents ship behavior **source**; the service compiles it.
    Every template the draft adds needs the draft's `justification` (the closest existing
    templates and why each is inadequate) and a label no template of the dataflow has, and
-   when its nodes hold code, a `source` that names the file they open with, whose code reads
-   only sources Curio can ground. A draft that misses one of these is refused before it is
-   built, with what to change.
+   when its nodes hold code, that code reads only sources Curio can ground. A draft that
+   misses one of these is refused before it is built, with what to change.
 2. JS dependencies resolve against the operator's approved registry only (pinned versions,
    SRI-verified, SBOM'd); the deployment-pinned compiler (`CURIO_BUILD_ESBUILD`) bundles them
    offline and externalizes React/ReactDOM/ReactFlow to the §5 host globals - the same
@@ -844,7 +843,7 @@ Each skill Curio ships holds its evaluations in `evals/evals.json`, as agentskil
     - `edge-added`;
     - `code` and `spec`, what a written node holds;
     - `tile`, a `node`'s tile placed on the dashboard over no other tile, with every other tile left pinned, where it was and at its size;
-    - `offered`, what the run asked the user to approve: an install that waits for their review, or a row of its candidates card. `args` are dotted paths into it and the value at each, such as `{"datasetId": "data.cityofchicago.neighborhoods"}`, and `pattern` matches the code a new node type of a package draft opens with: the file its template's `source` names, and nothing else of the draft. With a `tool`, such as `package.install`, it reads the installs that tool asked for alone;
+    - `offered`, what the run asked the user to approve: an install that waits for their review, or a row of its candidates card. `args` are dotted paths into it and the value at each, such as `{"datasetId": "data.cityofchicago.neighborhoods"}`, and `pattern` matches one of its texts, such as the code of a package draft. With a `tool`, such as `package.install`, it reads the installs that tool asked for alone;
     - `unchanged`;
     - `reply`.
   - `"absent": true` turns any of them into "the run did not". For example, `{"assertion": 2, "kind": "tool", "tool": "node.create", "absent": true}` decides "The answer creates no node".
