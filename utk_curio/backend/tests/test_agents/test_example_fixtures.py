@@ -3,7 +3,7 @@
 The contract these tests enforce is what makes a fixture worth trusting:
 
 *Completeness.* Every shipped example has a fixture and every fixture has an
-example -- 80 both ways, no silent omissions.
+example -- 82 both ways, no silent omissions.
 
 *Drift.* A fixture's ``source.sha256`` matches the example on disk and its
 ``expected`` block equals the recomputed canonical form. The expectation is
@@ -55,7 +55,7 @@ class TestCompleteness:
         fixtures = set(FIXTURE_IDS)
         assert not examples - fixtures, f"examples with no fixture: {sorted(examples - fixtures)}"
         assert not fixtures - examples, f"fixtures with no example: {sorted(fixtures - examples)}"
-        # The 50 numbered examples (24 from #662, 25 from #576, 26 from #819,
+        # The 51 numbered examples (24 from #662, 25 from #576, 26 from #819,
         # 27 to 30 PyTorch on the GPU, 31 SAM 3 along a SideSeeing walk,
         # 32 the SAGE-IDOT rail crossings, 33 SAM 3 on the same walk's frames
         # and its blocks, 34 an Autark heatmap of park access, 35 the sky seen
@@ -68,14 +68,15 @@ class TestCompleteness:
         # from an aerial photo, 42 a person's review of its sidewalks of the
         # West Loop, 43 what can be seen from anywhere in Lower Manhattan, as a
         # small network learns it, 44 what a new tower takes from the windows
-        # around it, 47 the shade that seven towers cast on Central Park, 48 the
+        # around it, 46 what two towers would take from Manhattan's views and its
+        # sky, 47 the shade that seven towers cast on Central Park, 48 the
         # places with the same rhythm in New York and San Francisco, 49 the heavy
         # rain in 160 runs of a weather model, by the Ensembles package's nodes,
         # 51 New York's taxi trips by their two ends, by the Trips package's node,
         # 52 the lots of Downtown Brooklyn that split, merged
         # and changed use, and 54 where it is sunny at lunchtime in and
         # around a park, by the Shade package's nodes)
-        # and the 35 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
+        # and the 36 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
         # chicago-loop-shadow-towers, chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914
         # lower-manhattan-park-shade, and komar41's #914 the scenario
         # comparison charts, chicago-loop-layers for the Map Editor node,
@@ -83,9 +84,10 @@ class TestCompleteness:
         # filter-rows-with-widgets for rows a widget rule keeps, and
         # autark-grammar-wgsl-pass, autark-grammar-wgsl-widget and
         # autark-grammar-two-workspaces for the WGSL passes examples 07, 06 and
-        # 38 had before the Shade package's nodes, and views-of-a-city, which
-        # measures the views that 43 learns from).
-        assert len(fixtures) == 85
+        # 38 had before the Shade package's nodes, views-of-a-city, which
+        # measures the views that 43 learns from, and streets-and-their-sky, which
+        # makes the streets that 46 reads).
+        assert len(fixtures) == 87
 
     def test_fixture_ids_are_unique(self):
         assert len(FIXTURE_IDS) == len(set(FIXTURE_IDS))
@@ -93,8 +95,8 @@ class TestCompleteness:
     def test_the_curated_and_legacy_corpora_are_both_covered(self):
         curated = [f for f in FIXTURES if f.path.parent.name == "prompts"]
         legacy = [f for f in FIXTURES if f.path.parent.name == "dataflows"]
-        assert len(curated) == 50
-        assert len(legacy) == 35
+        assert len(curated) == 51
+        assert len(legacy) == 36
 
     def test_every_split_is_populated_and_heldout_is_a_minority(self):
         """Splits exist so an export has somewhere to draw from; a held-out set
@@ -330,8 +332,8 @@ class TestFixturesAreNotMistakenForDataflows:
         corpus by glob; the fixture directory must stay outside both."""
         curated = list((REPO_ROOT / "docs" / "examples").glob("[0-9][0-9]-*.json"))
         legacy = list((REPO_ROOT / "docs" / "examples" / "dataflows").glob("*.json"))
-        assert len(curated) == 50
-        assert len(legacy) == 35
+        assert len(curated) == 51
+        assert len(legacy) == 36
         assert not any(".prompt.json" in p.name for p in curated + legacy)
 
 

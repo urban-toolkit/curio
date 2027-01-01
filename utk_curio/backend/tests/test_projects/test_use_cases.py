@@ -30,6 +30,7 @@ USE_CASES = [
     "42-west-loop-sidewalk-review",
     "43-view-field-lower-manhattan",
     "44-views-a-tower-takes",
+    "46-manhattan-new-towers",
     "47-central-park-tower-shadows",
     "48-urban-pulse-city-rhythms",
     "49-x-weather-heavy-rain",

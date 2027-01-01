@@ -1,7 +1,7 @@
 """Playwright E2E: every scenario Curio ships drops from a project that never
 ran, and runs where it lands.
 
-The shipped dataflows with scenarios are examples 06, 47 and 48 and the test dataflows
+The shipped dataflows with scenarios are examples 06, 46, 47 and 48 and the test dataflows
 ``scenarios``, ``chicago-loop-shadow-towers``, ``quad-cities-flood-vulnerability``, ``chicago-rain-wind-routing``,
 ``lower-manhattan-park-shade``, ``scenario-comparison-charts`` and
 ``crown-heights-1550-bedford-shadow``; there is one test per scenario. Each
@@ -91,6 +91,7 @@ pytestmark = pytest.mark.accounts
 #: The shipped dataflows that hold scenarios.
 SHIPPED = (
     "docs/examples/06-back-bay-road-sunlight.json",
+    "docs/examples/46-manhattan-new-towers.json",
     "docs/examples/47-central-park-tower-shadows.json",
     "docs/examples/48-urban-pulse-city-rhythms.json",
     "docs/examples/49-x-weather-heavy-rain.json",

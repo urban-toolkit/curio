@@ -1,7 +1,8 @@
 /**
  * How a layer's coordinates become the map's and back, for the Map Editor
  * node's tools (#662): to find what is under the pointer, to draw on the map,
- * and to store a shape drawn there in the layer's own system.
+ * and to store a shape drawn there in the layer's own system. And how a shape
+ * that an edit stores in another system gets into its layer's (`placedEdits`).
  *
  * A map draws its layers in one system, where autk-db takes each by PROJ:
  * World Mercator metres (EPSG:3395), unless the map's document sets another. A
@@ -24,7 +25,8 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import proj4 from "proj4";
 import { coordinateSystemsApi, type CoordinateSystem } from "../../api/coordinateSystemsApi";
-import { systemCode } from "../geoCrs";
+import { systemCode, systemOfLayer } from "../geoCrs";
+import type { FeatureEdit, Geometry } from "./editFeatures";
 import { crsName, isGeographic } from "./layerModel";
 import { DEFAULT_MAP_SYSTEM, fromMercator, mapSystem, onMapSession, toMercator } from "./mapEditBus";
 
@@ -159,9 +161,12 @@ const systems = new Map<string, System>([
 /** The codes the server was asked for, each once, but for one whose request got no answer. */
 const asked = new Set<string>();
 const listeners = new Set<() => void>();
+/** How often what the page has of a system changed. */
+let changes = 0;
 
 function keep(code: string, system: System): void {
   systems.set(code, system);
+  changes += 1;
   for (const listener of listeners) listener();
 }
 
@@ -287,4 +292,68 @@ export function useLayerPlacings(fc: Features, opened: string | null, mapIds: re
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, opened, mapCodes.join()]);
   return placings;
+}
+
+/** The system the shape of *edit* was drawn in: its own `crs`, else *crs*, the node's; null with no shape, or none a code names. */
+const drawnIn = (edit: FeatureEdit, crs?: string): string | null => (edit.geometry ? systemCode(edit.crs ?? crs) : null);
+
+/**
+ * The system the map reads the layer *fc* in, by its `crs`, else by its
+ * numbers, or for one with no features yet by the first shape *edits* give it.
+ * Null with no shape to place, and for a layer Autark draws in no map.
+ */
+function systemWith(fc: Features, edits: readonly FeatureEdit[]): string | null {
+  const first = edits.find((edit) => edit.geometry && edit.enabled !== false)?.geometry;
+  if (!fc || !first) return null;
+  const { format, problem } = systemOfLayer({ ...fc, features: fc.features?.length ? fc.features : [{ geometry: first }] }, "");
+  return problem === null ? format : null;
+}
+
+/** *geometry* with each corner taken by *way*, what it holds after its x and y kept; null when one has no place there. */
+function moved(geometry: Geometry, way: (xy: XY) => XY): Geometry | null {
+  let placed = true;
+  const walk = (value: any[]): any[] => {
+    if (typeof value[0] !== "number") return value.map(walk);
+    const at = way(value as XY);
+    placed = placed && at.every(Number.isFinite);
+    return [...at, ...value.slice(2)];
+  };
+  const coordinates = walk(geometry.coordinates);
+  return placed ? { ...geometry, coordinates } : null;
+}
+
+/**
+ * *edits* of the layer *fc*, each shape in the system the map reads the layer
+ * in: one drawn in another is moved there, as a run moves it (`_placed` in
+ * `feature_edits.py`). An edit whose shape has no way there, or no place, such
+ * as one at a latitude past 90, is left out, since its shape would lie
+ * elsewhere. The same list when no shape moves.
+ */
+export function placedEdits(edits: readonly FeatureEdit[], fc: Features, crs?: string): readonly FeatureEdit[] {
+  const system = systemWith(fc, edits);
+  const moves = (edit: FeatureEdit): boolean => ![null, system].includes(drawnIn(edit, crs));
+  if (system === null || !edits.some(moves)) return edits;
+  const into = placingIn(system, fc).coordinates;
+  return edits.flatMap((edit) => {
+    if (!moves(edit)) return [edit];
+    const from = placingIn(drawnIn(edit, crs)!, { features: [{ geometry: edit.geometry }] }).coordinates;
+    const nowhere = ([, y]: XY): boolean => from === DEGREES && Math.abs(y) > 90;
+    const geometry = from && into ? moved(edit.geometry!, (xy) => (nowhere(xy) ? [NaN, NaN] : into.fromMap(from.toMap(xy)))) : null;
+    return geometry ? [{ ...edit, geometry }] : [];
+  });
+}
+
+/** The systems `placedEdits` has to have for *edits* of *fc*, and the page does not: `proj4Has` asks for them. */
+export function systemsToLearn(edits: readonly FeatureEdit[], fc: Features, crs?: string): string[] {
+  const system = systemWith(fc, edits);
+  const others = edits.map((edit) => drawnIn(edit, crs)).filter((code): code is string => code !== null && code !== system);
+  return system === null || others.length === 0 ? [] : [...new Set([system, ...others])].filter((code) => !systemOf(code).placing.coordinates);
+}
+
+/** `placedEdits` for a component: again once the server has said what it knows of a system they name. */
+export function usePlacedEdits(edits: readonly FeatureEdit[], fc: Features, crs?: string): readonly FeatureEdit[] {
+  const known = useSyncExternalStore(subscribe, () => changes);
+  useEffect(() => systemsToLearn(edits, fc, crs).forEach(learn), [edits, fc, crs]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => placedEdits(edits, fc, crs), [edits, fc, crs, known]);
 }

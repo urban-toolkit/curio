@@ -1,0 +1,182 @@
+{
+  "dataflow": {
+    "nodes": [
+      {
+        "id": "city-ground",
+        "type": "curio.builtin/autk-grammar",
+        "x": 0,
+        "y": 0,
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/manhattan.osm.pbf\",\n      \"outputTableName\": \"city\",\n      \"queryArea\": {\n        \"geocodeArea\": \"New York\",\n        \"areas\": [\n          \"Manhattan\"\n        ]\n      },\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"roads\"\n        ]\n      },\n      \"tagSets\": [\n        {\n          \"name\": \"walked\",\n          \"type\": \"polylines\",\n          \"tags\": [\n            {\n              \"key\": \"highway\",\n              \"value\": \"pedestrian\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the ground and the streets.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City"
+      },
+      {
+        "id": "city-buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "x": 0,
+        "y": 430,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings, each with one id and a height for each of its pieces.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/manhattan.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": []
+            }
+          ]
+        },
+        "title": "Manhattan's buildings"
+      },
+      {
+        "id": "buildings-and-streets",
+        "type": "curio.builtin/python-computation",
+        "x": 645,
+        "y": 215,
+        "content": "import pandas as pd\n\nground, buildings = [!! input_0:city_surface !!], input_1\n# One system for all of it, in meters: the zone of UTM the city is in.\nmeters = ground.estimate_utm_crs()\nground, buildings = ground.to_crs(meters), buildings.to_crs(meters)\n\n# A piece of a building with no known height stands 6 m above its base.\nunknown = buildings[\"height\"].isna()\nbuildings.loc[unknown, \"height\"] = buildings.loc[unknown, \"min_height\"] + 6\nprint(f\"{int(unknown.sum()):,} of {len(buildings):,} pieces of buildings have no known height.\")\n\n# The streets where cars drive, and those where only people walk.\nstreets = pd.concat([[!! input_0:city_roads !!], [!! input_0:city_walked_polylines !!]]).to_crs(meters)\nstreets = streets[[\"osm_id\", \"name\", \"highway\", \"geometry\"]].reset_index(drop=True)\n\nground = ground[[\"geometry\"]]\nground.metadata, buildings.metadata, streets.metadata = {\"layerType\": \"surface\"}, {\"layerType\": \"buildings\"}, {\"layerType\": \"roads\"}\nreturn {\"ground\": ground, \"buildings\": buildings, \"streets\": streets}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Say what stands where no height is known, and which ways are streets.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Buildings and streets"
+      },
+      {
+        "id": "street-pieces",
+        "type": "curio.builtin/python-computation",
+        "x": 1290,
+        "y": 215,
+        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\nfrom shapely.ops import substring\n\n# The streets cut where they meet, and each stretch into equal pieces of about 125 m, none longer than 150 m. A camera\n# stands 1.5 m above the middle of each.\nabout, most, eyes = [!! about !!], [!! most !!], [!! eyes !!]\nstreets = [!! input_0:streets !!].explode(index_parts=False).reset_index(drop=True)\ncorners, line = shapely.get_coordinates(streets.geometry, return_index=True)\nagain = np.r_[False, (line[1:] == line[:-1]) & (corners[1:] == corners[:-1]).all(axis=1)]\ncorners, line = corners[~again], line[~again]\n\n# Streets meet at a corner that more than one line has, or one line twice.\n_, place, times = np.unique(corners, axis=0, return_inverse=True, return_counts=True)\nends = np.r_[True, line[1:] != line[:-1]] | np.r_[line[1:] != line[:-1], True]\ncuts = np.flatnonzero((times[place.ravel()] > 1) | ends)\nrows, pieces = [], []\nfor start, end in zip(cuts[:-1], cuts[1:]):\n    if line[start] != line[end]:\n        continue\n    stretch = shapely.LineString(corners[start:end + 1])\n    count = max(1, int(np.floor(stretch.length / about + 0.5)), int(np.ceil(stretch.length / most)))\n    pieces += [substring(stretch, k / count, (k + 1) / count, normalized=True) for k in range(count)]\n    rows += [line[start]] * count\n\npieces = gpd.GeoDataFrame({\"name\": streets[\"name\"].to_numpy()[rows]}, geometry=pieces, crs=streets.crs)\npieces.insert(0, \"piece_id\", np.arange(1, len(pieces) + 1))\npieces[\"length\"] = pieces.length.round(1)\nmiddle = pieces.interpolate(0.5, normalized=True)\ncameras = pieces[[\"piece_id\"]].set_geometry(gpd.points_from_xy(middle.x, middle.y, eyes, crs=pieces.crs))\nprint(f\"{len(pieces):,} pieces of {pieces['length'].median():.0f} m, the middle one by length.\")\npieces.metadata, cameras.metadata = {\"layerType\": \"roads\"}, {\"layerType\": \"points\"}\nreturn {\"pieces\": pieces, \"cameras\": cameras}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Cut the streets into pieces, with a camera over the middle of each.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "about",
+              "type": "number",
+              "label": "Length of a piece, about",
+              "default": 125,
+              "options": {
+                "min": 5,
+                "units": "m"
+              }
+            },
+            {
+              "name": "most",
+              "type": "number",
+              "label": "Length of a piece, at most",
+              "default": 150,
+              "options": {
+                "min": 5,
+                "units": "m"
+              }
+            },
+            {
+              "name": "eyes",
+              "type": "number",
+              "label": "Height of the camera",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "units": "m"
+              }
+            }
+          ]
+        },
+        "title": "Street pieces"
+      },
+      {
+        "id": "sky",
+        "type": "curio.builtin/autk-grammar",
+        "x": 1935,
+        "y": 70,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"render\",\n      \"outputTableName\": \"seen\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"buildings\",\n          \"type\": \"buildings\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"cameras\",\n        \"sampling\": {\n          \"directions\": 1,\n          \"pitchDeg\": 90\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"by\": \"class\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"street_sky\",\n      \"layerType\": \"roads\",\n      \"query\": \"SELECT pieces.* EXCLUDE (properties), json_merge_patch(pieces.properties, json_object('sky', CAST(seen.properties->'compute'->'render'->'classes'->>'sky' AS DOUBLE))) AS properties FROM pieces JOIN seen ON (pieces.properties->>'piece_id') = (seen.properties->>'piece_id')\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"buildings\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"cameras\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"seen\"\n    }\n  ],\n  \"map\": {\n    \"style\": \"light\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"ground\"\n      },\n      {\n        \"dataRef\": \"pieces\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"street_sky\",\n        \"title\": \"Share of sky seen from the street\",\n        \"getFnv\": \"sky\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"width\": 25,\n        \"isPick\": true\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how much sky each piece of street sees.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Sky"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-city-groundout-buildings-and-streetsin",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "buildings-and-streets",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-buildings-and-streetsin_1",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "buildings-and-streets",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-buildings-and-streetsout-street-piecesin",
+        "source": "buildings-and-streets",
+        "sourceHandle": "out",
+        "target": "street-pieces",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-buildings-and-streetsout-skyin",
+        "source": "buildings-and-streets",
+        "sourceHandle": "out",
+        "target": "sky",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-street-piecesout-skyin_1",
+        "source": "street-pieces",
+        "sourceHandle": "out",
+        "target": "sky",
+        "targetHandle": "in_1"
+      }
+    ],
+    "timestamp": 0,
+    "name": "A city's streets and the sky over them",
+    "description": "How much sky does each stretch of a city's streets see? The streets are cut where they meet and into pieces of about 125 m, and a camera over the middle of each looks straight up through the buildings. Example 46 reads what this gives for Manhattan.",
+    "task": "Measure how much sky each stretch of street sees.",
+    "provenance_id": "streets-and-their-sky",
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Beginner"
+      ]
+    },
+    "packages": [
+      "curio.openstreetmap@1"
+    ],
+    "datasets": []
+  }
+}

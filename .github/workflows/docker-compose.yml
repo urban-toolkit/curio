@@ -1403,7 +1403,7 @@ jobs:
     # The sandbox suite holds #408's re-run memory test, which measures a 4-core,
     # 16 GB laptop, so like test-desktop-stress it runs on ubuntu-latest.
     runs-on: ${{ matrix.suite == 'sandbox' && 'ubuntu-latest' || fromJSON(needs.build-image.outputs.runners)[format('unit-{0}', matrix.name)] }}
-    timeout-minutes: ${{ inputs.repeat > 1 && 350 || 40 }}
+    timeout-minutes: ${{ inputs.repeat > 1 && 350 || matrix.suite == 'sandbox' && 45 || 40 }}
     permissions:
       contents: read
       packages: read
@@ -1465,9 +1465,11 @@ jobs:
         # took 92 to 114 minutes on GitHub's runners, so about 10 a part, and
         # 127 to 163 on arcade's, so 13 to 16. Of seven parts, one to four ran
         # past 25 there in each of three runs of main (52231273649, 52236563163
-        # and 52239752386). The limit is for a hang, so it fails here rather
-        # than holding the job until its own timeout.
-        timeout-minutes: ${{ inputs.repeat > 1 && 340 || 25 }}
+        # and 52239752386). The sandbox suite runs whole: on 12-31 it took 17 to
+        # 24 minutes, and was at 89% after 25 on a slow runner (53055409809).
+        # The limit is for a hang, so it fails here rather than holding the job
+        # until its own timeout.
+        timeout-minutes: ${{ inputs.repeat > 1 && 340 || matrix.suite == 'sandbox' && 35 || 25 }}
         run: |
           # A tests run whose collection failed may hold none here; ci-report
           # checks that each selected test ran.

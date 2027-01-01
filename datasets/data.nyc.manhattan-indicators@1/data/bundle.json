@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "container": "dict",
+  "parts": [
+    {
+      "index": 0,
+      "key": "areas",
+      "label": "Manhattan's neighborhoods",
+      "kind": "geodataframe",
+      "format": "geojson",
+      "file": "data/areas.geojson"
+    },
+    {
+      "index": 1,
+      "key": "points",
+      "label": "Things at places in Manhattan, by kind",
+      "kind": "geodataframe",
+      "format": "parquet",
+      "file": "data/points.parquet"
+    },
+    {
+      "index": 2,
+      "key": "measures",
+      "label": "What each kind of point measures",
+      "kind": "dataframe",
+      "format": "csv",
+      "file": "data/measures.csv"
+    }
+  ]
+}

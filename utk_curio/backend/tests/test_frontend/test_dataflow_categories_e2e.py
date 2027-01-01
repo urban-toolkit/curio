@@ -58,25 +58,27 @@ def test_the_rail_lists_the_tests(app_frontend: "FrontendPage", frontend_server:
     """The deploy question that started this: the fixtures were never seeded."""
     _sign_up(page, frontend_server)
 
-    # 35 test dataflows: 28 when #662 added scenarios, quad-cities-flood-vulnerability, chicago-loop-shadow-towers,
+    # 36 test dataflows: 28 when #662 added scenarios, quad-cities-flood-vulnerability, chicago-loop-shadow-towers,
     # chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914 lower-manhattan-park-shade,
     # and komar41's #914 the scenario comparison charts; 29 with chicago-loop-layers, 30 with
     # komar41's crown-heights-1550-bedford-shadow, 31 with filter-rows-with-widgets, 34 with
     # the three that keep the WGSL passes of examples 06, 07 and 38, which test the Autark grammar,
-    # and 35 with views-of-a-city, which measures the views that example 43 learns from.
-    _rail_entry(page, "Tests", 35).click()
+    # 35 with views-of-a-city, which measures the views that example 43 learns from, and 36 with
+    # streets-and-their-sky, which makes the streets of example 46.
+    _rail_entry(page, "Tests", 36).click()
 
     expect(project_card(page, FIXTURE)).to_have_count(1, timeout=10000)
-    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(35)
+    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(36)
 
-    # One entry per section: picking the use cases, the fourteen that
+    # One entry per section: picking the use cases, the fifteen that
     # docs/examples/use-cases.json names, replaces the tests.
-    _rail_entry(page, "Use cases", 14).click()
-    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(14)
+    _rail_entry(page, "Use cases", 15).click()
+    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(15)
     expect(project_card(page, "Heterogeneous data + linked views")).to_have_count(1)
     expect(project_card(page, "Tile2Net: a review of the West Loop's sidewalk map")).to_have_count(1)
     expect(project_card(page, "What can be seen from where")).to_have_count(1)
     expect(project_card(page, "What a new tower takes")).to_have_count(1)
+    expect(project_card(page, "Manhattan: where to build, and what a tower would take")).to_have_count(1)
     expect(project_card(page, "Central Park: the shade of the seven towers")).to_have_count(1)
     expect(project_card(page, "Urban Pulse: places with the same rhythm in two cities")).to_have_count(1)
     expect(project_card(page, "x-weather: heavy rain in 160 weather runs")).to_have_count(1)
@@ -85,7 +87,7 @@ def test_the_rail_lists_the_tests(app_frontend: "FrontendPage", frontend_server:
     expect(project_card(page, FIXTURE)).to_have_count(0)
 
     # And sections combine: Seattle's three are all tests.
-    _rail_entry(page, "Use cases", 14).click()
+    _rail_entry(page, "Use cases", 15).click()
     _rail_entry(page, "Seattle", 3).click()
     _rail_entry(page, "Tests", 3).click()
     expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(3)

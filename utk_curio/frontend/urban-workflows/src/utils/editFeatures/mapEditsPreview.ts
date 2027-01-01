@@ -27,6 +27,7 @@ import {
   type FeatureEdit,
   type NewLayerGeometry,
 } from "./editFeatures";
+import { placedEdits, proj4Has, systemsToLearn } from "./layerCoordinates";
 import { circlesInto, isInteraction, isInteractionEdge, nodeCode } from "./mapLayerEdits";
 
 /** The Autark layer type a new layer's features are drawn as (`NEW_LAYER_TYPES` in `feature_edits.py`). */
@@ -152,9 +153,11 @@ function targetOf(edit: FeatureEdit, settings: EditFeaturesSettings, only: strin
  * The value the node's run hands on (`curio_edit_features`), from its input
  * as read: null when it hands the input on as it came, which the map reads as
  * it is. A raster, and a table the map draws nothing of, go on as they came,
- * between the layers they came between.
+ * between the layers they came between. A shape goes into its layer's
+ * coordinate system (`placedEdits`); *lacking*, when given, takes the systems
+ * the page has yet to learn for that.
  */
-export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings" | "circles">): unknown {
+export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings" | "circles">, lacking?: Set<string>): unknown {
   const settings = feed.settings ?? {};
   const edits = settings.edits ?? [];
   const newLayers = settings.newLayers ?? [];
@@ -164,6 +167,10 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
   // heights as handed on, which the map reads as it reads the run's output.
   const { sources } = autkSourcesFrom(read, {}, { alias: false, asHeld: true });
   const only = sources.length === 1 ? sources[0].outputTableName : undefined;
+  const withEdits = (fc: any, mine: FeatureEdit[], key: string): any => {
+    systemsToLearn(mine, fc, settings.crs).forEach((code) => lacking?.add(code));
+    return editedCollection(fc, placedEdits(mine, fc, settings.crs), key);
+  };
   const edited = new Set<string>();
   const envelopes: any[] = [];
   for (const { frame, name, earlier } of namedFrames(read.frames)) {
@@ -179,7 +186,7 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
     const held = frame.dataType === "raster" ? { data: "", ...rasterAsItCame(frame.payload) } : {
       dataType: source ? "geodataframe" : frame.dataType,
       data: source && mine.length > 0 && key
-        ? editedCollection(source.geojsonObject, mine, key)
+        ? withEdits(source.geojsonObject, mine, key)
         : source?.geojsonObject ?? frame.payload,
       ...(frame.layerType ? { layerType: frame.layerType } : {}),
       // A layer in another workspace than the default one stays in it.
@@ -199,7 +206,7 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
     const mine = edits.filter((edit) => targetOf(edit, settings, only) === def.name);
     // In the CRS the run gives a new layer, which its shapes are checked in, and marked as the run marks it.
     const metadata = { curioMapEditor: { made: true } };
-    const fc = editedCollection({ type: "FeatureCollection", features: [] as any[], ...(crs ? { crs } : {}), metadata }, mine, NEW_LAYER_KEY);
+    const fc = withEdits({ type: "FeatureCollection", features: [], ...(crs ? { crs } : {}), metadata }, mine, NEW_LAYER_KEY);
     envelopes.push({
       dataType: "geodataframe",
       data: fc,
@@ -242,7 +249,13 @@ export async function drawnInput(
     if (read.emptyReason) continue;
     let made: GrammarFrame[];
     try {
-      made = circleFrames(editedOutput(read, feed), read, feed);
+      const lacking = new Set<string>();
+      let value = editedOutput(read, feed, lacking);
+      if (lacking.size > 0) {
+        await Promise.all([...lacking].map(proj4Has));
+        value = editedOutput(read, feed);
+      }
+      made = circleFrames(value, read, feed);
     } catch {
       continue;
     }

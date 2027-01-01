@@ -244,6 +244,10 @@ class TestReachability:
             "44-views-a-tower-takes",
             # Where Sample Views looks from, and the export's file name and part.
             "views-of-a-city",
+            # A CSV of one's own, the weights, what the maps show, how far is near,
+            # the neighborhood, the landmark, the cameras and the blocks of each tower;
+            # and, where its streets are made, how they are cut.
+            "46-manhattan-new-towers", "streets-and-their-sky",
             # The days and the hours, what each Shade node measures and how, the
             # blocks of a tower, what the maps show, the scenarios to compare and
             # the weight of each month.
