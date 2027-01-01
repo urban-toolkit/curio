@@ -190,11 +190,10 @@ def test_the_per_user_hook_never_raises(monkeypatch):
 def test_seeded_datasets_carry_their_real_metadata():
     """The whole point of the copy, asserted directly.
 
-    A ref with no store copy yields a placeholder whose title is the raw
-    ``dirName`` and whose format defaults to ``csv``. After seeding, the store
-    manifest is the real one - so this is the difference between a palette row
-    reading "Chicago Green Roofs / geojson / 61 features" and one reading
-    "data.utk.chicago-boundary@1 / csv / (nothing)".
+    A ref with no store copy yields a placeholder, which has no counts and no
+    file. After seeding, the store manifest is the real one - so this is the
+    difference between a palette row reading "Chicago Green Roofs / geojson /
+    61 features" and one reading "Chicago Green Roofs / geojson / (nothing)".
     """
     seed_example_datasets(USER_KEY)
 

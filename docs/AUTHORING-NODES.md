@@ -76,8 +76,8 @@ built-in nodes, with nothing extra to declare.
    circle 1 `input_1`, and so on (see [Input names](USAGE.md#input-names)).
    Whatever you `return` becomes this node's output. Run it until it does what
    you want.
-2. Click the **cog** on the node header to open **Node settings**. Set the label,
-   the port types, and the editor mode.
+2. Open **Node settings** in the node's menu, which the **...** in its header
+   opens. Set the label, the port types, and the editor mode.
 3. Click **Save as package node…**, pick **New package…** as the destination
    package, and give it a name.
 4. The canvas node rebinds to your new package's kind. It is now in the palette,

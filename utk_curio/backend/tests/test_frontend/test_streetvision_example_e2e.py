@@ -35,6 +35,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
+from playwright.sync_api import expect
 
 from .utils import (
     REPO_ROOT,
@@ -48,6 +49,7 @@ from .utils import (
     run_node_and_wait,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -159,7 +161,9 @@ def test_opening_the_example_installs_its_package(street_vision_canvas, current_
     for node_id in node_ids:
         node = node_locator(page, node_id)
         node.wait_for(state="visible", timeout=45000)
-        node.locator("[data-curio-node-output]").wait_for(state="visible", timeout=120000)
+        node.locator("[data-curio-node-output]").wait_for(state="attached", timeout=120000)
+        zoom_in_on(page, node_id)
+        expect(node.locator("[data-curio-node-output]")).to_be_visible(timeout=15000)
         assert node.locator(
             '[data-testid="unresolved-node"], [data-testid="unrecognized-node"]'
         ).count() == 0
@@ -206,8 +210,10 @@ def test_a_missing_package_says_so_and_keeps_its_edges(missing_package_canvas):
 def test_route_one_segments_the_sample_with_the_shipped_model(street_vision_canvas):
     page = street_vision_canvas
     node_locator(page, ROUTE_ONE).locator("[data-curio-node-output]").wait_for(
-        state="visible", timeout=300000
+        state="attached", timeout=300000
     )
+    zoom_in_on(page, ROUTE_ONE)
+    expect(node_locator(page, ROUTE_ONE).locator("[data-curio-node-output]")).to_be_visible(timeout=15000)
     run_node_and_wait(page, PHOTOS, node_type="data-loading", timeout_ms=180000)
     text = run_node_and_wait(page, ROUTE_ONE, node_type="image-segmentation",
                              timeout_ms=180000)
@@ -260,8 +266,10 @@ def test_run_all_draws_every_chart_without_an_empty_render(street_vision_canvas)
     page = street_vision_canvas
     for node_id in _segmentation_ids(_example_spec()):
         node_locator(page, node_id).locator("[data-curio-node-output]").wait_for(
-            state="visible", timeout=300000
+            state="attached", timeout=300000
         )
+        zoom_in_on(page, node_id)
+        expect(node_locator(page, node_id).locator("[data-curio-node-output]")).to_be_visible(timeout=15000)
     page.wait_for_selector('[aria-label="Notifications"]', state="attached", timeout=20000)
     assert page.evaluate(_TOAST_RECORDER_JS) in ("ok", "already")
 

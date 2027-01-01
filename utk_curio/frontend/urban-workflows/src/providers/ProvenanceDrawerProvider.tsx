@@ -9,7 +9,7 @@ export { useProvenanceDrawerOptional } from "./provenanceDrawerContext";
 /**
  * Mounts the provenance drawer on the canvas, shaped like the catalog drawer
  * providers: the dataflow's versions from View > Provenance, or a node's runs
- * from its Provenance pill.
+ * from Provenance in its menu.
  */
 export function ProvenanceDrawerProvider({ children }: { children: React.ReactNode }) {
   const { mounted, presented, open, close, finishExit } = useSlideDrawerPresentation();

@@ -31,6 +31,11 @@ secure-context requirement. The backend is selected by
 ``SWIFTSHADER``.
 """
 
+#: A runner has no mouse, so Chrome tells a page that nothing there hovers
+#: (``@media (hover: none)``), while the tests move a mouse. Playwright adds
+#: this flag to its own headless mode, which these flags replace.
+A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"
+
 #: Windows and macOS, and a headed run on Linux.
 MINIMAL = (
     "--enable-unsafe-webgpu",
@@ -43,6 +48,7 @@ MINIMAL = (
 #: point). The compute examples 06/07 only run here.
 HARDWARE = (
     "--headless=new",
+    A_MOUSE,
     "--enable-unsafe-webgpu",
     "--ignore-gpu-blocklist",
     "--enable-features=Vulkan",
@@ -67,6 +73,7 @@ HARDWARE = (
 #: SwiftShader.
 SWIFTSHADER = (
     "--headless=new",
+    A_MOUSE,
     "--enable-unsafe-webgpu",
     "--enable-unsafe-swiftshader",
     "--use-webgpu-adapter=swiftshader",

@@ -449,7 +449,7 @@ def main():
     parser.add_argument(
         "--save-node-outputs", action=argparse.BooleanOptionalAction, default=None,
         help=(
-            "Whether a new node's 'Save output dataset' toggle starts on (sets "
+            "Whether a new node's 'Save output' toggle starts on (sets "
             "CURIO_DEFAULT_SAVE_NODE_OUTPUT). Default: off. Users can still "
             "flip it on each node."
         ),

@@ -63,21 +63,25 @@ from .utils import (
     NODE_ONLY_AGENT_NAME,
     REPO_ROOT,
     accept_confirm_dialog,
-    activate_header_icon,
     api_json,
     canvas_nodes,
     catalog_test_package,
+    close_node_menu,
     close_tools_palette,
     connect_nodes,
     dismiss_toasts,
     drag_to_canvas,
+    enable_save_output,
     ensure_node_only_agent,
     node_locator,
+    node_menu_setting,
     open_new_workflow,
+    open_node_menu,
     open_tools_palette,
     play_node,
     read_node_code,
     read_node_error_text,
+    select_node,
     set_canvas_zoom,
     set_node_code,
     signup_e2e_user,
@@ -1158,22 +1162,13 @@ class TestSessionRealData:
                 s.note("the BOM may still be attached to the first column name")
 
         with s.step("Save this node's output as a dataset",
-                    "The database toggle next to the play button."):
-            # The real control is a <label> wrapping #save-output-<nodeId>, and
-            # its aria-label carries the state - so reading it back is how the
-            # click doubles as an assertion (see test_computed_json_output_e2e).
-            toggle = node_locator(page, transform_id).locator(
-                f"label:has(input#save-output-{transform_id})"
-            )
-            toggle.wait_for(state="visible", timeout=20000)
-            before = toggle.get_attribute("aria-label") or ""
-            s.tour.focus(toggle, hold=700)
-            if "enabled" not in before:
-                toggle.click()
-                expect(toggle).to_have_attribute(
-                    "aria-label", "Save output to Data Catalog enabled",
-                    timeout=15000,
-                )
+                    "Save output, in the node's menu."):
+            before = node_menu_setting(page, transform_id, "Save output")
+            row = open_node_menu(page, transform_id).get_by_role("menuitemcheckbox", name="Save output")
+            s.tour.focus(row, hold=700)
+            close_node_menu(page)
+            if not before:
+                enable_save_output(page, transform_id)
             else:
                 s.note(
                     "the save-output toggle was already on "
@@ -1317,23 +1312,19 @@ class TestSessionMapsAndInteraction:
                     "The presentation half: a page of its own.", chapter="Dashboard"):
             pinned = 0
             for node_id in vega_ids[:2]:
-                pin = node_locator(page, node_id).locator(
-                    'svg[role="button"].fa-circle, svg[role="button"].fa-circle-dot'
-                ).first
+                pin = open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name="Pin to dashboard")
                 if not pin.count():
+                    close_node_menu(page)
                     continue
                 s.tour.focus(pin, hold=400)
-                activate_header_icon(pin)
+                pin.click()
                 pinned += 1
                 s.tour.beat(600)
             if not pinned:
                 s.record(
                     "absent", "no dashboard pin control on any Vega node",
                     severity="warning",
-                    detail_full=(
-                        "looked for svg[role=button].fa-circle / .fa-circle-dot "
-                        "in each node header"
-                    ),
+                    detail_full="looked for Pin to dashboard in each node's menu",
                 )
             # Pins are part of the saved spec, and the dashboard shows what is
             # saved.
@@ -1657,13 +1648,11 @@ class TestSessionExtending:
             ).to_have_count(0, timeout=15000)
 
         with s.step("Save my own node as a package",
-                    "The cog on a node header > Save as package node.",
+                    "Node settings, in the node's menu > Save as package node.",
                     expect="either"):
-            gear = node_locator(page, s.state["transform"]).get_by_role(
-                "button", name=re.compile(r"^Node settings for ")
+            s.tour.click(
+                open_node_menu(page, s.state["transform"]).get_by_role("menuitem", name="Node settings")
             )
-            gear.wait_for(state="visible", timeout=30000)
-            s.tour.click(gear)
             # U+2026, not three dots.
             save_as = page.get_by_role("button", name="Save as package node…")
             save_as.wait_for(state="visible", timeout=20000)
@@ -2068,14 +2057,7 @@ class TestSessionAbuse:
         with s.step("Delete the middle node with the Delete key",
                     "Then run what used to depend on it.", expect="either",
                     quiet_console=True):
-            node_el = node_locator(page, s.state["middle"])
-            box = node_el.bounding_box()
-            assert box, "the node to delete has no layout box"
-            # The header strip, not the corner: x=12 lands on the minimize icon
-            # and selects nothing, which on an earlier pass produced a false
-            # "Delete does not work" finding. test_canvas_delete_key_e2e clicks
-            # x=300 at zoom 1; as a fraction it survives any zoom.
-            node_el.click(position={"x": box["width"] * 0.55, "y": 6})
+            select_node(page, s.state["middle"])
             page.wait_for_function(
                 "(id) => { const el = document.querySelector("
                 "  `.react-flow__node[data-id=\"${id}\"]`);"

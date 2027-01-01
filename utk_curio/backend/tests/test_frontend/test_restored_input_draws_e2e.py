@@ -270,7 +270,7 @@ def test_reopened_maps_draw_what_they_loaded_and_computed_and_ask_for_no_run(
     assert page.evaluate(_OUTPUT_ARTIFACT_JS, STEP_ID), "the compute step shows no result"
     assert page.evaluate(_OUTPUT_ARTIFACT_JS, BELOW_ID) == read
     for node_id in (MAP_ID, OVER_ID, STEP_ID, BELOW_ID):
-        expect(node_locator(page, node_id).locator('[data-tooltip="Executed"]')).to_have_count(1, timeout=30000)
+        expect(node_locator(page, node_id).locator('[data-curio-node-icon] [data-tooltip="Executed"]')).to_have_count(1, timeout=30000)
 
     # The first map's table and its picks are those of the run: the pick lights the row it stands for.
     view = _Tabs(page, ["squares", SCALED])

@@ -1,65 +1,66 @@
-/* A node's header, on the canvas and in a notebook cell: the title at the left,
-   after Play, and its pills right after it. */
+/* A node's name over the line that says what it is, in its header after its
+   icon, and on a minimized node's chip. */
 .labelWrap {
     flex: 0 1 auto;
     min-width: 0;
     display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 4px;
+    flex-direction: column;
+    align-items: flex-start;
     font-family: var(--curio-font-family);
+    line-height: 1.2;
 }
 
+/* As wide as its words, up to its box, and past it by the room the header lends
+   it while the pencil beside it is hidden (Node.css). */
 .labelText {
-    flex: 0 1 auto;
-    min-width: 0;
+    width: max-content;
+    max-width: calc(100% + var(--curio-node-name-over, 0px));
     text-align: left;
-    font-size: var(--curio-font-size-sm, 13px);
+    font-size: var(--curio-font-size-md);
     font-weight: 700;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--curio-text-secondary);
-    background: none;
-    border: none;
-    padding: 0;
-    margin: 0;
-    font-family: inherit;
-    cursor: pointer;
+    color: var(--curio-text-primary);
 }
 
-/* A minimized node's chip: the title wrapped, cut with an ellipsis after the
+.typeLine {
+    width: max-content;
+    max-width: calc(100% + var(--curio-node-name-over, 0px));
+    font-size: var(--curio-font-size-xs);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--curio-text-secondary);
+}
+
+/* A minimized node's chip: the name wrapped, cut with an ellipsis after the
    lines the chip holds (the line count is set inline). Its lines start at the
-   left, and the chip centers the title beside its icon: Chromium places a
-   clamped line's ellipsis after it centers the line, so a centered line that
-   fills the chip would run its "…" past the edge, where it is cut. */
+   left: Chromium places a clamped line's ellipsis after it centers the line, so
+   a centered line that fills the chip would run its "…" past the edge, where it
+   is cut. */
 .labelTextWrapped {
     display: -webkit-box;
     -webkit-box-orient: vertical;
+    width: auto;
     white-space: normal;
     overflow-wrap: break-word;
     line-height: 16px;
 }
 
-.labelTextEditable {
-    cursor: pointer;
-    border-radius: var(--curio-radius-sm);
-}
-
-.labelTextEditable:hover {
-    background: rgba(30, 31, 35, 0.06);
-    color: var(--curio-text-primary);
-}
-
-.labelTextHighlighted {
+/* On a node a keyword highlights, whose card is dark. */
+.labelWrapHighlighted .labelText {
     color: var(--curio-text-on-dark);
 }
 
+.labelWrapHighlighted .typeLine {
+    color: var(--curio-text-on-dark-muted);
+}
+
 .labelInput {
-    flex: 1;
-    min-width: 0;
-    text-align: center;
-    font-size: var(--curio-font-size-sm);
+    width: 260px;
+    max-width: 100%;
+    font-size: var(--curio-font-size-md);
     font-weight: 700;
     color: var(--curio-text-primary);
     border: 1px solid var(--curio-top-bar-bg);
@@ -72,45 +73,4 @@
 
 .labelInput:focus {
     outline: none;
-}
-
-.labelInputHighlighted {
-    color: var(--curio-text-on-dark);
-    background: rgba(30, 31, 35, 0.85);
-    border-color: var(--curio-text-on-dark);
-}
-
-.execMark {
-    color: var(--curio-role-installed-fg);
-    margin-right: 2px;
-    font-size: 10px;
-    flex-shrink: 0;
-}
-
-.configBtn {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 1px solid var(--curio-border-strong);
-    border-radius: var(--curio-radius-sm);
-    background: transparent;
-    color: var(--curio-text-secondary);
-    cursor: pointer;
-    font-size: var(--curio-font-size-xs);
-    line-height: 1;
-}
-
-.configBtn:hover {
-    border-color: var(--curio-text-primary);
-    color: var(--curio-text-primary);
-    background: rgba(30, 31, 35, 0.04);
-}
-
-.configBtnHighlighted {
-    border-color: rgba(255, 255, 255, 0.35);
-    color: var(--curio-text-on-dark);
 }

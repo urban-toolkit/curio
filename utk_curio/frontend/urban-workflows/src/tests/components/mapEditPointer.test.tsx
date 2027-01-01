@@ -226,6 +226,26 @@ test("Enter ends the line drawn on every map of a Map Editor node, and the node 
   expect(drawnRow("editor")).toBe("New line · 2 points");
 });
 
+test("a key pressed in an open menu, such as the node's own, is the menu's, and the line drawn stays", () => {
+  render(
+    <>
+      <MapWork mapId="map" />
+      <NodeForm nodeId="editor" />
+      <div role="menu">
+        <button type="button">Run this node</button>
+      </div>
+    </>,
+  );
+  const ends = jest.fn(() => null);
+  drawsOn("map", "editor", ends);
+  clickOn("map", [100, 100], [200, 100]);
+  for (const key of ["Enter", "Escape", "Backspace"]) {
+    expect(fireEvent.keyDown(screen.getByRole("button", { name: "Run this node" }), { key })).toBe(true);
+  }
+  expect(ends).not.toHaveBeenCalled();
+  expect(drawnRow("editor")).toBe("New line · 2 points");
+});
+
 test("a map that leaves the page takes what its Map Editor node says of it along", () => {
   const page = (withMap: boolean) => (
     <>

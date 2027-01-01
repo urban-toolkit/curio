@@ -10,7 +10,7 @@ import re
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from ..utils import REPO_ROOT, frame_node, wait_for_drawer_closed
+from ..utils import REPO_ROOT, frame_node, wait_for_drawer_closed, zoom_in_on
 from .framework import Ctx, Walkthrough
 
 
@@ -82,6 +82,7 @@ def frame_until_on_top(page, node_id: str, target, *, attempts: int = 6) -> None
     framing is not enough after a load: the canvas fits itself again once its
     nodes are measured, which can land after the framing and undo it.
     """
+    zoom_in_on(page, node_id)
     target.wait_for(state="visible", timeout=15000)
     for _ in range(attempts):
         frame_node(page, node_id)
@@ -108,7 +109,7 @@ def open_provenance(ctx: Ctx):
     """
     page = ctx.page
     ctx.click(page.get_by_role("button", name="View menu", exact=True))
-    # Found by its test id: a node's header also has a Provenance button.
+    # Found by its test id: a node's menu also has Provenance.
     ctx.click(page.get_by_test_id("provenance-menu-item"))
     panel = page.locator(PROVENANCE_PANEL)
     panel.wait_for(state="visible", timeout=20000)

@@ -4,7 +4,7 @@ alice owns a dataflow and invited bob to edit it; each has a tab on it. bob's
 store holds a package of his own, which he imported: Bus counts, whose node
 imports a module the package ships. He drags its card from his Node Catalog
 drawer onto alice's canvas: the drop makes its node at once and asks alice,
-so the node's PACKAGE pill reads WAITING. On her canvas, whose account does
+so the node's pill reads WAITING. On her canvas, whose account does
 not hold the package, the node waits for her review, and her Node Catalog
 drawer shows his request under Waiting for review, on the review card an
 agent's package install has: the package's name, version, publisher and what
@@ -242,9 +242,10 @@ def test_an_editors_own_package_waits_for_the_owner_who_applies_it(
         )
         assert BUS_DIR in [p["dirName"] for p in api_json(f"{current_server}/api/packages", owner_token)["packages"]]
 
-        # The node on her canvas is the package's node now, and bob's stops waiting.
-        package_pill = theirs.get_by_role("button", name=f"Open package {BUS_DIR} in Packages palette")
-        expect(package_pill).to_have_text("PACKAGE", timeout=60000)
+        # The node on her canvas is the package's node now, which the line under
+        # its name says, and bob's stops waiting.
+        expect(theirs.locator("[data-curio-node-type]")).to_contain_text("Bus counts", timeout=60000)
+        expect(theirs.locator(WAITING)).to_have_count(0)
         save_node_closeup(owner, FRAMES, node, test_name="owners-node-after-she-applied", sweep_toasts=True)
         expect(node_locator(editor, node).locator(WAITING)).to_have_count(0, timeout=60000)
 

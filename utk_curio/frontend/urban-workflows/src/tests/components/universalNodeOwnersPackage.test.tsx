@@ -52,13 +52,9 @@ jest.mock("../../components/styles", () => {
     NodeContainer: ({ children, disablePlay }: any) => (
       <div>
         <NodeRunControls
-          nodeId="n1"
           part="play"
           disablePlay={!!disablePlay}
           isLoading={false}
-          showSaveToggle={false}
-          saveOutput={false}
-          onSaveOutputChange={() => undefined}
           onPlay={() => undefined}
         />
         {children}

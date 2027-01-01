@@ -20,7 +20,7 @@ const mockScenarios = {
 };
 // Whether the dataflow's doc binds the canvas.
 const mockBound = { current: false };
-// The dashboard's tiles: the pin in a node's header, a node's data, the
+// The dashboard's tiles: Pin to dashboard in a node's menu, a node's data, the
 // canvas's edit, and the record of the outputs the tiles read.
 const mockSetPinForDashboard = jest.fn();
 const mockUpdateDataNode = jest.fn();
@@ -976,7 +976,7 @@ describe("dashboard-pins-applied (the View Analyst's dashboard.write, and its Un
     ],
   };
 
-  it("on a canvas no doc binds, each tile takes its place and size, then its pin as the pin in its header takes it", () => {
+  it("on a canvas no doc binds, each tile takes its place and size, then its pin as Pin to dashboard in its menu sets it", () => {
     liveNodes([
       { id: "chart", data: { nodeId: "chart", dashboardX: 5, dashboardY: 5 } },
       { id: "map", data: { nodeId: "map", dashboardPinned: true } },

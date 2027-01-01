@@ -63,7 +63,7 @@ from .test_agent_view_pictures_e2e import (
     the_picture_sent,
 )
 from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _layer
-from .test_dashboard_raster_e2e import _pin, _serve_dashboards
+from .test_dashboard_raster_e2e import _serve_dashboards
 from .test_guests_and_an_editor_on_one_example_e2e import _example
 from .test_map_tile_links_e2e import _account, _ask, _invite, _own_collection, _play
 from .test_package_roundtrip_e2e import _expand_package
@@ -85,6 +85,7 @@ from .utils import (
     named_dataflow,
     node_locator,
     open_tools_palette,
+    pin_node,
     play_node,
     play_node_and_wait_for_its_run,
     require_webgpu,
@@ -747,7 +748,7 @@ def test_medias_mosaic_map_draws_the_photos_of_a_collection_connected_to_it_with
     _shows_the_image(page, the_photos_alone, asked, backend, dataflow, title="Basemap", credit=PHOTOS_CREDIT,
                      what="a collection's photos on Mosaic Map", node=mosaic)
     save_node_closeup(page, STEM, mosaic, test_name="mosaic_map", still=True, sweep_toasts=True)
-    _pin(page, mosaic)
+    pin_node(page, mosaic)
     kept = {output["node_id"] for output in save_dataflow(page).get("outputs") or []}
     assert IMAGE in kept, f"the save kept the outputs of {sorted(kept)}, which the dashboard's map reads"
     saved = api_json(f"{backend}/api/projects/{dataflow}", token)["spec"]["dataflow"]["nodes"]

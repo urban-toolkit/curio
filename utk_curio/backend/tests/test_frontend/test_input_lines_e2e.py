@@ -53,6 +53,7 @@ from .utils import (
     save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_done,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -198,6 +199,7 @@ def test_an_open_list_sits_under_its_line_and_inputs_keeps_a_line_of_its_own(
     # draw shows the chart's output pane, so the Grammar tab opens only once
     # nothing runs.
     run_all_and_wait(page)
+    zoom_in_on(page, POOL)
     node_locator(page, POOL).locator("td.MuiTableCell-root").first.wait_for(state="visible", timeout=60000)
     wait_for_node_done(page, CHART, node_type=nodes[CHART]["type"], timeout_ms=60000)
     assert_vega_canvas_rendered(page, CHART, timeout=60000)

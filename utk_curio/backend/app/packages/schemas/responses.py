@@ -82,6 +82,8 @@ def package_payload(manifest: PackageManifest, *, package_mtime_path: Path | Non
                 # the canvas's lineage and dataset drop read it, as the
                 # backend's ``loads_data`` and the agents do.
                 "loadsDataset": tpl.loads_dataset,
+                # The icon of each type of data such a node can load.
+                "dataIconRefs": tpl.data_icon_refs,
                 # Whether a node of this template shows only its controls on
                 # its Widgets tab, and opens there (NodeEditor reads it).
                 "opensOnControls": tpl.opens_on_controls,

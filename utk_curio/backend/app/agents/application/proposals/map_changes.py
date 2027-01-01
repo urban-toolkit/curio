@@ -24,7 +24,7 @@ A change holds one fix or more, whatever its tool calls them: edits that go
 together, under one title. A person undoes one of them or all of them from the
 call's card: its edits leave the list as it is by then (:func:`undo`).
 
-:func:`save` turns on that Map Editor's Save output dataset, for the same
+:func:`save` turns on that Map Editor's Save output, for the same
 people but a hosted guest, and reads and writes nothing else.
 """
 
@@ -207,7 +207,7 @@ def composed(named: networks.Named, found: networks.Found, labels: list, edits: 
 # ── the save ─────────────────────────────────────────────────────────────────
 
 def save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: networks.Named, of: dict):
-    """Turn on the Save output dataset of the Map Editor that holds the lines
+    """Turn on the Save output of the Map Editor that holds the lines
     *named*, none of which it reads, as the change of a call of the tool *of*
     names on its card. The runs of a dataflow save for its owner alone, in the
     owner's Data Catalog, so the answer says whose runs keep them, and how the
@@ -335,7 +335,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
 
 
 def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """The Save output dataset of a Map Editor, turned on as a settings
+    """The Save output of a Map Editor, turned on as a settings
     change lands (``apply.land_settings``): a point of the history of its own,
     on a node that still stands. The setting is a field of the node itself.
     One somebody turned on by then is no change of the call's."""
@@ -355,14 +355,14 @@ def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
 
 
 def _save_output(node_id: str, on: bool) -> dict:
-    """What a canvas no doc binds takes of a node's Save output dataset."""
+    """What a canvas no doc binds takes of a node's Save output."""
     return {"kind": "node-save-output-applied", "nodeId": node_id, "saveOutputDataset": on}
 
 
 # ── the undo ─────────────────────────────────────────────────────────────────
 
 def undo_save(user_key: str, project_id: str, attachment_id: str, change: dict, by: dict, label: str) -> list[dict]:
-    """Turn the Save output dataset *change* turned on off again, a kind of
+    """Turn the Save output *change* turned on off again, a kind of
     ``changes.undo``. Refused once someone turned it off themselves: no
     history says who."""
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)

@@ -34,17 +34,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
 
 import pytest
-from playwright.sync_api import expect
 
 from .test_autark_raster_e2e import MAP_SPEC, PYTHON_RASTER
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
     REPO_ROOT,
-    activate_header_icon,
     assert_autark_map_drawn,
     assert_autark_plot_drawn,
-    node_locator,
+    pin_node,
     play_node,
     require_owner_view,
     save_workflow_test_screenshot,
@@ -91,12 +89,6 @@ def _spec() -> dict:
             }],
         },
     }
-
-
-def _pin(page, node_id: str) -> None:
-    node = node_locator(page, node_id)
-    activate_header_icon(node.locator('[data-tooltip="Pin to dashboard"]').first)
-    expect(node.locator('[data-tooltip="Unpin from dashboard"]')).to_have_count(1, timeout=10000)
 
 
 def _save(page) -> None:
@@ -163,7 +155,7 @@ def test_a_standalone_dashboard_draws_a_pinned_raster_map(
     play_node(page, MAP)
     wait_for_node_done(page, MAP, node_type=MAP_TYPE)
     assert_autark_map_drawn(page, MAP, timeout=60000)
-    _pin(page, MAP)
+    pin_node(page, MAP)
     _save(page)
     # Off the canvas before anything is refused: it can still save on its way
     # out, and that request is the canvas's, not the dashboard's.
@@ -332,7 +324,7 @@ def test_a_standalone_dashboard_draws_a_pinned_map_of_an_autark_raster_or_tilted
         assert editor_tilt is not None and editor_tilt == pytest.approx((TILT["pitch"], TILT["bearing"]), abs=0.05), (
             f"the editor's map stands at {editor_tilt}, not its camera's {TILT}"
         )
-    _pin(page, MAP)
+    pin_node(page, MAP)
     _save(page)
     page.goto("about:blank")
 
@@ -426,7 +418,7 @@ def test_a_standalone_dashboard_draws_both_views_of_a_pinned_node_side_by_side(
     wait_for_node_done(page, MAP, node_type=MAP_TYPE)
     assert_autark_map_drawn(page, MAP, timeout=120000)
     assert_autark_plot_drawn(page, MAP, timeout=120000)
-    _pin(page, MAP)
+    pin_node(page, MAP)
     _save(page)
     page.goto("about:blank")
 

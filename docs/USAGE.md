@@ -92,7 +92,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
 | `--model-weights-dir PATH` | `~/.curio/model-weights`; with `--deploy`, the model packages' own folders | Where the weights that Curio downloads for models are kept. The default is one folder for all your clones and installs. See [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) |
-| `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
+| `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output** starts on. Users can still change it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
 | `--testing` | off | Run against the dedicated test database under `.curio/test/` and mount the test-only `/api/testing/*` routes. Also the one exemption to `--deploy` requiring isolated execution. Never for a real instance: those routes reset the database and sign in as any user without a password |
 | `--with-examples` | off | Add the use cases, examples and tests of `docs/examples/` as Curio's own dataflows, which everyone opens and copies ([Finding a dataflow](#finding-a-dataflow)), and download what the examples need that this machine does not have, their models' weights included |
@@ -431,15 +431,39 @@ with its catalog: [Node Catalog](#node-catalog), [Data Catalog](#data-catalog),
 ## Inside a node
 
 A node's header shows its run button, **Run this node**, at its left, then the
-node's name and kind, and its run status. The name starts as the node's kind,
-such as "Python Computation"; click it to rename the node. The new name is what
+node's icon and its name. Under the name is what the node is, whatever you call
+it: its kind and the package it comes from, such as "Donuts · Vega-Lite". Hover
+over that line or the icon to read what the node does. The name starts as the
+node's kind, such as "Python Computation", and the line under it then shows the
+package alone, or the node's category for one of Curio's own. The icon has a
+green check while the node's result is up to date, and a word at the right says
+how its last run went: **Done**, **Running**, **Error**, or **Stale** when
+something its result was made from has changed since. While the node runs, a
+spinner goes around its run button.
+
+While the pointer is over a node, or the node is selected, its buttons take that
+word's place: a pencil, which renames the node, the editor's tabs (code, widgets,
+grammar, output), **Minimize**, the node's menu (**...**) and, in red, **Delete
+node**. A click anywhere else on the header selects the node. A new name is what
 the node is called everywhere: in scenario boxes, input chips, its computed
-dataset and the saved dataflow. On a node from a package, **PACKAGE** shows where
-the node comes from: its row in the **Node Catalog** palette, or its model's in
-the **Model Catalog** palette. Its other buttons show while the pointer is over
-the node or the node is selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
-node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
-settings, about, pin, **Minimize** and delete.
+dataset and the saved dataflow.
+
+The node's menu opens from **...**, or with a right-click on the header:
+
+- **Run this node**, **Rename**, **Node settings**, and **About**, which describes
+  the node.
+- **Show in Node Catalog** opens the palette the node comes from and marks its row
+  there. It reads **Show in Model Catalog** for a model's node, and **Show in
+  Built-in nodes** for one of Curio's own.
+- **Provenance** lists the node's runs (see [Provenance](#provenance)).
+- **Save output** keeps what each run of the node returns in your Data Catalog
+  (see [Computed datasets](DATA-CATALOG.md#4-computed-datasets-node-outputs)).
+- **Pin to dashboard** makes the node a tile of the dataflow's
+  [dashboard](#dashboards). A pinned node has a pin in its header.
+- **Minimize** folds the node to its icon and name, **Open** opens it again, and
+  **Delete node** removes it.
+
+On a narrow node, the menu also has the buttons its header has no room for.
 
 Deleting a node takes its connections with it, and the **Delete** and
 **Backspace** keys delete every node you selected. A message says what went, such
@@ -598,11 +622,39 @@ whose node has not run says which node to run.
 
 Drag a node's bottom-right corner to resize it. For someone who watches a dataflow,
 nodes keep their names and sizes and have no delete. A minimized node is a small chip with
-its icon and title, wrapped to the chip and cut short when it still doesn't fit;
-hover the title to read it whole. Drag the chip's bottom-right corner to resize
+its icon, its title and, under it, what the node is. The title is wrapped to the
+chip and cut short when it still doesn't fit; hover it to read it whole. Drag the chip's bottom-right corner to resize
 the chip alone: a larger chip shows more of the title, and the node opens back at its own size. The
 dataflow keeps it a chip at its size; click it to open the node again. Double-click a node where you
 would drag it, such as its header, to zoom the view onto it.
+
+### Zoomed out
+
+Under 50% zoom each node shows a summary in place of its header and its editor. Its
+text and its icon keep one size on screen, so a large dataflow can be read whole, and
+the farther out you zoom the less a node shows: its icon and its name stay last.
+
+- **Most nodes** show their icon, their name, what they are, their first settings, what
+  they give and how their last run went, with one large **Run this node** button.
+- **A node that loads data** shows the type of its data, the dataset and where it is
+  from ([Data Catalog](DATA-CATALOG.md#what-a-loader-loads)).
+- **A chart, a map, a table or images** keep their output once it is drawn, which you
+  can still brush, select in or pan, with their name above the card, or on its top
+  edge when another node stands close above. A long name goes on over the free canvas
+  beside the card.
+- **A note** shows its heading and its first lines. A small one shows its heading alone,
+  which goes on over the free canvas beside the card, as a chart's name does.
+- **A minimized node** shows its icon.
+- **A scenario's** name and its **Collapse** go under 25% zoom, where they are too small
+  to read. Its frame stays.
+
+A mark on the icon says how the last run went at every zoom: a check, a spinner while it
+runs, a clock for a stale result, a cross for an error, with a red ring around the
+node, and an exclamation mark for a package it needs.
+
+Click a summary, or the name above a chart, to select the node, drag it to move the node,
+double-click it to zoom onto the node, and right-click it for the node's menu, which runs,
+renames and deletes it from there. A node you are typing in stays whole until you leave it.
 
 ### Save a layer as vector map tiles
 
@@ -710,9 +762,9 @@ any browser and after signing in again, it shows what was left: each node its
 last result, and the charts and maps drawn from those results. An Autark map or
 plot that also loads data or runs a pass draws its own last result. No node
 runs. One whose code, inputs, packages, datasets or folders changed since it ran
-shows its last result without the check mark beside its title, and the next run
+shows its last result without the check mark on its icon, and the next run
 that needs it makes it again. A node with no such result shows its saved output, if
-its **Save output dataset** toggle is on, and otherwise waits for a run. A
+its **Save output** is on, and otherwise waits for a run. A
 [dashboard](#dashboards) shows its saved outputs.
 
 A dataflow has one last result of each node, whether its owner or an invited
@@ -806,7 +858,7 @@ dataflow sees no history. A dataflow not saved yet keeps its history in its
 tab: putting a version back there leaves the dataflow **Unsaved**, and its
 first save keeps the history.
 
-A node's **Provenance** button, in its header, lists the node's runs in the same
+**Provenance**, in a node's menu, lists the node's runs in the same
 drawer, with the same folds. Each run reads what it took in and gave back
 ("In: DATAFRAME | Out: GEODATAFRAME", or ERROR for a run that failed). Click a
 run to open it: when it ran, for how long, and its code. **Put this code back in
@@ -837,7 +889,7 @@ the code: a threshold, a season, a list of years. Python, Vega-Lite and Autark
 nodes have them. A Data Loading, Data Export or Spatial Join node keeps the
 widgets it comes with: its **Widgets** tab shows only their controls.
 
-1. Open the node's **Widgets** tab (toolbox icon) and click **Add widget**.
+1. Open the node's **Widgets** tab and click **Add widget**.
 2. Give it a name (letters, digits and underscores), a type, a label, and a
    default. A **Choice**, **Checkbox group** or **Multi-select** also takes its
    choices, separated by commas, and a **Choice** shows as a dropdown or as
@@ -1123,9 +1175,9 @@ edits** in the Map Editor runs the nodes below with them.
   one off or delete it there as you do your own.
 
 Ask it to save the network, such as "Save the fixed network", and it turns on the
-Map Editor's **Save output dataset** toggle. Each run of the node then keeps the
+Map Editor's **Save output**. Each run of the node then keeps the
 network in the Data Catalog, under **Saved outputs**, by the node's name. The card
-in its reply says so, and **Undo** there turns the toggle off again.
+in its reply says so, and **Undo** there turns it off again.
 
 - To use the network in another dataflow, open that dataflow, find it by its name
   with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, add
@@ -1589,7 +1641,7 @@ To open the drawer: in the **Tools panel** on the left edge of the canvas, find 
 - Browse the catalog and install new packages.
 - See the packages added to this dataflow in the **In project** tab, and remove them there. One that neither your account nor the catalog has says so.
 - Import a `.curio.zip` archive from the footer.
-- Author your own package directly from the canvas: build the node, click the cog on its header, then **Save as package node…**. Edit per-package metadata later via the pencil button next to the export icon in the **Node Catalog** dropdown.
+- Author your own package directly from the canvas: build the node, open **Node settings** in its menu, then **Save as package node…**. Edit per-package metadata later via the pencil button next to the export icon in the **Node Catalog** dropdown.
 
 For the full guide, covering the storage layers, the action matrix, **Save as package node**, the metadata editor, exporting and importing, publishing, and versions, see [docs/NODE-CATALOG.md](NODE-CATALOG.md). The manifest format is specified in [docs/schemas/node-package.v4.json](schemas/node-package.v4.json), and the committed package catalog lives at `<repo_root>/packages/`.
 
@@ -3696,7 +3748,7 @@ saved with the dataflow, and a tile with none runs the nodes before it on the se
 the page opens. A node there whose last result **Run All** would show again
 ([Running a dataflow](#running-a-dataflow)) shows it without running.
 
-- **Pin** the nodes to show, with the pin control in each node's header. Pinning saves
+- **Pin** the nodes to show, with **Pin to dashboard** in each node's menu. Pinning saves
   the outputs feeding those nodes to your Data Catalog, which is what the page draws
   from later.
 - **Open** it from **Share → Open dashboard**, which opens a new tab. The same menu
@@ -3817,7 +3869,7 @@ Three surfaces manage datasets:
 A file from your computer, dropped on the canvas or on a Data Loading node, or picked with a Data Loading node's **Choose file**, is imported into your account and added to the open dataflow, then loaded as a dataset dragged there is.
 - The **`/catalog/data`** page, the library view for your whole account, reached from **Data Catalog** in the top bar of `/projects` and every catalog page. **Add to all projects** there adds a dataset to every dataflow you have.
 
-A node can also save its output as a **computed dataset** in your account (the database toggle among the buttons in its header), so its result can be reused as an input elsewhere.
+A node can also save its output as a **computed dataset** in your account (**Save output**, in the node's menu), so its result can be reused as an input elsewhere.
 
 The shared catalog root defaults to the `datasets/` folder Curio ships, which a pip install keeps inside `site-packages`, so pip installs should set **`CURIO_CATALOG_ROOT`** (or `--catalog-root`) to a writable, persistent path.
 

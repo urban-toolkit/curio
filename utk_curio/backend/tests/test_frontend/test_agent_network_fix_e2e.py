@@ -81,8 +81,8 @@ from .utils import (
     close_tools_palette,
     data_catalog_drawer,
     drag_to_canvas,
+    expect_in_node_menu,
     keep_drawing,
-    node_locator,
     open_tools_palette,
     play_node_and_wait_for_its_run,
     require_owner_view,
@@ -137,11 +137,6 @@ def _spec() -> dict:
     return spec
 
 
-def _save_output(page):
-    """The toggle of the Map Editor's Save output, in its header."""
-    return node_locator(page, EDIT).locator(f"input#save-output-{EDIT}")
-
-
 def _wait_for_lines(page, lines, what: str) -> None:
     """Wait until *page*'s map draws *lines*, each of them a sidewalk, and no other."""
     expected = sorted(([line, "sidewalk"] for line in lines), key=str)
@@ -185,7 +180,7 @@ def _open_in_two_tabs(dataflow) -> tuple:
         run_all_and_wait(page, timeout_ms=RUN_MS)
         _assert_framed(page, MAP)
         _wait_for_lines(page, [*LINES, DRAWN], f"{whose}, before the fixes")
-        expect(_save_output(page)).not_to_be_checked()
+        expect_in_node_menu(page, EDIT, "Save output", False)
     return ana, bob, tabs
 
 
@@ -262,7 +257,7 @@ def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_save
     expect(panel.locator("[data-curio-network-check]").last).to_contain_text("Network check: 2 problems in 4 lines")
     expect(panel.get_by_text(SAVED, exact=True)).to_be_visible(timeout=60000)
     for page, _role, _whose in tabs:
-        expect(_save_output(page)).to_be_checked(timeout=30000)
+        expect_in_node_menu(page, EDIT, "Save output", True, timeout=30000)
     saved.scroll_into_view_if_needed()
     save_workflow_test_screenshot(ana, FRAMES, test_name="save-card", fit_reactflow=False, sweep_toasts=True,
                                   clip_selector=f'[role="group"][aria-label="{SAVE_CARD}"]')
