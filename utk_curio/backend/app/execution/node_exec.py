@@ -125,13 +125,22 @@ class NodeRun:
     # dataflow's results are told (:func:`as_compiled_here`). None for any
     # other run.
     loads: str | None = field(default=None, repr=False)
+    # What the node holds, when *code* is another text: its chips written in,
+    # or the document of an Autark node compiled. The runtime journal knows the
+    # run by it, so an agent reads whether the node still holds what ran.
+    content: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def held(self) -> str:
+        """What the node held as the run was made: its text, or *code* where that is it."""
+        return self.code if self.content is None else self.content
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
-        loads = body.get('loads')
+        loads, content = body.get('loads'), body.get('content')
         run = cls(
             code=body['code'],
             node_type=body['nodeType'],
@@ -145,6 +154,7 @@ class NodeRun:
             started_by=started_by,
             ran_here=parse_ran_here(body.get('ranHere')),
             loads=loads if isinstance(loads, str) else None,
+            content=content if isinstance(content, str) else None,
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -827,6 +837,7 @@ def record_runtime_outcome(
     Best-effort and observational: agents read this to answer "what ran, what
     failed, and why"; an execution response is never delayed or failed over
     it. Skipped when the run has no node/project identity (unsaved canvas).
+    *code* is what the node held as it ran (``NodeRun.content``), its code.
     The record is *user*'s run, and *reads* is what it read
     (:func:`_what_it_read`), which decide who else reads what it printed.
     *secrets* are the keys the run was handed, which the record keeps the
@@ -2143,7 +2154,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             user,
             node_id=run.node_id,
             dataflow_id=journal_on,
-            code=run.code, stdout=stdout, stderr=stderr, output=output,
+            code=run.held, stdout=stdout, stderr=stderr, output=output,
             duration_ms=(time.perf_counter() - t0) * 1000.0,
             reads=run_reads, secrets=exec_secrets,
         )
@@ -2220,7 +2231,7 @@ def _unavailable_reply(
     duration_ms = (time.perf_counter() - started) * 1000.0
     record_runtime_outcome(
         user, node_id=run.node_id, dataflow_id=journal_on,
-        code=run.code, stdout=[], stderr=stderr, output=output, duration_ms=duration_ms,
+        code=run.held, stdout=[], stderr=stderr, output=output, duration_ms=duration_ms,
         reads=reads,
     )
     _monitor_counters.record_execution(

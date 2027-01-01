@@ -653,6 +653,7 @@ def _run_thread(
             input=input_ref,
             dataflow_id=project_id,
             node_name=step.label,
+            content=step.content,
             save_output_dataset=should_save_output_on_run(
                 step.node, default_save, step.node_id in sources,
             ),
@@ -685,6 +686,7 @@ def _run_thread(
                 input=input_ref if step.autk_input else None,
                 dataflow_id=project_id,
                 node_name=step.label,
+                content=step.content,
                 save_output_dataset=False,
                 input_reads=dict(reads_by_output),
                 started_by=started_by,

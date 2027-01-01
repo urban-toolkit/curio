@@ -53,6 +53,9 @@ export class JavaScriptInterpreter {
                 nodeId: nodeId,
                 ...(dataflowId ? { dataflowId } : {}),
                 ...(nodeName ? { nodeName } : {}),
+                // What the node holds, where its chips make the code another
+                // text: agents know the run by it (`NodeRun.content`).
+                ...(unresolvedUserCode !== userCode ? { content: unresolvedUserCode } : {}),
                 // The wired circles: the value on circle k is the code's input_k.
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
                 ...(resultOf ? { resultOf } : {}),
