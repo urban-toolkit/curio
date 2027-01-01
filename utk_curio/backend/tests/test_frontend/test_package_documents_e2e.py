@@ -129,6 +129,10 @@ _MARKED_JS = """(nodeId) => {""" + _EDITOR_JS + """
     message: mark.message, severity: mark.severity, text: model.getValueInRange(mark),
   }));
 }"""
+#: Whether the editor marks anything.
+_CHECKED_JS = """(nodeId) => {""" + _EDITOR_JS + """
+  return Boolean(editor) && window.monaco.editor.getModelMarkers({ resource: editor.getModel().uri }).length > 0;
+}"""
 #: The box on screen of *text* in the editor.
 _TEXT_BOX_JS = """({ nodeId, text }) => {""" + _EDITOR_JS + """
   const model = editor.getModel();
@@ -196,14 +200,23 @@ def _type_at(page, node_id: str, after: str, keys: str) -> None:
 
 
 def _suggested(page, node_id: str, words: list[str]) -> list[dict]:
-    """The node's suggestions, once they are the *words*."""
-    shown = []
+    """The node's suggestions, once they are the *words*, each there to be seen."""
+    states = [[]]
     for _ in range(100):
         shown = page.evaluate(_SUGGESTED_JS, node_id)
         if [row["word"] for row in shown] == words and all(row["seen"] for row in shown):
             return shown
+        if shown != states[-1]:
+            states.append(shown)
         page.wait_for_timeout(200)
-    raise AssertionError(f"{node_id} suggests {shown}, not {words}; its editor holds {read_node_code(page, node_id)!r}")
+    raise AssertionError(f"{node_id} does not suggest {words}. What it suggested, one after the other: {states}. "
+                         f"Its editor holds {read_node_code(page, node_id)!r}")
+
+
+def _wait_until_checked(page, node_id: str) -> None:
+    """Wait until Monaco marks a mistake in the node's editor. It loads its JSON
+    part once an editor holds some, and suggests and marks nothing before."""
+    page.wait_for_function(_CHECKED_JS, arg=node_id, timeout=60000)
 
 
 def _marked(page, node_id: str, *texts: str) -> list[dict]:
@@ -236,6 +249,7 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     expect(functions.locator("[data-function-tag]")).to_have_text(["plan"])
 
     # A quote typed where the crop goes: the crops, each with what it means.
+    _wait_until_checked(page, GARDEN)
     _type_at(page, GARDEN, '"south", "crop": ', '"')
     shown = _suggested(page, GARDEN, [word for word, _means in CROPS])
     assert [(row["word"], row["means"]) for row in shown] == CROPS
@@ -283,7 +297,7 @@ def test_a_person_writes_a_document_that_its_editor_knows(garden, page):
     # Another season in its Widgets tab runs it again by itself.
     _set_auto_run(page, True)
     _open_tab(page, GARDEN, "widgets")
-    node_locator(page, GARDEN).get_by_label("Season", exact=True).select_option("fall")
+    node_locator(page, GARDEN).get_by_role("combobox", name="Season", exact=True).select_option("fall")
     _wait_for_output(page, GARDEN, "2 beds planned for fall: north, south.", "another season")
 
 
@@ -304,7 +318,7 @@ def test_a_visitor_picks_another_season_on_the_dashboard(garden, app_frontend, c
         visitor.opens(hosted, project)
         visitor.waits_for("the saved table", lambda: _a_cell_reads(visitor.page, "spring"))
         tile = node_locator(visitor.page, GARDEN)
-        season = tile.locator("[data-node-controls]").get_by_label("Season", exact=True)
+        season = tile.get_by_role("combobox", name="Season", exact=True)
         visitor.waits_for("the node's Season on its tile", lambda: expect(season).to_be_enabled(timeout=10000))
         expect(tile.locator(".monaco-editor")).to_have_count(0)
         season.select_option("fall")
