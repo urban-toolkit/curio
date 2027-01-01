@@ -362,7 +362,8 @@ def from_input(value: str, *, root: Path) -> dict | None:
         return {"version": 1, "measure": value, "set": "visual", **more,
                 "why": [f"the dispatch asked for {value}", f"{len(holding)} skill(s) hold evals/{VISUAL_FILE}"],
                 "measures": _all(holding, measure)}
-    asked = {"smoke": SMOKE, "core": CASES, "full": WHOLE}
+    asked = {"smoke": {**CASES, "runs": 1}, "core": CASES, "full": WHOLE}
+    evals = {name: evals[name] for name in ("catalogs", "data-sources", "package-contract", "reuse-first", "scenarios")}
     if value in asked:
         return {"version": 1, "measure": value, "why": [f"the dispatch asked for {value}"],
                 "measures": _all(evals, asked[value])}

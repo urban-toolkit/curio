@@ -679,7 +679,10 @@ def plan(evals: Iterable[SkillEvals], *, runs: int = RUNS, kinds: Iterable[str] 
                         query=query.index, should_trigger=query.should_trigger,
                     ))
         if TASK in kinds:
-            for case in skill.cases[:cases]:
+            # This trial branch's own: the nine new questions alone.
+            new = {"catalogs": (4, 5, 6), "data-sources": (5, 6), "package-contract": (4, 5), "reuse-first": (4,),
+                   "scenarios": (5,)}
+            for case in [case for case in skill.cases if case.id in new.get(skill.name, ())]:
                 for condition in conditions:
                     for run in range(1, runs + 1):
                         tasks.append(Task(
