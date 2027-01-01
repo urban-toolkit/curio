@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from .domains import boxes_of, layer_of, placed, problems_of_boxes, problems_of_domains
-from .namelists import BOUNDARY_HOURS, LAST_HOUR, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
+from .domains import FINEST, boxes_of, layer_of, placed, problems_of_boxes, problems_of_domains
+from .levels import problems_of_levels
+from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
 
 __all__ = ["set_up"]
 
@@ -123,9 +124,9 @@ def _settings_of(part: dict, at: str) -> tuple[dict, list[str]]:
     """What the document, or a line of it, sets for a run, its dates read, and why they cannot be."""
     settings = {name: part[name] for name in ("boundaryData", "physics", "namelist") if name in part}
     if "levels" in part.get("domains", {}):
-        settings["levels"] = part["domains"]["levels"]
+        settings["levels"] = int(part["domains"]["levels"])
     if "everyHours" in part.get("output", {}):
-        settings["everyHours"] = part["output"]["everyHours"]
+        settings["everyHours"] = int(part["output"]["everyHours"])
     found: list[str] = []
     if "period" in part:
         settings["period"], found = _period(part["period"])
@@ -189,7 +190,7 @@ def _period(given) -> tuple[dict, list[str]]:
         try:
             period["hours"] = int(given["hours"])
             whole = period["hours"] == float(given["hours"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             whole = False
         found += [] if whole else [f".hours: {given['hours']} is not a whole number"]
     return period, found
@@ -222,8 +223,8 @@ def _boxes(domains: dict) -> tuple[list[list[float]], float, list[str]]:
     cell = domains.get("cellSize", cell)
     if not found:
         found = problems_of_boxes(boxes)
-        if cell is not None and not cell > 0:
-            found.append(f"the column resolution gives a cell of {cell:g} m")
+        if cell is not None and not cell >= FINEST:
+            found.append(f"the column resolution gives a cell of {cell:g} m, and the smallest is {FINEST} m")
     problems = [f"domains.boxes: {problem}" for problem in found]
     if not found and cell is None:
         problems.append("domains: 'cellSize' is missing, and the boxes bring none in a column resolution")
@@ -242,8 +243,10 @@ def _problems_of_run(settings: dict, domains: int) -> list[str]:
         found.append(f"WRF does not run {physics['boundaryLayer']} with the surface layer {physics['surfaceLayer']}. "
                      f"It runs with {' or '.join(fits)}")
     missing = [word for word, there in (("'start'", "start" in period), ("'hours' or 'end'", "hours" in period or "end" in period)) if not there]
-    found += [f"period: {word} is missing" for word in missing] or _problems_of_dates(*_ends(period))
-    return found + [f"namelist: {problem}" for problem in problems_of(settings.get("namelist", {}), domains)]
+    found += [f"period: {word} is missing" for word in missing] or _problems_of_dates(period)
+    namelist = settings.get("namelist", {})
+    return found + ([f"namelist: {problem}" for problem in problems_of(namelist, domains)] or problems_of_levels(
+        settings.get("levels", LEVELS), {**ALWAYS["domains"], **namelist.get("domains", {})}))
 
 
 def _ends(period: dict) -> tuple[datetime, datetime]:
@@ -251,12 +254,17 @@ def _ends(period: dict) -> tuple[datetime, datetime]:
     return start, period["end"].astimezone(start.tzinfo) if "end" in period else start + timedelta(hours=period["hours"])
 
 
-def _problems_of_dates(start: datetime, end: datetime) -> list[str]:
-    hours, gmt = (end - start) / timedelta(hours=1), start.astimezone(timezone.utc)
+def _problems_of_dates(period: dict) -> list[str]:
+    try:
+        start, end = _ends(period)
+        gmt, hours = start.astimezone(timezone.utc), (end.astimezone(timezone.utc) - start) / timedelta(hours=1)
+    except OverflowError:
+        return ["period: it leaves the years 1 to 9999"]
     if hours <= 0:
         return ["period: the end is not after the start"]
-    if hours > LAST_HOUR:
-        return [f"period: {hours:g} hours are more than the {LAST_HOUR} of a forecast of boundary data"]
+    longest = LAST_HOUR - gmt.hour % FORECAST_HOURS
+    if hours > longest:
+        return [f"period: {hours:g} hours are more than the {longest} that a forecast of boundary data has from {gmt:%H:%M} GMT on"]
     if gmt.hour % BOUNDARY_HOURS or gmt.minute or gmt.second:
         return [f"period: {gmt:%H:%M} GMT is not a time of the boundary data, which comes every {BOUNDARY_HOURS} hours"]
     if hours % BOUNDARY_HOURS:
@@ -304,7 +312,7 @@ def _summary(run: Run, domains) -> str:
     start, end = (f"{time:%Y-%m-%dT%H:%M}Z" for time in run.gmt)
     return json.dumps({
         "run": run.name, "from": run.parent, "start": start, "end": end, "hours": run.hours, "everyHours": run.every_hours,
-        "boundaryData": run.boundary_data, "domains": len(domains), "physics": run.physics,
+        "boundaryData": run.boundary_data, "domains": [[d.e_we, d.e_sn] for d in domains], "physics": run.physics,
     }, indent=1, ensure_ascii=False) + "\n"
 
 

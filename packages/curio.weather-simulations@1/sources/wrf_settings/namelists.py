@@ -13,7 +13,7 @@ from difflib import get_close_matches
 from fractions import Fraction
 from pathlib import Path
 
-from .domains import RATIO
+from .domains import RATIO, middle
 
 __all__: list[str] = []
 
@@ -50,14 +50,17 @@ SURFACE_LAYERS = {
     "MYNN3": ("MM5", "MM5 Old", "Janjic"), "YSU": ("MM5", "MM5 Old"), "MRF": ("MM5", "MM5 Old"),
     "BouLac": ("MM5", "MM5 Old", "Janjic"), "MYJ": ("Janjic",),
 }
-#: How far apart the times of the boundary data are, in hours, and the last one of a forecast.
+#: How far apart the times of the boundary data are, in hours, the last one of a forecast, and how far apart forecasts begin.
 BOUNDARY_HOURS = 3
 LAST_HOUR = 384
+FORECAST_HOURS = 6
 
 #: What ``namelist.input`` says for every run. A document's ``namelist`` changes any of it.
 ALWAYS = {
     "time_control": {
-        "interval_seconds": BOUNDARY_HOURS * 3600, "input_from_file": True, "frames_per_outfile": 1, "restart": False,
+        "interval_seconds": BOUNDARY_HOURS * 3600, "input_from_file": True, "frames_per_outfile": 1,
+        "adjust_output_times": True,  # a file has the name of its hour, when no step of the model ends on it
+        "restart": False,
         "restart_interval": 7200, "io_form_history": 2, "io_form_restart": 2, "io_form_input": 2, "io_form_boundary": 2,
     },
     "domains": {
@@ -97,7 +100,7 @@ _SAID_BY = {setting: word for word, settings in SAID_BY.items() for setting in s
 #: The settings that stay as they are, and why.
 FIXED = {
     **dict.fromkeys(
-        ["frames_per_outfile", "history_outname", "io_form_history", "nocolons",
+        ["frames_per_outfile", "adjust_output_times", "history_outname", "io_form_history", "nocolons",
          *(name for name in KNOWN["time_control"] if name.startswith(("history_begin", "history_end")))],
         "it says how the output files are written, and the nodes that read them count on a whole file for each hour"),
     "interval_seconds": f"the boundary data comes every {BOUNDARY_HOURS} hours",
@@ -171,7 +174,7 @@ def _number(value):
 
 def _preparation(run, domains) -> dict:
     count, first = len(domains), domains[0]
-    start, end = run.gmt
+    (lon, lat), (start, end) = middle(first.outline), run.gmt
     return {
         "share": {
             "wrf_core": "ARW", "max_dom": count, "start_date": [f"{start:%Y-%m-%d_%H:%M:%S}"] * count,
@@ -181,19 +184,27 @@ def _preparation(run, domains) -> dict:
         # The script links WPS_GEOG in the run's folder to the cluster's own, so that no file here names a cluster.
         "geogrid": {
             **_nesting(domains), "geog_data_res": ["30s"] * count, "dx": _number(first.resolution), "dy": _number(first.resolution),
-            "map_proj": "mercator", "ref_lat": first.ref_lat, "ref_lon": first.ref_lon, "truelat1": first.ref_lat, "truelat2": 0,
-            "stand_lon": first.ref_lon, "geog_data_path": "./WPS_GEOG", "opt_geogrid_tbl_path": "./geogrid",
-            "ref_x": first.e_we / 2, "ref_y": first.e_sn / 2,
+            "map_proj": "mercator", "ref_lat": lat, "ref_lon": lon, "truelat1": lat, "truelat2": 0, "stand_lon": lon,
+            "geog_data_path": "./WPS_GEOG", "opt_geogrid_tbl_path": "./geogrid", "ref_x": first.e_we / 2, "ref_y": first.e_sn / 2,
         },
         "ungrib": {"out_format": "WPS", "prefix": "FILE"},
         "metgrid": {"fg_name": "FILE", "io_form_metgrid": 2, "opt_metgrid_tbl_path": "./metgrid"},
     }
 
 
+def _time_step(cell: float) -> dict:
+    """The longest step that WRF takes for a coarsest cell of *cell* m, 6 s for each km, in whole seconds, or in hundredths
+    below one. WRF stops at more, and works it out in single precision, so a step that is not just 6 s keeps below it."""
+    most = Fraction(str(_number(cell))) * 6 / 1000
+    if most.denominator > 1:
+        most *= 1 - Fraction(1, 10 ** 6)
+    whole, parts = (int(most), 0) if most >= 1 else (0, int(most * 100))
+    return {"time_step": whole, "time_step_fract_num": parts, "time_step_fract_den": 100 if parts else 1}
+
+
 def _model(run, domains) -> dict:
     count, cell = len(domains), domains[0].resolution
     start, end = run.gmt
-    step = (Fraction(str(_number(cell))) * 6 / 1000).limit_denominator(100)  # 6 s for each km of the coarsest cell
     said = {
         "time_control": {
             "run_days": 0, "run_hours": run.hours, "run_minutes": 0, "run_seconds": 0,
@@ -201,8 +212,7 @@ def _model(run, domains) -> dict:
             "history_interval": 60 * run.every_hours, "history_outname": f"{run.name}_d<domain>_<date>.nc",
         },
         "domains": {
-            "time_step": step.numerator // step.denominator, "time_step_fract_num": step.numerator % step.denominator,
-            "time_step_fract_den": step.denominator, "max_dom": count, "e_vert": run.levels, "dx": _number(cell), "dy": _number(cell),
+            **_time_step(cell), "max_dom": count, "e_vert": run.levels, "dx": _number(cell), "dy": _number(cell),
             "grid_id": [d.number for d in domains], "parent_time_step_ratio": [1 if d.number == 1 else RATIO for d in domains],
             **_nesting(domains),
         },

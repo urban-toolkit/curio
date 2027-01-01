@@ -1275,7 +1275,7 @@ class TestPackageTools:
         )
         assert status == "ok"
         rows = json.loads(text)["packages"]
-        assert [r["dirName"] for r in rows] == ["curio.weather@1"]
+        assert [r["dirName"] for r in rows] == ["curio.weather-simulations@1", "curio.weather@1"]
 
     def test_a_catalog_that_stops_short_says_how_many_packages_it_left_out(self, tmp_curio, monkeypatch):
         from utk_curio.backend.app.packages import service as packages_services

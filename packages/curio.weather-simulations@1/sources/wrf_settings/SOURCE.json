@@ -11,12 +11,13 @@
   "model": {
     "upstream": "https://github.com/wrf-model/WRF",
     "version": "4.8.1",
-    "settings.json": "every setting that Registry/Registry.EM and the files it includes give namelist.input, written by scripts/build_wrf_settings.py"
+    "settings.json": "every setting that Registry/Registry.EM, the files it includes and tools/gen_streams.c give namelist.input, written by scripts/build_wrf_settings.py",
+    "levels.py": "the rule of levels in dyn_em/module_initialize_real.F"
   },
   "adaptations": [
-    "Everything is written anew in Python. domains.py follows setCoarseDomain and adjustNesting (SetupMap.jsx), which move a drawn box to the model's points, and gives their whole numbers. The layer shows each domain where the model puts it, which lies within about 1 km of the box ProWis draws.",
-    "namelists.py writes the settings that NamelistsEditor.py and consts.py write, in the words of WRF 4.8.1: MYNN3 is bl_pbl_physics = 5 with bl_mynn_closure = 3.0, and fractional_seaice is 0 with the 5-layer soil. Each hour of output is a file of its own, named after its run.",
-    "run-wrf.py is one script in place of six workflows: it picks the steps that Structure.py picks, by what differs between a run and the one it comes from, and takes the rest from that run's folder. It fetches no boundary data.",
+    "Everything is written anew in Python. domains.py does what setCoarseDomain and adjustNesting (SetupMap.jsx) do, which move a drawn box to the model's points, and measures it on the model's own map. Boxes as ProWis leaves them give its whole numbers, and the layer shows each domain within 2 km of them. A box as it is drawn is covered to half a cell: ProWis measures the first one along its south side, which leaves it narrower away from the equator, and places the others in degrees.",
+    "namelists.py writes the settings that NamelistsEditor.py and consts.py write, in the words of WRF 4.8.1: MYNN3 is bl_pbl_physics = 5 with bl_mynn_closure = 3.0, and fractional_seaice is 0 with the 5-layer soil. Each hour of output is a file of its own, named after its run and the hour.",
+    "run-wrf.py is one script in place of six workflows: it picks the steps that Structure.py picks, by what differs between a run and the one it comes from, and takes the rest from that run's folder, where a record says what the data was made for. It fetches no boundary data.",
     "A run is a line of a document, and follows the run it comes from. In ProWis it is a form that starts as a copy of its parent's.",
     "The surface layer Janjic, with which alone WRF runs MYJ, a box that leaves the one around it, and any other setting of WRF are not in ProWis."
   ]

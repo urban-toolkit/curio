@@ -1,8 +1,11 @@
 """The domains that WRF runs on, from boxes on a map: up to three, each inside the one before, three times finer, and on its points.
 
 A box is west, south, east and north, in degrees. The model's map is Mercator,
-true at the middle of the first domain. Each box moves to the model's points as
-in ProWis, whose whole numbers this gives (``SOURCE.json`` names its file).
+true at the middle of the first box, and each box is measured there: it takes
+the nearest whole number of cells, and a nested one begins and ends on points of
+the one around it. For boxes that are on its points already, as ProWis leaves
+them on its own map, these are ProWis's whole numbers (``SOURCE.json`` names its
+file).
 """
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ from dataclasses import dataclass
 
 import geopandas as gpd
 import pandas as pd
+from shapely import get_coordinates
 from shapely.geometry import box as rectangle
 
 __all__: list[str] = []
@@ -23,6 +27,9 @@ MOST = 3
 #: (``share/module_check_a_mundo.F``, and ``shw`` in its registry).
 FEWEST_CELLS = 10
 READ_AROUND = 2
+#: The smallest cell of the first box, in m, and the most cells each way. A cell given in km is past one or the other.
+FINEST = 10
+MOST_CELLS = 5000
 #: The radius of the model's sphere, in m.
 RADIUS = 6_370_000.0
 #: How far north or south a Mercator map goes, in degrees.
@@ -43,81 +50,59 @@ class Domain:
     #: Where it begins, in points of its parent.
     i_parent_start: int
     j_parent_start: int
-    #: Its middle.
-    ref_lon: float
-    ref_lat: float
-    #: Its box as ProWis draws it, by which the next one moves to its points: west, south, east, north.
-    drawn: tuple[float, float, float, float]
-    #: Its box where the model puts it.
+    #: Where the model puts it: west, south, east, north.
     outline: tuple[float, float, float, float]
+
+    @property
+    def cells(self) -> tuple[int, int]:
+        return self.e_we - 1, self.e_sn - 1
 
 
 def _half_up(number: float) -> int:
     return math.floor(number + 0.5)
 
 
-def _north(latitude: float) -> float:
+def _up(latitude: float) -> float:
     """How far up a Mercator map of radius 1 a latitude is."""
     return math.log(math.tan(math.pi / 4 + math.radians(latitude) / 2))
 
 
-def _latitude(north: float) -> float:
-    return math.degrees(2 * math.atan(math.exp(north)) - math.pi / 2)
+def _latitude(up: float) -> float:
+    return math.degrees(2 * math.atan(math.exp(up)) - math.pi / 2)
 
 
-def _rounded(*numbers: float) -> tuple[float, ...]:
-    return tuple(round(number, 4) for number in numbers)
+def middle(box) -> tuple[float, float]:
+    """The longitude and the latitude in the middle of *box* on the model's map, as its settings files have them."""
+    west, south, east, north = box
+    return round((west + east) / 2, 4), round(_latitude((_up(south) + _up(north)) / 2), 4)
 
 
 def placed(boxes: list[list[float]], cell: float) -> list[Domain]:
-    """The domains of *boxes*, the coarsest first, whose cell is *cell* m."""
-    domains = [_first(boxes[0], cell)]
-    for box in boxes[1:]:
-        domains.append(_nested(box, domains[-1], domains[0]))
+    """The domains of *boxes*, the coarsest first, whose cell is *cell* m. They end with one that is too small to hold another."""
+    lon, lat = middle(boxes[0])
+    scale = RADIUS * math.cos(math.radians(lat))  # m on the model's map for each radian of longitude
+    west, south, east, north = boxes[0]
+    e_we = _half_up(math.radians(east - west) * scale / cell) + 1
+    e_sn = _half_up((_up(north) - _up(south)) * scale / cell) + 1
+    step = cell / scale
+    x, y = math.radians(lon) - step * (e_we - 1) / 2, _up(lat) - step * (e_sn - 1) / 2
+    domains = [Domain(1, 1, cell, e_we, e_sn, 1, 1, _outline(x, y, e_we - 1, e_sn - 1, step))]
+    for west, south, east, north in boxes[1:]:
+        parent = domains[-1]
+        if min(parent.cells) < FEWEST_CELLS:
+            break
+        i, i_end = (_half_up(1 + (math.radians(lon) - x) / step) for lon in (west, east))
+        j, j_end = (_half_up(1 + (_up(lat) - y) / step) for lat in (south, north))
+        x, y, step = x + (i - 1) * step, y + (j - 1) * step, step / RATIO
+        e_we, e_sn = (i_end - i) * RATIO + 1, (j_end - j) * RATIO + 1
+        domains.append(Domain(parent.number + 1, parent.number, parent.resolution / RATIO, e_we, e_sn, i, j,
+                              _outline(x, y, e_we - 1, e_sn - 1, step)))
     return domains
 
 
-def _first(box: list[float], cell: float) -> Domain:
-    west, south, east, north = box
-    angle = cell / RADIUS
-    across = 2 * math.asin(math.cos(math.radians(south)) * math.sin(math.radians(east - west) / 2))
-    e_we, e_sn = _half_up(across / angle) + 1, _half_up(math.radians(north - south) / angle) + 1
-    lon, lat = _rounded((west + east) / 2, _latitude((_north(south) + _north(north)) / 2))
-    wide, tall = math.degrees(angle * (e_we - 1) / 2) / math.cos(math.radians(lat)), math.degrees(angle * (e_sn - 1) / 2)
-    drawn = lon - wide, lat - tall, lon + wide, lat + tall
-    ref_lon, ref_lat = _middle(drawn)
-    # The model's own: as many cells to each side of the middle, on the map that is true there.
-    true = RADIUS * math.cos(math.radians(ref_lat))
-    half_wide, half_tall = math.degrees(cell * (e_we - 1) / 2 / true), cell * (e_sn - 1) / 2 / true
-    outline = (ref_lon - half_wide, _latitude(_north(ref_lat) - half_tall), ref_lon + half_wide, _latitude(_north(ref_lat) + half_tall))
-    return Domain(1, 1, cell, e_we, e_sn, 1, 1, ref_lon, ref_lat, _rounded(*drawn), outline)
-
-
-def _nested(box: list[float], parent: Domain, first: Domain) -> Domain:
-    west, south, east, north = parent.drawn
-    low, high = _north(south), _north(north)
-
-    def column(lon: float) -> int:
-        return _half_up(1 + (lon - west) / (east - west) * (parent.e_we - 1))
-
-    def row(lat: float) -> int:
-        return _half_up(1 + (_north(lat) - low) / (high - low) * (parent.e_sn - 1))
-
-    i, j, i_end, j_end = column(box[0]), row(box[1]), column(box[2]), row(box[3])
-    drawn = (
-        west + (i - 1) / (parent.e_we - 1) * (east - west), _latitude(low + (j - 1) / (parent.e_sn - 1) * (high - low)),
-        west + (i_end - 1) / (parent.e_we - 1) * (east - west), _latitude(low + (j_end - 1) / (parent.e_sn - 1) * (high - low)))
-    step = parent.resolution / (RADIUS * math.cos(math.radians(first.ref_lat)))  # a cell of the parent, on the model's map
-    west, south = parent.outline[0], _north(parent.outline[1])
-    outline = (west + math.degrees(step * (i - 1)), _latitude(south + step * (j - 1)),
-               west + math.degrees(step * (i_end - 1)), _latitude(south + step * (j_end - 1)))
-    return Domain(parent.number + 1, parent.number, parent.resolution / RATIO, (i_end - i) * RATIO + 1, (j_end - j) * RATIO + 1,
-                  i, j, *_middle(drawn), _rounded(*drawn), outline)
-
-
-def _middle(box: tuple[float, ...]) -> tuple[float, ...]:
-    west, south, east, north = box
-    return _rounded((west + east) / 2, _latitude((_north(south) + _north(north)) / 2))
+def _outline(x: float, y: float, east: int, north: int, step: float) -> tuple[float, float, float, float]:
+    """The box of *east* by *north* cells of *step* whose corner is at *x* and *y* on the model's map."""
+    return math.degrees(x), _latitude(y), math.degrees(x + east * step), _latitude(y + north * step)
 
 
 def boxes_of(layer) -> tuple[list[list[float]] | None, float | None, list[str]]:
@@ -133,11 +118,16 @@ def boxes_of(layer) -> tuple[list[list[float]] | None, float | None, list[str]]:
     if not 1 <= len(areas) <= MOST:
         return None, None, [f"the layer has {len(areas) or 'no'} areas. It takes up to {MOST}, each inside the one before"]
     found = areas.to_crs(4326).reset_index(drop=True)
-    around = found.geometry.bounds
-    order = ((around.maxx - around.minx) * (around.maxy - around.miny)).sort_values(ascending=False, kind="stable").index
-    cells = pd.to_numeric(found["resolution"], errors="coerce") if "resolution" in found else pd.Series(dtype=float)
-    cells = cells.reindex(order).dropna()
-    return around.loc[order].to_numpy().tolist(), float(cells.iloc[0]) if len(cells) else None, []
+    corners = [get_coordinates(area) for area in found.geometry]
+    if not areas.crs.is_geographic:
+        # A map in metres knows no line of 180 degrees, past which the degrees of one area would begin anew.
+        near = corners[0][0, 0]
+        for points in corners:
+            points[:, 0] = near + (points[:, 0] - near + 180) % 360 - 180
+    around = pd.DataFrame([[*points.min(axis=0), *points.max(axis=0)] for points in corners], columns=["west", "south", "east", "north"])
+    order = ((around.east - around.west) * (around.north - around.south)).sort_values(ascending=False, kind="stable").index
+    cell = pd.to_numeric(found["resolution"], errors="coerce")[order[0]] if "resolution" in found else None
+    return around.loc[order].to_numpy().tolist(), None if cell is None or pd.isna(cell) else float(cell), []
 
 
 def problems_of_boxes(boxes: list[list[float]]) -> list[str]:
@@ -158,11 +148,15 @@ def problems_of_domains(domains: list[Domain]) -> list[str]:
     """Why WRF would not run on *domains*."""
     found = []
     for d in domains:
-        if min(d.e_we, d.e_sn) - 1 < FEWEST_CELLS:
-            found.append(f"box {d.number} holds {d.e_we - 1} by {d.e_sn - 1} cells of {d.resolution / 1000:g} km, and WRF needs "
+        east, north = d.cells
+        if min(d.cells) < FEWEST_CELLS:
+            found.append(f"box {d.number} holds {east} by {north} cells of {d.resolution / 1000:g} km, and WRF needs "
                          f"{FEWEST_CELLS} each way: draw it larger, or take smaller cells")
+        elif max(d.cells) > MOST_CELLS:
+            found.append(f"box {d.number} holds {east:,} by {north:,} cells of {d.resolution:g} m, and the most here are "
+                         f"{MOST_CELLS:,} each way: take larger cells")
     for parent, d in zip(domains, domains[1:]):
-        i_end, j_end = d.i_parent_start + (d.e_we - 1) // RATIO, d.j_parent_start + (d.e_sn - 1) // RATIO
+        i_end, j_end = d.i_parent_start + d.cells[0] // RATIO, d.j_parent_start + d.cells[1] // RATIO
         beside = min(d.i_parent_start - 1, d.j_parent_start - 1, parent.e_we - i_end, parent.e_sn - j_end)
         if beside < READ_AROUND:
             found.append(f"box {d.number} comes too near the side of box {parent.number}: WRF reads {READ_AROUND} cells of "
@@ -174,7 +168,7 @@ def layer_of(domains: list[Domain]) -> gpd.GeoDataFrame:
     """A row and an outline for each of *domains*, where the model puts it."""
     return gpd.GeoDataFrame([
         {
-            "domain": d.number, "parent": d.parent, "resolution": d.resolution, "cells_east": d.e_we - 1, "cells_north": d.e_sn - 1,
+            "domain": d.number, "parent": d.parent, "resolution": d.resolution, "cells_east": d.cells[0], "cells_north": d.cells[1],
             "i_parent_start": d.i_parent_start, "j_parent_start": d.j_parent_start,
             **dict(zip(("west", "south", "east", "north"), d.outline)),
         }

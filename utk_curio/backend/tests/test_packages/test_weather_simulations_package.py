@@ -7,14 +7,19 @@ The proof is what ProWis's own code returned, recorded once
 - **Its settings files,** for the first run of its paper, each of the 20 options
   of its menus in turn and both sources of boundary data. The node writes the
   same settings but for the ones named here (:func:`_agreed`).
-- **Its domains,** for boxes drawn in three places: the same whole numbers, and
-  corners to the last of their four decimals.
+- **Its domains,** for the boxes that it leaves in three places, once it has moved
+  the drawn ones to the model's points: the same whole numbers and the same middle.
+  A box as it was drawn is covered to half a cell, which ProWis's own are not: it
+  measures the width of the first along its south side.
 - **The steps left to run,** in 13 cases of a run and the one it comes from: the
   same programs, and the same output taken from the other run.
 
 The node knows no place. A made-up storm north of the equator and east of
 Greenwich, whose boxes come as a layer in metres and whose hours are on a clock
 two hours from GMT, is checked with pyproj and by hand.
+
+What WRF stops at is checked by its own rules, in its own single precision where
+that matters: the step of the model, the levels of air and the processes.
 
 The node runs as a run runs it: its document made the call of its package's
 function, the rules checked, the package's module staged. The script of a run
@@ -28,7 +33,9 @@ import copy
 import importlib
 import json
 import math
+import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -57,12 +64,16 @@ MENUS = {"mp_physics": "microphysics", "cumulus": "cumulus", "pbl": "boundaryLay
 NAMES = {"Grell Devenyi": "Grell-Devenyi", "NoahMP": "Noah-MP", "5-layer TD": "5-layer"}
 
 
+def _left(place: str) -> list[list[float]]:
+    """The boxes of a place as ProWis leaves them on its map: west, south, east, north."""
+    return [[domain[name] for name in ("nw_lon", "se_lat", "se_lon", "nw_lat")] for domain in DRAWN[place]["domains"]]
+
+
 def _document(**changes) -> dict:
     """The ensemble the files of ProWis are of: its paper's first run, and four that come from it."""
-    place = DRAWN["three nested, 18 km"]
     return {
         "period": {"start": "2022-03-31T00:00Z", "hours": 48},
-        "domains": {"cellSize": place["cell"], "boxes": copy.deepcopy(place["boxes"])},
+        "domains": {"cellSize": 18000, "boxes": _left("three nested, 18 km")},
         "boundaryData": "GFS",
         "physics": {"microphysics": "Kessler", "cumulus": "Kain-Fritsch", "boundaryLayer": "MYNN3", "surfaceLayer": "MM5", "landSurface": "Noah-MP"},
         "runs": [
@@ -157,13 +168,14 @@ def _differences(theirs: str, ours: str) -> dict:
 
 
 def _agreed(physics: dict) -> dict:
-    """What the node writes otherwise than ProWis: no folder of one machine, a file for each hour named after its run,
-    the edges that only the first domain has written out, and the words of WRF 4.8.1."""
+    """What the node writes otherwise than ProWis: no folder of one machine, a file for each hour named after its run and
+    its hour, the edges that only the first domain has written out, and the words of WRF 4.8.1."""
     return {
         "share.opt_output_from_geogrid_path": (["/runs/run_1/GEOGRID_OUT"], None),
         "geogrid.geog_data_path": (["../Build_WRF/WPS_GEOG"], ["./WPS_GEOG"]),
         "metgrid.opt_output_from_metgrid_path": (["/runs/run_1/METGRID_OUT"], None),
         "time_control.frames_per_outfile": ([1000] * 3, [1] * 3),
+        "time_control.adjust_output_times": (None, [True]),
         "time_control.history_outname": (None, ["root_d<domain>_<date>.nc"]),
         "bdy_control.specified": ([True], [True, False, False]),
         **({"physics.bl_pbl_physics": ([6] * 3, [5] * 3), "physics.bl_mynn_closure": (None, [3])} if physics["boundaryLayer"] == "MYNN3" else {}),
@@ -206,24 +218,44 @@ def test_the_menus_of_prowis_are_all_there_and_one_surface_layer_more():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("place", DRAWN)
-def test_a_drawn_box_moves_to_the_models_points_as_in_prowis(node, module, place):
-    drawn = DRAWN[place]
-    document = _document(domains={"cellSize": drawn["cell"], "boxes": drawn["boxes"]}, runs=[{"name": "root"}])
-    got = node(document)
+def test_boxes_as_prowis_leaves_them_give_its_domains(node, place):
+    cell, domains = DRAWN[place]["cell"], DRAWN[place]["domains"]
+    got = node(_document(domains={"cellSize": cell, "boxes": _left(place)}, runs=[{"name": "root"}]))
     said = _settings(got["files"]["root"]["namelist.wps"])
     for ours, theirs in (("e_we", "e_we"), ("e_sn", "e_sn"), ("i_parent_start", "i_parent"), ("j_parent_start", "j_parent")):
-        assert said[f"geogrid.{ours}"] == [domain[theirs] for domain in drawn["domains"]], ours
-    first = drawn["domains"][0]
+        assert said[f"geogrid.{ours}"] == [domain[theirs] for domain in domains], ours
+    first = domains[0]
     assert {name: said[f"geogrid.{name}"] for name in ("ref_lat", "ref_lon", "truelat1", "stand_lon", "ref_x", "ref_y", "dx", "dy")} == {
         "ref_lat": [first["ref_lat"]], "ref_lon": [first["ref_lon"]], "truelat1": [first["ref_lat"]], "stand_lon": [first["ref_lon"]],
-        "ref_x": [first["ref_x"]], "ref_y": [first["ref_y"]], "dx": [drawn["cell"]], "dy": [drawn["cell"]]}
-    placed = importlib.import_module(f"{MODULE}.domains").placed(drawn["boxes"], drawn["cell"])
-    for ours, theirs in zip(placed, drawn["domains"]):
-        corners = [theirs[name] for name in ("nw_lon", "se_lat", "se_lon", "nw_lat")]
-        assert list(ours.drawn) == pytest.approx(corners, abs=1.01e-4), (place, ours.number)
-        # Where the model puts it, which the layer shows, is next to it: about 1 km at most.
-        assert max(abs(a - b) for a, b in zip(ours.outline, corners)) * 111 < 2, (place, ours.number)
-    assert got["domains"]["resolution"].tolist() == [drawn["cell"] / 3 ** n for n in range(len(placed))]
+        "ref_x": [first["ref_x"]], "ref_y": [first["ref_y"]], "dx": [cell], "dy": [cell]}
+    # The layer shows each where the model puts it, less than 2 km from where ProWis draws it.
+    for outline, box in zip(got["domains"].geometry, _left(place)):
+        assert max(abs(a - b) for a, b in zip(outline.bounds, box)) * 111 < 2, outline
+    assert got["domains"]["resolution"].tolist() == [cell / 3 ** n for n in range(len(domains))]
+
+
+def _on_the_models_map(got):
+    """The point of a longitude and a latitude on the map that the settings of *got* say, in m: a sphere's Mercator, true at its middle."""
+    from pyproj import Transformer
+
+    said = _settings(got["files"]["root"]["namelist.wps"])
+    lat, lon = said["geogrid.truelat1"][0], said["geogrid.stand_lon"][0]
+    return Transformer.from_crs("+proj=longlat +R=6370000", f"+proj=merc +lat_ts={lat} +lon_0={lon} +R=6370000", always_xy=True).transform
+
+
+@pytest.mark.parametrize(("cell", "boxes"), [
+    (18000, DRAWN["three nested, 18 km"]["boxes"]),
+    (27000, [[140, -45, 155, -10], [144, -40, 150, -20]]),
+    (12000, [[-10, 35, 30, 70], [0, 45, 20, 62], [5, 50, 12, 58]]),
+    (15000, [[95, -12, 120, 12], [100, -5, 110, 5]]),
+], ids=["as-drawn-in-prowis", "a-tall-one", "far-north", "over-the-equator"])
+def test_a_box_is_covered_as_it_was_drawn(node, cell, boxes):
+    got = node(_document(domains={"cellSize": cell, "boxes": boxes}, runs=[{"name": "root"}]))
+    to_map, around = _on_the_models_map(got), [cell, cell, cell / 3]
+    for box, outline, most in zip(boxes, got["domains"].geometry, around):
+        corners = [(*to_map(*one[:2]), *to_map(*one[2:])) for one in (box, outline.bounds)]
+        # Each side is on the nearest point of the domain around it, and the first has the nearest whole number of cells.
+        assert max(abs(a - b) for a, b in zip(*corners)) <= most / 2 + 1, (box, outline.bounds)
 
 
 # ---------------------------------------------------------------------------
@@ -239,23 +271,101 @@ def script(node):
     return loaded
 
 
-@pytest.mark.parametrize("case", STEPS["cases"], ids=[case["case"] for case in STEPS["cases"]])
-def test_a_run_runs_the_programs_that_prowis_runs_and_takes_the_rest(script, case):
-    def settings(run):
-        return run and {"land": STEPS["domains"][run["domains"]], "weather": [run["start"], run["end"], run["source"]]}
+PREPARATION = ["geogrid", "ungrib", "metgrid"]
 
-    left, takes = script.steps_left(settings(case["run"]), settings(case["parent"]), ready=["geogrid", "ungrib", "metgrid"])
+
+def _run_of_prowis(folder: Path, run: dict) -> dict:
+    """The folder of a run of ProWis's, with the two files that say what it asks for. Gives its ``run.json``."""
+    start, end = (datetime.strptime(run[name], "%Y-%m-%d_%H:%M:%S") for name in ("start", "end"))
+    domains = STEPS["domains"][run["domains"]]
+    said = {"start": f"{start:%Y-%m-%dT%H:%M}Z", "end": f"{end:%Y-%m-%dT%H:%M}Z", "hours": int((end - start).total_seconds() // 3600),
+            "boundaryData": run["source"], "domains": [[e_we, e_sn] for _lon, _lat, e_we, e_sn, _i, _j in domains]}
+    folder.mkdir()
+    (folder / "run.json").write_text(json.dumps(said), encoding="utf-8")
+    (folder / "namelist.wps").write_text(f"&share\n/\n\n&geogrid\n domains = {domains},\n/\n", encoding="utf-8")
+    return said
+
+
+def _prepare(script, folder: Path, run: dict, programs=PREPARATION) -> None:
+    """What *programs* leave in the folder of a run when they have come to their end."""
+    for name in programs:
+        for file in script.files_of(run)[name]:
+            (folder / file).write_text(name, encoding="utf-8")
+    script.write_down(folder, script.asks_of(folder, run), programs)
+
+
+@pytest.mark.parametrize("case", STEPS["cases"], ids=[case["case"] for case in STEPS["cases"]])
+def test_a_run_runs_the_programs_that_prowis_runs_and_takes_the_rest(script, tmp_path, case):
+    here, parent, takes = tmp_path / "run", tmp_path / "parent", []
+    run = _run_of_prowis(here, case["run"])
+    if case["parent"]:
+        _prepare(script, parent, _run_of_prowis(parent, case["parent"]))
+        takes = script.take(parent, here, script.asks_of(here, run), script.files_of(run), PREPARATION)
+    left = script.steps_left(takes)
     assert [*left, "real", "wrf"] == case["runs"]
     assert ("ungrib" in takes and "metgrid" in left) == case["links the parent's Ungrib output"]
     # What the first program left reads is there: each is left to run, or taken.
-    assert set(left) | set(takes) == {"geogrid", "ungrib", "metgrid"}
+    assert set(left) | set(takes) == set(PREPARATION)
+    assert all((here / file).exists() == (name in takes) for name in PREPARATION for file in script.files_of(run)[name])
 
 
-def test_a_run_prepares_what_the_other_run_has_not_finished(script):
-    same = {"land": "a box", "weather": "three days"}
-    assert script.steps_left(same, same, ready=[]) == (["geogrid", "ungrib", "metgrid"], [])
-    assert script.steps_left(same, same, ready=["geogrid", "ungrib"]) == (["metgrid"], ["geogrid", "ungrib"])
-    assert script.steps_left(same, same, ready=["metgrid"]) == ([], ["metgrid"])
+def test_a_run_prepares_what_the_other_run_has_not_finished(script, tmp_path):
+    case = STEPS["cases"][0]["run"]
+    here = tmp_path / "run"
+    run = _run_of_prowis(here, case)
+    asks, files = script.asks_of(here, run), script.files_of(run)
+    for done, left in (([], PREPARATION), (["geogrid", "ungrib"], ["metgrid"]), (["metgrid"], [])):
+        parent = tmp_path / f"parent-{len(done)}-{len(left)}"
+        _prepare(script, parent, _run_of_prowis(parent, case), done)
+        assert script.take(parent, here, asks, files, PREPARATION) == done and script.steps_left(done) == left
+
+
+def test_a_taken_file_stays_and_one_made_anew_meanwhile_is_not_taken(script, tmp_path, monkeypatch):
+    here, parent = tmp_path / "run", tmp_path / "parent"
+    run = _run_of_prowis(here, STEPS["cases"][0]["run"])
+    asks, files = script.asks_of(here, run), script.files_of(run)
+    _prepare(script, parent, _run_of_prowis(parent, STEPS["cases"][0]["run"]))
+    assert script.take(parent, here, asks, files, PREPARATION) == PREPARATION
+    land = files["geogrid"][0]
+    assert os.path.samefile(here / land, parent / land) and not (here / land).is_symlink()
+    (parent / land).unlink()
+    assert (here / land).read_text(encoding="utf-8") == "geogrid"
+
+    # A disk of its own for each run: a copy. And a run that begins to make its land anew as it is taken: its weather alone.
+    _prepare(script, parent, run)
+    beside = os.link
+
+    def no_second_name(*_names):
+        raise OSError(18, "Invalid cross-device link")
+
+    def begins_anew(source, name):
+        beside(source, name)
+        script.write_down(parent, asks, ["ungrib"])
+
+    monkeypatch.setattr(os, "link", no_second_name)
+    assert script.take(parent, here, asks, files, PREPARATION) == PREPARATION
+    assert not os.path.samefile(here / land, parent / land) and (here / land).read_text(encoding="utf-8") == "geogrid"
+    monkeypatch.setattr(os, "link", begins_anew)
+    assert script.take(parent, here, asks, files, PREPARATION) == ["ungrib"]
+
+
+def test_the_model_runs_on_as_many_processes_as_its_domains_have_room_for(script, capsys):
+    """WRF lays 8 as 2 by 4, and gives each 10 points of every domain at least, both ways."""
+    assert [script.mesh(number) for number in (1, 2, 7, 8, 12, 16, 24, 32)] == [(1, 1), (1, 2), (1, 7), (2, 4), (3, 4), (4, 4), (4, 6), (4, 8)]
+    large, small = {"domains": [[67, 66], [112, 88]]}, {"domains": [[67, 66], [31, 28]]}
+    command = lambda run, *mpirun, tasks=8, settings="": script.command_of(list(mpirun), run, tasks, settings)  # noqa: E731
+    assert command(large, "mpirun", "-np", "{processes}") == ["mpirun", "-np", "8"] and capsys.readouterr().out == ""
+    assert command(small, "srun", "--ntasks={processes}") == ["srun", "--ntasks=4"]
+    assert "processes: 4 of the job's 8, as WRF gives each one 10 points of every domain at least, both ways" in capsys.readouterr().out
+    assert command({"domains": [[11, 11]]}, "{processes}") == ["1"]
+    # A number of the site's own, and a mesh of the run's own, are left as they are.
+    capsys.readouterr()
+    assert command(small, "mpirun", "-np", "6") == ["mpirun", "-np", "6"]
+    assert command(small, "mpirun", "{processes}", settings="&domains\n nproc_x                 = 1,\n/") == ["mpirun", "8"]
+    assert capsys.readouterr().out == ""
+    with pytest.raises(SystemExit):
+        command(small, "mpirun", "-np", "{processes}", tasks=None)
+    assert "The queue does not say how many processes the job has: write a number for {processes} in site.json's mpirun" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -277,19 +387,23 @@ def test_every_run_in_full(node, capsys):
     assert runs["namelist"].isna().all() and runs["description"].isna().all()
 
 
+#: Ten levels of a document's own, from the ground to the top.
+ETA = [1, 0.99, 0.95, 0.9, 0.8, 0.65, 0.5, 0.3, 0.15, 0]
+
+
 def test_a_line_changes_more_than_schemes_and_the_order_of_the_lines_does_not_matter(node):
     lines = [
         {"name": "finer", "from": "damped", "domains": {"levels": 60}, "output": {"everyHours": 3}},
         {"name": "damped", "from": "root", "namelist": {"dynamics": {"w_damping": 1, "khdif": [0, 1, 2]}}, "description": "Steadier over steep hills"},
-        {"name": "steady", "from": "damped", "namelist": {"dynamics": {"w_damping": 0}, "domains": {"time_step": 90, "eta_levels": [1, 0.6, 0.3, 0]}}},
+        {"name": "steady", "from": "damped", "domains": {"levels": 10}, "namelist": {"dynamics": {"w_damping": 0}, "domains": {"time_step": 90, "eta_levels": ETA}}},
     ]
     got = node(_with(*lines))
     runs = got["runs"].set_index("run")
-    assert runs.loc["finer", ["levels", "everyHours"]].tolist() == [60, 3] and runs.loc["steady", "levels"] == 45
+    assert runs.loc["finer", ["levels", "everyHours"]].tolist() == [60, 3] and runs.loc[["damped", "steady"], "levels"].tolist() == [45, 10]
     # Each has the settings of the run it comes from, its own over them.
     assert {name: json.loads(runs.loc[name, "namelist"]) for name in ("damped", "finer", "steady")} == {
         "damped": {"dynamics": {"w_damping": 1, "khdif": [0, 1, 2]}}, "finer": {"dynamics": {"w_damping": 1, "khdif": [0, 1, 2]}},
-        "steady": {"dynamics": {"w_damping": 0, "khdif": [0, 1, 2]}, "domains": {"time_step": 90, "eta_levels": [1, 0.6, 0.3, 0]}}}
+        "steady": {"dynamics": {"w_damping": 0, "khdif": [0, 1, 2]}, "domains": {"time_step": 90, "eta_levels": ETA}}}
     assert runs.loc["damped", "description"] == "Steadier over steep hills"
 
     root, damped, finer, steady = (_settings(got["files"][name]["namelist.input"]) for name in ("root", "damped", "finer", "steady"))
@@ -299,7 +413,17 @@ def test_a_line_changes_more_than_schemes_and_the_order_of_the_lines_does_not_ma
     assert changed(finer) == {**named("finer"), "dynamics.w_damping": [1], "dynamics.khdif": [0, 1, 2], "domains.e_vert": [60] * 3,
                               "time_control.history_interval": [180] * 3}
     # A time step of its own, and a list that is no list of domains.
-    assert changed(steady) == {**named("steady"), "dynamics.khdif": [0, 1, 2], "domains.time_step": [90], "domains.eta_levels": [1, 0.6, 0.3, 0]}
+    assert changed(steady) == {**named("steady"), "dynamics.khdif": [0, 1, 2], "domains.time_step": [90], "domains.e_vert": [10] * 3, "domains.eta_levels": ETA}
+
+
+def test_a_whole_number_written_with_a_point_is_written_whole(node):
+    """The rules take 45.0 for a whole number, and WRF reads no point in one."""
+    text = json.dumps(_document(runs=[{"name": "root"}], output={"everyHours": 2})).replace('"everyHours": 2', '"everyHours": 2.0')
+    got = node(text.replace('"cellSize": 18000', '"cellSize": 18000.0, "levels": 50.0').replace('"hours": 48', '"hours": 48.0'))
+    settings = got["files"]["root"]["namelist.input"]
+    assert re.findall(r" (e_vert|history_interval|run_hours|dx) +=(.*),\n", settings) == [
+        ("run_hours", " 48"), ("history_interval", " 120, 120, 120"), ("e_vert", " 50, 50, 50"), ("dx", " 18000")]
+    assert json.loads(got["files"]["root"]["run.json"])["everyHours"] == 2 and ".0" not in got["files"]["root"]["run.json"]
 
 
 @pytest.mark.parametrize(("period", "line", "start", "end"), [
@@ -323,13 +447,21 @@ def test_menus_choose_the_schemes_of_a_run(node):
         node(document, rain="Eta (Ferrier)", storms="Grell")
 
 
-def test_a_cell_of_no_whole_time_step_takes_wrfs_fraction(node):
-    def steps(cell):
-        boxes = [DRAWN["three nested, 18 km"]["boxes"][2]]
-        said = _settings(node(_document(domains={"cellSize": cell, "boxes": boxes}, runs=[{"name": "root"}]))["files"]["root"]["namelist.input"])
-        return [said[f"domains.{name}"][0] for name in ("time_step", "time_step_fract_num", "time_step_fract_den")]
+def test_the_step_of_the_model_is_the_longest_that_wrf_takes(node, module):
+    """6 s for each km of the coarsest cell, in whole seconds, or in hundredths below one. WRF divides them again, in
+    single precision, and stops above 6 (``dyn_em/start_em.F``)."""
+    import numpy as np
 
-    assert steps(3000) == [18, 0, 1] and steps(1250) == [7, 1, 2]
+    said = _settings(node(_document(runs=[{"name": "root"}]))["files"]["root"]["namelist.input"])
+    assert [said[f"domains.{name}"] for name in ("time_step", "time_step_fract_num", "time_step_fract_den")] == [[108], [0], [1]]
+    step = importlib.import_module(f"{MODULE}.namelists")._time_step
+    assert {cell: tuple(step(cell).values()) for cell in (27000, 3000, 1250, 3333, 500, 166, 100, 10)} == {
+        27000: (162, 0, 1), 3000: (18, 0, 1), 1250: (7, 0, 1), 3333: (19, 0, 1), 500: (3, 0, 1), 166: (0, 99, 100), 100: (0, 59, 100), 10: (0, 5, 100)}
+    single = np.float32
+    for cell in [*range(10, 50_001), *(round(seconds * 1000 / 6, digits) for seconds in range(1, 300) for digits in range(1, 14))]:
+        whole, parts, of = step(cell).values()
+        seconds, km = single(whole) + single(parts) / single(of), single(cell) / single(1000)
+        assert 0 < seconds and seconds / km <= single(6), (cell, whole, parts)
 
 
 # ---------------------------------------------------------------------------
@@ -359,8 +491,6 @@ STARTER = (PACKAGE / "sources" / "wrf-settings.json").read_text(encoding="utf-8"
 
 
 def test_the_dates_and_the_boxes_of_two_inputs_set_up_a_storm_anywhere(node):
-    from pyproj import Transformer
-
     got = node(STARTER, _event(), _boxes(4326))
     runs, domains, files = got["runs"], got["domains"], got["files"]
     assert runs[["run", "start", "end", "hours"]].values.tolist() == [
@@ -372,22 +502,19 @@ def test_the_dates_and_the_boxes_of_two_inputs_set_up_a_storm_anywhere(node):
     assert said["domains.dx"] == [CELL] and said["domains.max_dom"] == [2] and said["domains.time_step"] == [54]
     assert json.loads(files["wsm6"]["run.json"]) == {
         "run": "wsm6", "from": "root", "start": "2030-01-09T03:00Z", "end": "2030-01-10T03:00Z", "hours": 24, "everyHours": 1, "boundaryData": "GFS",
-        "domains": 2, "physics": runs.loc[1, ["microphysics", "cumulus", "boundaryLayer", "surfaceLayer", "landSurface"]].to_dict()}
+        "domains": [list(points) for points in zip(said["domains.e_we"], said["domains.e_sn"])],
+        "physics": runs.loc[1, ["microphysics", "cumulus", "boundaryLayer", "surfaceLayer", "landSurface"]].to_dict()}
 
-    # On the model's own map, a sphere's Mercator that is true at the middle, each outline is whole cells wide and tall,
-    # and the second begins on a point of the first.
-    lat, lon = said["geogrid.ref_lat"][0], said["geogrid.ref_lon"][0]
-    to_map = Transformer.from_crs("+proj=longlat +R=6370000", f"+proj=merc +lat_ts={lat} +lon_0={lon} +R=6370000", always_xy=True)
-    outlines = [[*to_map.transform(*row.geometry.bounds[:2]), *to_map.transform(*row.geometry.bounds[2:])] for row in domains.itertuples()]
+    # On the model's own map each outline is whole cells wide and tall, and the second begins on a point of the first.
+    to_map = _on_the_models_map(got)
+    outlines = [[*to_map(*row.geometry.bounds[:2]), *to_map(*row.geometry.bounds[2:])] for row in domains.itertuples()]
     for (west, south, east, north), row in zip(outlines, domains.itertuples()):
         assert (east - west, north - south) == pytest.approx((row.cells_east * row.resolution, row.cells_north * row.resolution), abs=1)
     assert outlines[1][0] - outlines[0][0] == pytest.approx((domains["i_parent_start"][1] - 1) * CELL, abs=1)
     assert outlines[1][1] - outlines[0][1] == pytest.approx((domains["j_parent_start"][1] - 1) * CELL, abs=1)
-    # Each lies about where it was drawn: the first is as many cells wide as its south side is long, as in ProWis. A
-    # degree is some 111 km, less toward the pole.
-    for drawn, row in zip((OUTER, INNER), domains.itertuples()):
-        off = [abs(a - b) for a, b in zip(drawn, row.geometry.bounds)]
-        assert max(off[1], off[3]) * 111 < 20 and max(off[0], off[2]) * 111 * math.cos(math.radians(53)) < 40, (row.domain, off)
+    # Each lies where it was drawn, to half a cell of 9 km.
+    for drawn, outline in zip((OUTER, INNER), outlines):
+        assert [*to_map(*drawn[:2]), *to_map(*drawn[2:])] == pytest.approx(outline, abs=CELL / 2 + 1)
     assert domains.crs.to_epsg() == 4326 and domains["parent"].tolist() == [1, 1]
 
 
@@ -416,6 +543,21 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     assert coarse["resolution"].tolist() == [27000, 9000]
 
 
+def test_boxes_across_the_line_of_180_degrees(node):
+    """A system in metres knows no such line, and in degrees each box would begin at one end of the map and end at the other."""
+    import geopandas as gpd
+    from pyproj import Transformer
+    from shapely.geometry import box
+
+    x, y = Transformer.from_crs(4326, 3832, always_xy=True).transform(179.5, -17.5)
+    boxes = [box(x - wide, y - wide, x + wide, y + wide) for wide in (400_000, 200_000)]
+    got = node(STARTER, _event(), gpd.GeoDataFrame({"resolution": [CELL, None]}, geometry=boxes, crs=3832))["domains"]
+    # 800 and 400 km of that map, whose degrees are 111.3 km, to the nearest whole cells, and the middle is where it was.
+    assert (got["east"] - got["west"]).tolist() == pytest.approx([7.19, 3.59], abs=0.1)
+    assert [(lon + 180) % 360 - 180 for lon in (got["east"] + got["west"]) / 2] == pytest.approx([179.5] * 2, abs=0.05)
+    assert got["resolution"].tolist() == [CELL, CELL / 3]
+
+
 @pytest.mark.parametrize(("event", "boxes", "says"), [
     (lambda: _event(start="2030-01-09T05:00"), _boxes,
      "period.start: 2030-01-09T05:00 does not say how far its clock is from GMT. Write it as 2030-01-31T00:00Z, or 2030-01-31T01:00+01:00"),
@@ -426,9 +568,12 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     (lambda: _event().drop(columns="start"), _boxes, "period: the table has no start in its row"),
     (lambda: _event(end=None), _boxes, "period: the table has no end and no hours in its row"),
     (lambda: _event(end=None, hours=7.5), _boxes, "period.hours: 7.5 is not a whole number"),
+    (lambda: _event(end=None, hours=math.inf), _boxes, "period.hours: inf is not a whole number"),
+    (lambda: _event(end=None, hours=1e300), _boxes, "every run: period: it leaves the years 1 to 9999"),
     (lambda: _event(end="2030-01-10T06:00+02:00"), _boxes,
      "every run: period: 25 hours do not end on a time of the boundary data, which comes every 3 hours"),
-    (lambda: _event(end="2030-02-09T05:00+02:00"), _boxes, "every run: period: 744 hours are more than the 384 of a forecast of boundary data"),
+    (lambda: _event(end="2030-02-09T05:00+02:00"), _boxes,
+     "every run: period: 744 hours are more than the 381 that a forecast of boundary data has from 03:00 GMT on"),
     (_boxes, _boxes, "period: the table has 2 rows. It takes one, with start, and end or hours"),
     (lambda: {"title": "A storm", "start": "2030-01-09T05:00+02:00", "hours": 24}, _boxes, "period: there is no 'title' here. It takes end, hours, start"),
     (_event, _event, "domains.boxes: it takes a list of boxes, or a layer of areas, and not a DataFrame"),
@@ -437,9 +582,9 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     (_event, lambda: _boxes().iloc[:0], "domains.boxes: the layer has no areas. It takes up to 3, each inside the one before"),
     (_event, lambda: _boxes().set_geometry(_boxes().centroid), "domains.boxes: the layer has points or lines. Each box is an area"),
     (_event, lambda: _boxes().drop(columns="resolution"), "domains: 'cellSize' is missing, and the boxes bring none in a column resolution"),
-    (_event, lambda: _boxes(resolution=[0, 0]), "domains.boxes: the column resolution gives a cell of 0 m"),
-], ids=["no-clock", "no-time", "a-number", "two-rows", "no-row", "no-start", "no-end", "half-hours", "25-hours", "a-month", "a-layer-for-the-dates",
-        "a-dict-with-more", "no-layer", "no-system", "four-areas", "no-area", "points", "no-cell", "a-cell-of-nothing"])
+    (_event, lambda: _boxes(resolution=[9, 9]), "domains.boxes: the column resolution gives a cell of 9 m, and the smallest is 10 m"),
+], ids=["no-clock", "no-time", "a-number", "two-rows", "no-row", "no-start", "no-end", "half-hours", "no-end-of-hours", "ages", "25-hours", "a-month", "a-layer-for-the-dates",
+        "a-dict-with-more", "no-layer", "no-system", "four-areas", "no-area", "points", "no-cell", "a-cell-in-km"])
 def test_what_an_input_cannot_bring_is_said_in_words(node, event, boxes, says):
     assert _refusal(node, STARTER, event(), boxes()) == [says]
 
@@ -467,6 +612,9 @@ def _boxed(*boxes) -> dict:
         "every run: period: 01:00 GMT is not a time of the boundary data, which comes every 3 hours"]),
     (_document(period={"start": "2022-03-31T00:00Z", "end": "2022-03-30T00:00Z"}), ["every run: period: the end is not after the start"]),
     (_document(period={"start": "2022-03-31T00:00Z"}), ["every run: period: 'hours' or 'end' is missing"]),
+    (_document(period={"start": "2022-03-31T03:00Z", "hours": 384}), [
+        "every run: period: 384 hours are more than the 381 that a forecast of boundary data has from 03:00 GMT on"]),
+    (_document(period={"start": "9999-12-31T00:00Z", "hours": 48}), ["every run: period: it leaves the years 1 to 9999"]),
     (_with({"name": "a", "from": "root", "period": {"start": "2022-04-03T00:00Z"}}, period={"start": "2022-03-31T00:00Z", "end": "2022-04-02T00:00Z"}), [
         "a: period: the end is not after the start"]),
     (_boxed(None, None, [-44.6, -23.6, -40.1, -21.9]), ["domains.boxes: box 3 leaves box 2, which has to hold it"]),
@@ -477,10 +625,45 @@ def _boxed(*boxes) -> dict:
         "domains.boxes: box 3 holds 3 by 96 cells of 2 km, and WRF needs 10 each way: draw it larger, or take smaller cells"]),
     (_boxed(None, [-49.7, -25, -40.6, -20.3]), [
         "domains.boxes: box 2 comes too near the side of box 1: WRF reads 2 cells of 18 km around it. Draw it farther inside"]),
+    (_document(domains={"cellSize": 18000, "boxes": [[-44.05, -23.05, -44, -23], [-44.03, -23.03, -44.01, -23.01]]}), [
+        "domains.boxes: box 1 holds 0 by 0 cells of 18 km, and WRF needs 10 each way: draw it larger, or take smaller cells"]),
+    (_document(domains={"cellSize": 18, "boxes": [[-50, -27.5, -38, -17]]}), [
+        "domains.boxes: box 1 holds 68,551 by 64,929 cells of 18 m, and the most here are 5,000 each way: take larger cells"]),
+    (_with({"name": "a", "from": "root", "domains": {"levels": 30}}), ["a: domains.levels: WRF cannot fill the air up to its top with 30. It takes 44 or more"]),
+    (_with({"name": "a", "from": "root", "namelist": {"domains": {"dzbot": 5}}}), [
+        "a: domains.levels: WRF cannot fill the air up to its top with 45. It takes 68 or more"]),
+    (_with({"name": "a", "from": "root", "namelist": {"domains": {"eta_levels": [1, 0.6, 0.3, 0]}}}), [
+        "a: namelist: eta_levels takes a number for each of the 45 levels, from 1 at the ground down to 0 at the top"]),
 ], ids=["a-pair", "a-pair-by-the-run-it-comes-from", "from-nowhere", "a-circle", "from-itself", "two-of-a-name", "between-two-times", "an-end-before",
-        "no-length", "a-start-after-the-end", "a-box-that-leaves", "a-box-the-wrong-way-round", "a-box-at-the-pole", "a-small-box", "a-box-at-the-side"])
+        "no-length", "past-the-end-of-a-forecast", "past-the-last-year", "a-start-after-the-end", "a-box-that-leaves", "a-box-the-wrong-way-round",
+        "a-box-at-the-pole", "a-small-box", "a-box-at-the-side", "a-box-smaller-than-a-cell", "a-cell-in-km", "30-levels", "a-thin-lowest-level", "four-levels-for-45"])
 def test_what_wrf_would_refuse_stops_here(node, document, says):
     assert _refusal(node, document) == says
+
+
+def test_the_levels_are_those_that_wrf_can_lay(module):
+    """By a word for word port of ``levels`` in WRF 4.8.1's ``dyn_em/module_initialize_real.F``, in its single precision."""
+    import numpy as np
+
+    single, reaches = np.float32, importlib.import_module(f"{MODULE}.levels").reaches
+
+    def stops(e_vert, ptop=5000, dzmax=1000, dzbot=50, dzstretch_s=1.3, dzstretch_u=1.1):
+        nlev, (ptop, dzmax, dz, s, u) = e_vert - 1, map(single, (ptop, dzmax, dzbot, dzstretch_s, dzstretch_u))
+        ztop = single(287) * single(290) / single(9.81) * np.log(single(1e5) / ptop)
+        zup, isave = {1: dz}, 1
+        for i in range(1, nlev):
+            dz = (u + (s - u) * max((dzmax * single(0.5) - dz) / (dzmax * single(0.5)), single(0))) * dz
+            if (ztop - zup[isave]) / single(nlev - isave) < dz:
+                break
+            isave, zup[i + 1] = i + 1, zup[i] + dz
+            if i == nlev - 1:
+                return True  # "not enough eta levels to reach p_top"
+        return (ztop - zup[isave]) / single(nlev - isave) > single(1.5) * dzmax  # "Upper levels may be too thick"
+
+    words = {"dzstretch_s": "dzstretch_s", "dzstretch_u": "dzstretch_u", "dzbot": "dzbot", "dzmax": "max_dz", "ptop": "p_top_requested"}
+    for own in ({}, {"dzstretch_s": 1.1}, {"dzstretch_s": 1.0, "dzstretch_u": 1.02}, {"dzbot": 20}, {"dzmax": 600}, {"ptop": 1000}):
+        for levels in range(10, 151):
+            assert reaches(levels, {words[name]: value for name, value in own.items()}) != stops(levels, **own), (own, levels)
 
 
 def test_each_setting_that_wrf_or_the_document_would_not_take_is_named(node):
@@ -488,7 +671,8 @@ def test_each_setting_that_wrf_or_the_document_would_not_take_is_named(node):
         "dynamics": {"w_dampng": 1, "w_damping": "yes", "zdamp": [5000, 4000]},
         "physics": {"zdamp": 1, "cu_physics": 2, "bl_mynn_closure": 2.5, "swint_opt": True},
         "domains": {"e_we": 90, "feedback": [1, 1, 1], "num_metgrid_levels": 30},
-        "time_control": {"frames_per_outfile": 1000, "interval_seconds": 21600, "history_interval_m": 30, "history_begin_h": 6, "nocolons": True, "end_minute": 0},
+        "time_control": {"frames_per_outfile": 1000, "interval_seconds": 21600, "history_interval_m": 30, "history_begin_h": 6, "nocolons": True, "end_minute": 0,
+                         "adjust_output_times": False, "auxhist2_interval": "hourly", "auxhist25_interval": 60},
     }
     assert _refusal(node, _with({"name": "a", "from": "root", "namelist": lines})) == [f"a: namelist: {problem}" for problem in (
         "WRF has no setting 'w_dampng' in dynamics. Did you mean w_damping?",
@@ -507,7 +691,20 @@ def test_each_setting_that_wrf_or_the_document_would_not_take_is_named(node):
         "history_begin_h cannot be changed: it says how the output files are written, and the nodes that read them count on a whole file for each hour",
         "nocolons cannot be changed: it says how the output files are written, and the nodes that read them count on a whole file for each hour",
         "end_minute is written by period. Say it there",
+        "adjust_output_times cannot be changed: it says how the output files are written, and the nodes that read them count on a whole file for each hour",
+        'auxhist2_interval takes a whole number, and not "hourly"',
+        "WRF has no setting 'auxhist25_interval' in time_control. Did you mean auxhist5_interval?",
     )]
+
+
+def test_a_further_stream_of_output_is_set_by_wrfs_own_names(node):
+    """Those that WRF's build writes into its registry, and not a person. The README's line has some."""
+    _document_, line = re.findall(r"```json\n(.*?)```", (PACKAGE / "README.md").read_text(encoding="utf-8"), re.DOTALL)
+    settings = _settings(node(_with(json.loads(line)))["files"]["pressures"]["namelist.input"])
+    assert {name: value for name, value in settings.items() if "auxhist" in name or name.startswith("diags.")} == {
+        "diags.p_lev_diags": [1], "diags.num_press_levels": [3], "diags.press_levels": [85000, 50000, 20000], "time_control.io_form_auxhist23": [2],
+        "time_control.auxhist23_interval": [180] * 3, "time_control.frames_per_auxhist23": [1] * 3, "time_control.auxhist23_outname": ["pressures_d<domain>_<date>"]}
+    assert settings["domains.time_step"] == [90]
 
 
 @pytest.mark.parametrize(("change", "says"), [
@@ -553,7 +750,7 @@ def test_the_rules_and_the_module_know_the_same_words(module):
 def test_what_the_node_writes_is_what_wrf_lists_for_itself(node, module):
     """Every setting of both parts of ``namelist.input`` that WRF reads by its registry is in its own list, in that section and of that kind."""
     namelists = importlib.import_module(f"{MODULE}.namelists")
-    assert sum(map(len, namelists.KNOWN.values())) == 1191 and json.loads((PACKAGE / "sources" / MODULE / "settings.json").read_text(encoding="utf-8"))["wrf"] == "4.8.1"
+    assert sum(map(len, namelists.KNOWN.values())) == 2246 and json.loads((PACKAGE / "sources" / MODULE / "settings.json").read_text(encoding="utf-8"))["wrf"] == "4.8.1"
     written = _settings(node(_document())["files"]["root"]["namelist.input"])
     # How many processes write is read by another part of WRF, which has no registry.
     unknown = {name for name in written if name.split(".")[1] not in namelists.KNOWN.get(name.split(".")[0], {})}
@@ -595,7 +792,7 @@ def test_the_example_of_the_readme_runs_from_its_dates_to_the_zip_of_its_runs(no
     from utk_curio.sandbox.util.input_names import call_as_node
 
     readme = (PACKAGE / "README.md").read_text(encoding="utf-8")
-    [document] = re.findall(r"```json\n(.*?)```", readme, re.DOTALL)
+    document = re.findall(r"```json\n(.*?)```", readme, re.DOTALL)[0]
     loads, exports = re.findall(r"```python\n(.*?)```", readme, re.DOTALL)
     got = node(document, call_as_node(textwrap.indent(loads, "    "), {}))
     assert got["runs"]["run"].tolist() == ["root", "wsm6", "mrf", "mrf-bmj", "damped"]
@@ -674,7 +871,7 @@ from pathlib import Path
 here, name = Path.cwd(), Path(sys.argv[0]).stem
 run = json.loads((here / "run.json").read_text())
 start = datetime.strptime(run["start"], "%Y-%m-%dT%H:%MZ")
-domains = range(1, run["domains"] + 1)
+domains = range(1, len(run["domains"]) + 1)
 
 
 def times(every):
@@ -698,9 +895,9 @@ if name == "ungrib":
         (here / "FILE:{{:%Y-%m-%d_%H}}".format(time)).write_text(run["run"])
 if name == "metgrid":
     assert len(list(here.glob("geo_em.d*"))) == len(domains) and len(list(here.glob("FILE:*"))) == len(times(3))
-    for d in domains:
-        for time in times(3):
-            (here / "met_em.d{{:02d}}.{{:%Y-%m-%d_%H:%M:%S}}.nc".format(d, time)).write_text("num_metgrid_levels = 41 ;")
+    left_out = (Path(os.environ["STAND_INS"]) / "metgrid-leaves-one-out").exists()
+    for d, time in [(d, time) for d in domains for time in times(3)][1 if left_out else 0:]:
+        (here / "met_em.d{{:02d}}.{{:%Y-%m-%d_%H:%M:%S}}.nc".format(d, time)).write_text("num_metgrid_levels = 41 ;")
 if name in ("geogrid", "ungrib", "metgrid"):
     print("!  Successful completion of " + name + ".  !")
 settings = (here / "namelist.input").read_text()
@@ -708,9 +905,13 @@ if name == "real":
     assert re.search(r"num_metgrid_levels\\s*= 41,", settings) and (here / "LANDUSE.TBL").exists()
     (here / "rsl.error.0000").write_text("d01 SUCCESS COMPLETE REAL_EM INIT")
 if name == "wrf":
+    (here / "namelist.output").write_text("every setting")
     pattern = re.search(r"history_outname\\s*= '(.*)'", settings).group(1)
+    step, adjusts = int(re.search(r" time_step\\s*= (\\d+)", settings).group(1)), re.search(r" adjust_output_times\\s*= .true.", settings)
     for d in domains:
         for time in times(run["everyHours"])[: None if run["run"] != "short" else -1]:
+            if not adjusts:  # the first step at the hour or after it, whose time the file has for a name
+                time += timedelta(seconds=-(time - start).total_seconds() % step)
             (here / pattern.replace("<domain>", "{{:02d}}".format(d)).replace("<date>", "{{:%Y-%m-%d_%H:%M:%S}}".format(time))).write_text("rain")
     (here / "rsl.error.0000").write_text("d01 2030-01-01 SUCCESS COMPLETE WRF")
 '''
@@ -725,12 +926,11 @@ class _Cluster:
         for name in ("WPS/geogrid.exe", "WPS/ungrib.exe", "WPS/metgrid.exe", "WRF/main/real.exe", "WRF/main/wrf.exe"):
             self._write(name, program, runs=True)
         for name in ("WPS/geogrid/GEOGRID.TBL.ARW", "WPS/metgrid/METGRID.TBL.ARW", "WPS/ungrib/Variable_Tables/Vtable.GFS", "WRF/run/LANDUSE.TBL",
-                     "WRF/run/namelist.input", "land/GEOGRID"):
+                     "WRF/run/namelist.input", "WRF/run/namelist.output", "land/GEOGRID"):
             self._write(name, "a table")
-        self._write("bin/mpirun", '#!/bin/sh\nexec "$1"\n', runs=True)
+        self._write("bin/mpirun", '#!/bin/sh\nif [ "$1" = -np ]; then echo "$2" >> "$STAND_INS/processes"; shift 2; fi\nexec "$1"\n', runs=True)
         self._write("bin/ncdump", '#!/bin/sh\ncat "$2"\n', runs=True)
-        self._write("place/site.json", json.dumps({
-            "wps": str(root / "WPS"), "wrf": str(root / "WRF"), "land": str(root / "land"), "mpirun": [str(root / "bin" / "mpirun")]}))
+        self._write("place/site.json", json.dumps({"wps": str(root / "WPS"), "wrf": str(root / "WRF"), "land": str(root / "land")}))
 
     def _write(self, name: str, text: str, runs: bool = False) -> None:
         path = self.root / name
@@ -749,6 +949,13 @@ class _Cluster:
         for run, texts in files.items():
             for name, text in texts.items():
                 self._write(f"place/runs/storm/{run}/{name}", text)
+
+    def processes(self) -> list[str]:
+        """How many processes the model's programs were started on since the last look."""
+        path = self.root / "processes"
+        said = path.read_text(encoding="utf-8").split() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return said
 
     def folder(self, run: str) -> Path:
         return self.place / "runs" / "storm" / run
@@ -785,8 +992,13 @@ def test_a_run_prepares_its_data_once_and_those_that_come_from_it_take_it(cluste
     assert (code, programs) == (0, ALL), said
     assert "job 45: storm/root, 48 hours from 2022-03-31T00:00Z, Kessler, Kain-Fritsch, MYNN3, MM5, Noah-MP" in said
     assert "levels: the data has 41, and the settings now say so" in said and "the run is whole: 147 files" in said
+    # The model steps by 108 s, which ends on no hour but every third, and each file has the name of its hour.
     made = sorted(path.name for path in cluster.folder("root").glob("root_d*"))
-    assert made[0] == "root_d01_2022-03-31_00:00:00.nc" and made[-1] == "root_d03_2022-04-02_00:00:00.nc" and len(made) == 3 * 49
+    assert made[0] == "root_d01_2022-03-31_00:00:00.nc" and made[1] == "root_d01_2022-03-31_01:00:00.nc"
+    assert made[-1] == "root_d03_2022-04-02_00:00:00.nc" and len(made) == 3 * 49
+    assert cluster.processes() == ["8", "8"] and "processes:" not in said
+    # What WRF writes stays in the run's folder, and its own folder as it was.
+    assert (cluster.folder("root") / "LANDUSE.TBL").is_symlink() and (cluster.root / "WRF/run/namelist.output").read_text(encoding="utf-8") == "a table"
 
     # Other schemes: the model alone. And so two steps down the line, from a run that took its own data.
     for run in ("mrf", "mrf-bmj"):
@@ -800,22 +1012,73 @@ def test_a_run_prepares_its_data_once_and_those_that_come_from_it_take_it(cluste
     assert code == 1 and "the model left out 3 of its 147 files, the first short_d01_2022-04-02_00:00:00.nc" in said
 
 
-def test_a_second_start_writes_into_no_other_runs_files(cluster):
+def test_a_second_start_runs_the_model_alone_and_writes_into_no_other_runs_files(cluster):
     cluster.start("root")
     cluster.start("wsm6")
-    # Its settings changed by hand, so that it prepares its own land where a link to root's was.
+    code, programs, said = cluster.start("wsm6")
+    assert (code, programs) == (0, ["real", "wrf"]) and "ready from before: geogrid, ungrib, metgrid." in said and "taken from" not in said, said
+    # Its settings changed by hand, so that it prepares its own land where root's was.
     settings = cluster.folder("wsm6") / "namelist.wps"
     settings.write_text(re.sub(r"(i_parent_start\s*= 1, )16", r"\g<1>17", settings.read_text(encoding="utf-8")), encoding="utf-8")
     code, programs, said = cluster.start("wsm6")
-    assert (code, programs) == (0, ["geogrid", "metgrid", "real", "wrf"]), said
-    lands = {run: (cluster.folder(run) / "geo_em.d01.nc") for run in ("root", "wsm6")}
-    assert {run: path.read_text(encoding="utf-8") for run, path in lands.items()} == {"root": "root", "wsm6": "wsm6"}
-    assert not lands["wsm6"].is_symlink()
+    assert (code, programs) == (0, ["geogrid", "metgrid", "real", "wrf"]) and "ready from before: ungrib." in said, said
+    assert [(cluster.folder(run) / "geo_em.d01.nc").read_text(encoding="utf-8") for run in ("root", "wsm6")] == ["root", "wsm6"]
+
+
+def test_a_run_takes_no_data_of_other_settings_and_none_that_is_gone(cluster, node):
+    """The record beside the data says what it was made for. The settings of a run can be newer than its data."""
+    def same_land(run, other):
+        return os.path.samefile(cluster.folder(run) / "geo_em.d01.nc", cluster.folder(other) / "geo_em.d01.nc")
+
+    cluster.start("root")
+    cluster.start("mrf")
+    assert same_land("mrf", "root")
+    # The ensemble again in the same folders, with other boxes, and a run of it before the one it comes from.
+    moved = _with({"name": "late", "from": "root"})
+    moved["domains"]["boxes"] = [[west + 1, south, east + 1, north] for west, south, east, north in moved["domains"]["boxes"]]
+    cluster.take(node(moved)["files"])
+    code, programs, said = cluster.start("wsm6")
+    assert (code, programs) == (0, ["geogrid", "metgrid", "real", "wrf"]) and "taken from root: ungrib\n" in said, said
+    # Root makes its new land, beside the old one that mrf took, and the next run takes the new.
+    assert cluster.start("root")[:2] == (0, ["geogrid", "metgrid", "real", "wrf"]) and not same_land("mrf", "root")
+    assert cluster.start("bmj")[:2] == (0, ["real", "wrf"]) and same_land("bmj", "root")
+
+    # Root's data is deleted, to make room: a run that comes later makes its own, and one that took it has it still.
+    for file in [file for name in ("geo_em.d*", "FILE:*", "met_em.d*") for file in cluster.folder("root").glob(name)]:
+        file.unlink()
+    code, programs, said = cluster.start("late")
+    assert (code, programs) == (0, ALL) and "taken from root: nothing, since its data is another or not prepared yet" in said, said
+    assert cluster.start("bmj")[:2] == (0, ["real", "wrf"])
+
+
+def test_a_program_that_says_it_ended_well_has_to_leave_every_file(cluster):
+    (cluster.root / "metgrid-leaves-one-out").touch()
+    code, programs, said = cluster.start("root")
+    assert (code, programs) == (1, ALL[:3]) and "metgrid left out 1 of its 51 files, the first met_em.d01.2022-03-31_00:00:00.nc" in said, said
+    # The next start runs it again, and not what came before it.
+    (cluster.root / "metgrid-leaves-one-out").unlink()
+    assert cluster.start("root")[:2] == (0, ALL[2:])
+
+
+def test_small_domains_run_on_fewer_processes(cluster, node):
+    """A box of 30 by 27 cells holds no mesh of 2 by 4 with 10 points each, which WRF asks for."""
+    west, south, east, north = _left("three nested, 18 km")[0]
+    small = [west + 3, south + 3, west + 3 + 30 * 0.175, south + 3 + 27 * 0.162]
+    got = node(_document(domains={"cellSize": 18000, "boxes": [small]}, runs=[{"name": "small"}]))
+    assert json.loads(got["files"]["small"]["run.json"])["domains"] == [[31, 28]]
+    cluster.take(got["files"])
+    code, programs, said = cluster.start("small")
+    assert (code, programs) == (0, ALL) and "processes: 4 of the job's 8, as WRF gives each one 10 points of every domain at least, both ways" in said, said
+    assert cluster.processes() == ["4", "4"]
+    # A queue that does not say how many there are starts them by its own means.
+    assert cluster.start("small", PBS_JOBID="7.server")[:2] == (0, ["real", "wrf"]) and cluster.processes() == []
 
 
 def test_a_run_whose_parent_has_not_begun_waits_for_nobody(cluster):
     code, programs, said = cluster.start("bmj")
     assert (code, programs) == (0, ALL) and "taken from root: nothing, since its data is another or not prepared yet" in said
+    shutil.rmtree(cluster.folder("root"))
+    assert cluster.start("wsm6")[:2] == (0, ALL)
 
 
 def test_a_start_between_two_forecasts_reads_the_one_that_began_before(cluster, node):

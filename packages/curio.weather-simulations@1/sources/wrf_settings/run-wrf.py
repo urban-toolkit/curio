@@ -20,12 +20,13 @@ folder, PLACE/runs/ENSEMBLE/RUN, which holds run.json, namelist.wps and namelist
     bsub < run_wrf.py                      LSF, which may leave those lines unread without the <
     qsub -S /usr/bin/python3 run_wrf.py    Grid Engine, which starts a script in a shell otherwise
 
-What the run it comes from has prepared already is not prepared again. What differs from one cluster to another stands
-in PLACE/site.json. Here are its lines with what each is when it is left out:
+What this run, or the one it comes from, has prepared already is not prepared again: prepared.json in a run's folder
+says what lies ready there, and for which settings. What differs from one cluster to another stands in PLACE/site.json.
+Here are its lines with what each is when it is left out:
 
     {"wrf": "/opt/WRF", "wps": "/opt/WPS", "land": "PLACE/land/WPS_GEOG",
      "boundaryData": {"GFS": "PLACE/gfs/%Y%m%d/gfs.t%Hz.pgrb2.0p25.f{hour:03d}"},
-     "mpirun": ["mpirun", "-np", "8"]}
+     "mpirun": ["mpirun", "-np", "{processes}"]}
 
 It needs Python 3.6 and nothing beside it.
 """
@@ -34,6 +35,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import string
 import subprocess
 import sys
@@ -43,12 +45,11 @@ from pathlib import Path
 
 # Where each kind of queue says the number of the job and how many processes it has: Slurm, PBS, LSF, Grid Engine.
 QUEUES = (("SLURM_JOB_ID", "SLURM_NTASKS"), ("PBS_JOBID", "PBS_NP"), ("LSB_JOBID", "LSB_DJOB_NUMPROC"), ("JOB_ID", "NSLOTS"))
-# The programs of the preparation, in order, and what each leaves, which a run that comes from this one can take.
-LEAVES = {name: [files, name + ".log", name + ".out"]
-          for name, files in (("geogrid", "geo_em.d*"), ("ungrib", "FILE:*"), ("metgrid", "met_em.d*"))}
 PREPARED = "Successful completion of"
+RECORD = "prepared.json"
 EVERY = 3  # hours from one time of the boundary data to the next
 BEGINS = 6  # hours from one forecast of GFS to the next
+POINTS = 10  # the fewest points of a domain, each way, that WRF gives a process
 
 
 def say(text):
@@ -94,50 +95,65 @@ def program(name, command, log, done):
 # --- What is left to do ---------------------------------------------------------------
 
 
-def settings_of(folder):
-    """What decides which steps two runs share: the domains, and the dates with the source of the boundary data, which no
-    settings file names."""
-    run = json.loads((folder / "run.json").read_text())
-    land = re.search(r"&geogrid\b.*?\n/", (folder / "namelist.wps").read_text(), re.S).group()
-    return {"land": [run["domains"], land], "weather": [run["start"], run["end"], run["boundaryData"]]}
-
-
-def steps_left(run, parent, ready):
-    """The programs that *run* still has to run, and those whose output it takes from *parent*, the run it comes from.
-    Both are given by their ``settings_of``, a first run with None for a parent. *ready* are the programs that came to
-    their end there."""
-    land = parent is not None and run["land"] == parent["land"]
-    weather = parent is not None and run["weather"] == parent["weather"]
-    same = {"geogrid": land, "ungrib": weather, "metgrid": land and weather}
-    takes = [name for name in LEAVES if same[name] and name in ready]
-    return [] if "metgrid" in takes else [name for name in LEAVES if name not in takes], takes
-
-
-def finished(folder):
-    """The programs of the preparation that came to their end in *folder*, or whose output it took from a run where they did."""
-    return [name for name in LEAVES if any(PREPARED in text_of(folder / (name + ending)) for ending in (".log", ".out"))]
-
-
-def taken_from(here, run):
-    """The programs left to run, once what the run this one comes from has prepared alike is linked here."""
-    parent = here.parent / run["from"] if run["from"] else None
-    if parent is None or not (parent / "run.json").exists():
-        return list(LEAVES)
-    left, takes = steps_left(settings_of(here), settings_of(parent), finished(parent))
-    for name in takes:
-        for file in sorted(file for pattern in LEAVES[name] for file in parent.glob(pattern)):
-            link(file, here / file.name)
-    say("taken from {}: {}".format(run["from"], ", ".join(takes) or "nothing, since its data is another or not prepared yet"))
-    return left
-
-
-# --- The preparation ------------------------------------------------------------------
-
-
 def times(run, every):
     """The run's first hour in GMT, and every *every* hours from it to its end."""
     start = datetime.strptime(run["start"], "%Y-%m-%dT%H:%MZ")
     return [start + timedelta(hours=hour) for hour in range(0, run["hours"] + 1, every)]
+
+
+def files_of(run):
+    """The files that each program of the preparation leaves for a run, the programs in order."""
+    domains, hours = range(1, len(run["domains"]) + 1), times(run, EVERY)
+    return {
+        "geogrid": ["geo_em.d{:02d}.nc".format(domain) for domain in domains],
+        "ungrib": ["FILE:{:%Y-%m-%d_%H}".format(hour) for hour in hours],
+        "metgrid": ["met_em.d{:02d}.{:%Y-%m-%d_%H:%M:%S}.nc".format(domain, hour) for domain in domains for hour in hours],
+    }
+
+
+def asks_of(folder, run):
+    """What a run asks of each program: the domains, with the lines that place them on the land, and the dates with the
+    source of the boundary data, which no settings file names."""
+    land = [run["domains"], re.search(r"&geogrid\b.*?\n/", (folder / "namelist.wps").read_text(), re.S).group()]
+    weather = [run["start"], run["end"], run["boundaryData"]]
+    return {"geogrid": land, "ungrib": weather, "metgrid": land + weather}
+
+
+def ready(folder, asks, files):
+    """The programs whose files all lie ready in a run's folder, made for just what is asked."""
+    made = json.loads(text_of(folder / RECORD) or "{}")
+    return [name for name in files if made.get(name) == asks[name] and all((folder / file).exists() for file in files[name])]
+
+
+def write_down(folder, asks, have):
+    """Say in a run's folder what lies ready there, in one move, as another run may be reading it."""
+    new = folder / (RECORD + ".new")
+    new.write_text(json.dumps({name: asks[name] for name in have}, indent=1))
+    new.replace(folder / RECORD)
+
+
+def steps_left(have):
+    """The programs that a run still has to run."""
+    return [] if "metgrid" in have else [name for name in ("geogrid", "ungrib", "metgrid") if name not in have]
+
+
+def take(parent, here, asks, files, names):
+    """Take what lies ready of the programs *names* with the run that this one comes from, and say of which. A file gets a
+    second name here, by which it stays when the other run makes its own anew, or is copied from another disk."""
+    takes = [name for name in ready(parent, asks, files) if name in names]
+    try:
+        for file in [file for name in takes for file in files[name]]:
+            remove(here / file)
+            try:
+                os.link(str(parent / file), str(here / file))
+            except OSError:
+                shutil.copy(str(parent / file), str(here / file))
+    except OSError:
+        return []
+    return [name for name in ready(parent, asks, files) if name in takes]  # without what it began to make anew meanwhile
+
+
+# --- The preparation ------------------------------------------------------------------
 
 
 def boundary_files(pattern, run):
@@ -148,34 +164,48 @@ def boundary_files(pattern, run):
     return [Path(began.strftime(pattern).format(hour=first + hour)) for hour in range(0, run["hours"] + 1, EVERY)]
 
 
-def prepare(here, run, site, steps):
-    wps = Path(site["wps"])
+def link_boundary_data(here, run, site):
+    if run["boundaryData"] != "GFS":
+        stop("this script prepares boundary data of GFS alone, and the run asks for {}".format(run["boundaryData"]))
+    files = boundary_files(site["boundaryData"]["GFS"], run)
+    missing = [file for file in files if not file.exists()]
+    if missing:
+        stop("{} of the {} files of boundary data are not there, the first {}. Bring them, then hand the run over again".format(
+            len(missing), len(files), missing[0]))
+    for old in list(here.glob("GRIBFILE.*")):
+        old.unlink()
+    for file, ending in zip(files, itertools.product(string.ascii_uppercase, repeat=3)):
+        link(file, here / ("GRIBFILE." + "".join(ending)))
+
+
+def prepare(here, run, site):
+    """Bring the land and the weather into the run's folder: what lies ready stays or is taken, and the rest is made."""
+    wps, asks, files = Path(site["wps"]), asks_of(here, run), files_of(run)
+    have = ready(here, asks, files)
+    if have:
+        say("ready from before: {}. Delete {} to have it all made anew".format(", ".join(have), RECORD))
+    if run["from"] and steps_left(have):
+        takes = take(here.parent / run["from"], here, asks, files, steps_left(have))
+        say("taken from {}: {}".format(run["from"], ", ".join(takes) or "nothing, since its data is another or not prepared yet"))
+        have += takes
+    write_down(here, asks, have)
+    steps = steps_left(have)
     if "ungrib" in steps:
-        if run["boundaryData"] != "GFS":
-            stop("this script prepares boundary data of GFS alone, and the run asks for {}".format(run["boundaryData"]))
-        files = boundary_files(site["boundaryData"]["GFS"], run)
-        missing = [file for file in files if not file.exists()]
-        if missing:
-            stop("{} of the {} files of boundary data are not there, the first {}. Bring them, then hand the run over again".format(
-                len(missing), len(files), missing[0]))
-        for old in list(here.glob("GRIBFILE.*")):
-            old.unlink()
-        for file, ending in zip(files, itertools.product(string.ascii_uppercase, repeat=3)):
-            link(file, here / ("GRIBFILE." + "".join(ending)))
+        link_boundary_data(here, run, site)
         link(wps / "ungrib/Variable_Tables/Vtable.GFS", here / "Vtable")
     link(Path(site["land"]), here / "WPS_GEOG")
     link(wps / "geogrid/GEOGRID.TBL.ARW", here / "geogrid/GEOGRID.TBL")
     link(wps / "metgrid/METGRID.TBL.ARW", here / "metgrid/METGRID.TBL")
     for name in steps:
-        for old in [file for pattern in LEAVES[name] for file in here.glob(pattern)]:
-            old.unlink()  # a link among them leads to another run's file, which the program would write into
+        for file in files[name]:
+            remove(here / file)  # it can be another run's too, and the program would write into it
         program(name, [wps / (name + ".exe")], name + ".log", PREPARED)
-
-
-def prepared_files(here, run):
-    """The prepared data of a run: a file for each domain and each time of the boundary data."""
-    return [here / "met_em.d{:02d}.{:%Y-%m-%d_%H:%M:%S}.nc".format(domain, hour)
-            for domain in range(1, run["domains"] + 1) for hour in times(run, EVERY)]
+        missing = [file for file in files[name] if not (here / file).exists()]
+        if missing:
+            stop("{} left out {} of its {} files, the first {}".format(name, len(missing), len(files[name]), missing[0]))
+        have.append(name)
+        write_down(here, asks, have)
+    return here / files["metgrid"][0]
 
 
 def correct_levels(file, settings):
@@ -200,7 +230,36 @@ def correct_levels(file, settings):
 def output_files(here, run):
     """The files the model leaves: one for each domain and each hour it writes."""
     return [here / "{}_d{:02d}_{:%Y-%m-%d_%H:%M:%S}.nc".format(run["run"], domain, hour)
-            for domain in range(1, run["domains"] + 1) for hour in times(run, run["everyHours"])]
+            for domain in range(1, len(run["domains"]) + 1) for hour in times(run, run["everyHours"])]
+
+
+def mesh(processes):
+    """How WRF lays processes over a domain, west to east and south to north: as near to a square as their number goes."""
+    sides = [(east, processes // east) for east in range(1, processes + 1) if processes % east == 0]
+    return min(sides, key=lambda side: abs(side[0] - side[1]))
+
+
+def most_processes(run, tasks):
+    """The most of a job's processes that WRF takes for the run's domains."""
+    for processes in range(tasks, 1, -1):
+        east, north = mesh(processes)
+        if all(e_we // east >= POINTS and e_sn // north >= POINTS for e_we, e_sn in run["domains"]):
+            return processes
+    return 1
+
+
+def command_of(mpirun, run, tasks, settings):
+    """The command that starts a program of the model, with the number of its processes where the site says {processes}."""
+    if not any("{processes}" in word for word in mpirun):
+        return mpirun
+    if tasks is None:
+        stop("The queue does not say how many processes the job has: write a number for {processes} in site.json's mpirun")
+    own = re.search(r"^\s*nproc_[xy]\s*=", settings, re.M)  # the run's settings lay them in a way of their own
+    processes = tasks if own else most_processes(run, tasks)
+    if processes < tasks:
+        say("processes: {} of the job's {}, as WRF gives each one {} points of every domain at least, both ways".format(
+            processes, tasks, POINTS))
+    return [word.replace("{processes}", str(processes)) for word in mpirun]
 
 
 def model(here, wrf, mpirun, name, done):
@@ -222,7 +281,7 @@ def main():
     run, place = json.loads((here / "run.json").read_text()), here.parents[2]
     site = {"wrf": "/opt/WRF", "wps": "/opt/WPS", "land": str(place / "land/WPS_GEOG"),
             "boundaryData": {"GFS": str(place / "gfs/%Y%m%d/gfs.t%Hz.pgrb2.0p25.f{hour:03d}")},
-            "mpirun": ["mpirun"] + (["-np", tasks] if tasks else [])}
+            "mpirun": ["mpirun"] + (["-np", "{processes}"] if tasks else [])}
     if (place / "site.json").exists():
         site.update(json.loads((place / "site.json").read_text()))
     say("job {}: {}/{}, {} hours from {}, {}".format(job, here.parent.name, run["run"], run["hours"], run["start"],
@@ -233,18 +292,14 @@ def main():
     except (OSError, ValueError):
         say("the stack keeps its limit")
 
-    prepare(here, run, site, taken_from(here, run))
-    missing = [file.name for file in prepared_files(here, run) if not file.exists()]
-    if missing:
-        stop("the preparation left out {} files, the first {}".format(len(missing), missing[0]))
-    correct_levels(prepared_files(here, run)[0], here / "namelist.input")
-
-    wrf = Path(site["wrf"])
-    for file in (wrf / "run").iterdir():  # the tables of the model
-        if file.name != "namelist.input" and file.suffix != ".exe" and not file.name.startswith(("met_em", "wrf", "rsl")):
+    wrf, settings = Path(site["wrf"]), here / "namelist.input"
+    mpirun = command_of(site["mpirun"], run, int(tasks) if tasks else None, settings.read_text())
+    correct_levels(prepare(here, run, site), settings)
+    for file in (wrf / "run").iterdir():  # the tables of the model, and nothing that a run there has left
+        if file.suffix != ".exe" and not file.name.startswith(("namelist", "met_em", "wrf", "rsl")):
             link(file, here / file.name)
-    model(here, wrf, site["mpirun"], "real", "SUCCESS COMPLETE REAL_EM INIT")
-    model(here, wrf, site["mpirun"], "wrf", "SUCCESS COMPLETE WRF")
+    model(here, wrf, mpirun, "real", "SUCCESS COMPLETE REAL_EM INIT")
+    model(here, wrf, mpirun, "wrf", "SUCCESS COMPLETE WRF")
 
     files = output_files(here, run)
     missing = [file.name for file in files if not file.exists()]

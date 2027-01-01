@@ -47,11 +47,11 @@ MRF and changes the cumulus scheme too. A run follows the one it comes from: whe
 | Word | What it says | In a line too |
 |---|---|---|
 | `period` | `start`, with its clock's distance from GMT, such as `2030-01-31T00:00Z`, and `hours` or `end`. A run begins at 00, 03, 06 ... GMT and lasts a multiple of 3 hours, as the boundary data comes every 3 hours | Yes. A later `start` keeps the end when the dates give one, and the length when they give `hours` |
-| `domains` | `boxes`, one to three, each inside the one before and three times finer: west, south, east, north, in degrees. `cellSize`, the cell of the first, in m. `levels`, 45 without it | `levels` alone. The runs of a document share their boxes, so that they can be compared cell by cell |
+| `domains` | `boxes`, one to three, each inside the one before and three times finer: west, south, east, north, in degrees. `cellSize`, the cell of the first, in m. `levels`, 45 without it, and 44 or more | `levels` alone. The runs of a document share their boxes, so that they can be compared cell by cell |
 | `boundaryData` | `GFS` or `ECMWF`, the global forecast that a run begins from and that holds it at the edges of the first box | Yes |
 | `physics` | One scheme of each kind, by its name | Yes, each kind apart |
 | `output` | `everyHours`, the hours from one file of output to the next: 1 without it | Yes |
-| `namelist` | Any other of WRF's 1,191 settings, by its own section and name: a value, or a list with one for each domain | Yes, setting by setting |
+| `namelist` | Any other of WRF's 2,246 settings, by its own section and name: a value, or a list with one for each domain | Yes, setting by setting |
 | `description` | A few words for people | Yes |
 
 The node's editor suggests what can follow, with each scheme's full name, and
@@ -86,6 +86,39 @@ gives a run a menu, on a dashboard too.
 
 WRF runs `MYJ` with the surface layer `Janjic` alone, `YSU` and `MRF` with `MM5`
 or `MM5 Old`, and `MYNN3` and `BouLac` with any of the three.
+
+### The other settings
+
+`namelist` reaches every setting that WRF has a name for, those of its further
+streams of output among them. This run takes shorter steps, and writes the air at
+three pressures too, every 3 hours:
+
+```json
+{
+  "name": "pressures",
+  "from": "root",
+  "namelist": {
+    "domains": { "time_step": 90 },
+    "diags": { "p_lev_diags": 1, "num_press_levels": 3, "press_levels": [85000, 50000, 20000] },
+    "time_control": {
+      "io_form_auxhist23": 2,
+      "auxhist23_interval": 180,
+      "frames_per_auxhist23": 1,
+      "auxhist23_outname": "pressures_d<domain>_<date>"
+    }
+  }
+}
+```
+
+- **The step of the model** is the longest that WRF takes, 6 seconds for each km of
+  the first box's cell, in whole seconds. A run that becomes unstable takes a
+  shorter `time_step`.
+- **The levels** are laid by WRF from the ground to 5,000 Pa, each thicker than the
+  one below. Fewer than 44 need settings of their own in `domains`: `eta_levels`,
+  with a number for each level from 1 down to 0, or a larger `dzstretch_s`.
+- **What goes together** is for a person to know, such as the pressures and the
+  stream that writes them: the node checks the name of a setting and its kind of
+  value, and no more.
 
 ## The dates and the boxes from other nodes
 
@@ -126,8 +159,9 @@ Three things, each under its name:
   View shows it.
 - **`domains`**, a layer with the outline of each domain where the model puts it:
   `domain`, `parent`, `resolution` in m, `cells_east`, `cells_north`,
-  `i_parent_start`, `j_parent_start`, `west`, `south`, `east` and `north`. An
-  Autark map draws it over the boxes.
+  `i_parent_start`, `j_parent_start`, `west`, `south`, `east` and `north`. A domain
+  is whole cells, so its sides lie up to half a cell from those of its box, a cell of
+  the domain around it. An Autark map draws it over the boxes.
 - **`files`**, for each run its texts by name: `namelist.wps` and `namelist.input`,
   WRF's two settings files, `run.json`, the run in a few words, and `run_wrf.py`, its
   script.
@@ -137,22 +171,25 @@ The next node reads the table as `[!! input_0:runs !!]` and the layer as
 
 ## What it refuses
 
-What WRF would stop at on the cluster stops the node, which says every reason at
-once:
+The node stops at what no run can be made of, and at what would stop WRF on the
+cluster, and says every reason at once:
 
 - a run that comes from one that is not there, or from itself, and two runs of one
   name;
 - schemes that WRF does not run together, such as `MYJ` with `MM5`;
 - a box that leaves the one around it or comes within two of its cells, and one of
-  fewer than 10 cells each way;
-- dates that are no time of the boundary data;
+  fewer than 10 cells each way, or of more than 5,000, as of a cell given in km;
+- levels that end below the top of the air, or are too thick;
+- dates that are no time of the boundary data, and a run that is longer than its
+  forecast, which ends after 384 hours;
 - a setting that WRF does not have, or one of the wrong kind, and one that another
   word of the document writes, such as `cu_physics`.
 
-These settings stay as they are: `frames_per_outfile`, `history_outname`,
-`io_form_history`, `nocolons` and those that begin with `history_begin` and
-`history_end`, by which each hour of output is one file named after its run,
-`interval_seconds`, and `num_metgrid_levels`, which the script reads from the data.
+These settings stay as they are: `frames_per_outfile`, `adjust_output_times`,
+`history_outname`, `io_form_history`, `nocolons` and those that begin with
+`history_begin` and `history_end`, by which each hour of output is one file named
+after its run and the hour, `interval_seconds`, and `num_metgrid_levels`, which the
+script reads from the data.
 
 ## Taking the runs to a cluster
 
@@ -184,12 +221,15 @@ of the script itself, until a person releases it. The script then:
 
 1. takes what the run it comes from has prepared already, when the dates and the
    source of the boundary data, or the domains, are the same. It waits for no other
-   run: what is not there yet, it prepares itself;
+   run: what is not there yet, it prepares itself. `prepared.json` in a run's folder
+   says what lies ready there, and what for. A run that is handed over again keeps
+   it: delete that file to have all of it prepared anew;
 2. prepares the rest with WPS: `geogrid.exe`, `ungrib.exe` and `metgrid.exe`;
 3. runs `real.exe` and `wrf.exe`, and checks that every hour has its file, such as
    `root_d01_2030-01-31_00:00:00.nc`.
 
-It stops with the last lines of a program that fails.
+It stops with the last lines of a program that fails. What a run has taken stays in
+its folder when the other run's is deleted.
 
 - **Boundary data.** It prepares GFS alone, from the files a person brought,
   under NOAA's names: `gfs.t00z.pgrb2.0p25.f000` and one for every 3 hours after
@@ -203,8 +243,12 @@ It stops with the last lines of a program that fails.
   | `"wps"`, the folder of WPS | `/opt/WPS` |
   | `"land"`, the land data of WPS | `<place>/land/WPS_GEOG` |
   | `"boundaryData"`, the files of each source | `{"GFS": "<place>/gfs/%Y%m%d/gfs.t%Hz.pgrb2.0p25.f{hour:03d}"}` |
-  | `"mpirun"`, the command that starts a program on several processes, as a list | `["mpirun", "-np", "<the job's processes>"]` |
+  | `"mpirun"`, the command that starts a program on several processes, as a list | `["mpirun", "-np", "{processes}"]` |
 
+- **The processes.** WRF gives each process at least 10 points of every domain, both
+  ways, and stops when there are too many. The script puts the most that fit, of
+  those the job has, in the place of `{processes}`, and says so. A command without
+  that word, or a run that sets `nproc_x` or `nproc_y`, is left as it is.
 - **The queue.** Its first lines ask Slurm for 8 processes and 24 hours. Options of
   the command go before them: `sbatch --ntasks=32 run_wrf.py`. Three more queues
   find the lines that hold the job there: PBS with `qsub run_wrf.py`, LSF with

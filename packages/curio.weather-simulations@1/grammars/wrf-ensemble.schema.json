@@ -28,7 +28,7 @@
         },
         "cellSize": {
           "type": "number",
-          "exclusiveMinimum": 0,
+          "minimum": 10,
           "description": "The cell of the first box, in m",
           "$comment": "A layer of boxes can bring it, in a column resolution"
         },
@@ -117,7 +117,8 @@
       "minimum": 10,
       "maximum": 150,
       "default": 45,
-      "description": "Levels of air, from the ground up"
+      "description": "Levels of air, from the ground up: 44 or more",
+      "$comment": "WRF lays fewer with settings of their own in namelist.domains: eta_levels, or a larger dzstretch_s"
     },
     "boundaryData": {
       "enum": ["GFS", "ECMWF"],
@@ -201,7 +202,7 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Other settings of WRF, by section and name",
-      "$comment": "For all that the document has no word of its own for. Each section holds settings by WRF's own names: a value, or a list with one for each domain",
+      "$comment": "For all that the document has no word of its own for. Each section holds settings by WRF's own names: a value, or a list with one for each domain. The node checks each name and its kind of value, and not whether settings go together",
       "properties": {
         "physics": { "type": "object", "description": "Options of the schemes, radiation, the surface" },
         "dynamics": { "type": "object", "description": "Advection, diffusion, damping" },

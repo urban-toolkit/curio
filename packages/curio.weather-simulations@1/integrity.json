@@ -1,15 +1,16 @@
 {
   "sha256": {
-    "README.md": "a045dbf64fcfd73550d768b46d5cff88af4e326be810155db543985337558748",
-    "grammars/wrf-ensemble.schema.json": "c7a7c7300f01e87c4cdb62caf031835106b53751e47c94341a4b1d33ead722f2",
+    "README.md": "d2a62399dceee85243dce154c353fb7bdfe0fd69d1767768dc70366c255dd551",
+    "grammars/wrf-ensemble.schema.json": "997269eb22490a944ecdcc74c102d3f14752b512a24951c77949646050427049",
     "manifest.json": "cb77d97ca109089686399d812e277bea30f870ccf53ca702b24102369cdc8392",
     "sources/wrf-settings.json": "f84905c0828de99035190b7c86c09d39d00afe20cfecbf0f8f38111e878f0f19",
-    "sources/wrf_settings/SOURCE.json": "7171c1fff7ee1cd40a185b70b1b0c919389867383cc349a7ecd33014c69aabcf",
+    "sources/wrf_settings/SOURCE.json": "add2a3dbec2dc4e6cae02bb36040d982785b10d717be17ee88809f46ea619fb1",
     "sources/wrf_settings/__init__.py": "d22086cd09038b9aeea54622575060209667516752bc0cc0ae387ed9d3d01be7",
-    "sources/wrf_settings/domains.py": "5aa9127dd4ab3424637a86b7780f0aae0e6b369abc07e74bf36e3baa476ebb0a",
-    "sources/wrf_settings/ensemble.py": "f1bd221fca4a0b17b3fcae31373b7dfef84a83d32a6c9718af334fd8fcbdc13b",
-    "sources/wrf_settings/namelists.py": "1d400e8383697aab4ad610bd6a781f01d8042de26bc1800c5a1ad0576660e250",
-    "sources/wrf_settings/run-wrf.py": "8dc462f41a53aee1ad40c0ee25e8d946f3747ede4d6c2031758ac8af5b834356",
-    "sources/wrf_settings/settings.json": "d5be6c4f9f95881c9347f44f685048cfc4f94b1d6a55de5fd9049a95ba1bc420"
+    "sources/wrf_settings/domains.py": "556b9c81aa85035372191e53f85517d56b374947f7258b4927279e5dcc8d2dac",
+    "sources/wrf_settings/ensemble.py": "a3516efefe9398b16ad837ee430070c742f77e5a8ee2a5160b1f160f0c5f4367",
+    "sources/wrf_settings/levels.py": "5417a63f0769463ff1bb3fd3361146db93925ffcf9891686e602ca8cf9da742c",
+    "sources/wrf_settings/namelists.py": "9722197d334f7a8934373d7542743c36c781fef9fda57a160028931615516409",
+    "sources/wrf_settings/run-wrf.py": "d1a73c2a526e89bbade02f45741692bfb81e02830ea81b65d43054c552e42af9",
+    "sources/wrf_settings/settings.json": "c6e93d3935d131a3ae77f1c256eea258f9cfcff5c84a1db4bec42c9ef9bb3e85"
   }
 }
