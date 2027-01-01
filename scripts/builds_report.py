@@ -242,7 +242,8 @@ def _html_table(headings: list[str], rows: list[list[str]], *, links: bool = Fal
 
 
 def _ended_html(record: dict) -> list[str]:
-    """What kept a build from working, or from being judged, each with its error whole."""
+    """What kept a build from working, or from being judged, each with its
+    error whole, and the views that are right to draw nothing."""
     escape, parts = html.escape, []
     for said in filter(None, (record.get("error"), record.get("fault"))):
         parts.append(f'<p class="bad">It could not be judged: {escape(str(said))}</p>')
@@ -250,6 +251,10 @@ def _ended_html(record: dict) -> list[str]:
         error = str(problem.get("error") or "")
         whole = f"<pre>{escape(error[-ERROR_CHARS:])}</pre>" if "\n" in error or len(error) > 200 else escape(error)
         parts.append(f'<p><b>{escape(problem["part"])}</b>, {escape(problem.get("name") or "the dataflow")}: {whole}</p>')
+    for node in record.get("nodes") or []:
+        if (node.get("page") or {}).get("meant"):
+            parts.append(f'<p class="muted">{escape(node["name"])} draws nothing, as it is meant to: '
+                         f'{escape(str(node["page"].get("error") or ""))}</p>')
     for line in record.get("pageSaid") or [] if record.get("works") is not True else []:
         parts.append(f'<p class="muted">The page\'s console: {escape(str(line)[:400])}</p>')
     return parts

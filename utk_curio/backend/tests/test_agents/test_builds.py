@@ -18,6 +18,7 @@ from utk_curio.backend.app.agents.evaluation import builds, live
 from utk_curio.backend.app.agents.evaluation.canonical import TemplateFacts
 from utk_curio.backend.app.agents.evaluation.fixtures import fixture_paths, load_fixture
 from utk_curio.backend.app.agents.evaluation.report import RunReport
+from utk_curio.backend.tests._support import map_canvases
 from utk_curio.tools import agent_eval, skill_eval_tab
 
 LOADER, CODE, CHART, POOL, VIEW = (
@@ -43,8 +44,12 @@ def _step(node_id: str, status: str = "ok", role: str = "run", **more) -> dict:
     return {"nodeId": node_id, "label": node_id.title(), "role": role, "status": status, **more}
 
 
-def _shown(code: str = "success", content: str | None = None, empty: str | None = None) -> dict:
-    return {"shown": True, "output": {"code": code, "content": content}, "empty": empty}
+def _shown(code: str = "success", content: str | None = None, empty: str | None = None, kind: str | None = None) -> dict:
+    return {"shown": True, "output": {"code": code, "content": content, "kind": kind}, "empty": empty}
+
+
+#: A view that ran and had nothing to draw, as its page says it.
+NOTHING = _shown("error", "rendered nothing: no geometry", "No geometry to draw", kind="empty-render:nothing-drawn")
 
 
 WHOLE = _spec(_node("load", LOADER), _node("code", CODE), _node("chart", CHART), _node("view", VIEW, ""))
@@ -52,8 +57,8 @@ STEPS = [_step("load"), _step("code"), _step("chart", "forwarded", "forward"), _
 DRAWN = {node: _shown() for node in ("load", "code", "chart", "view")}
 
 
-def _problems(spec=WHOLE, *, steps=STEPS, error=None, shown=DRAWN, example=WHOLE) -> list[tuple]:
-    found = builds.problems(spec, example=example, templates=TEMPLATES, shown=shown,
+def _problems(spec=WHOLE, *, steps=STEPS, error=None, shown=DRAWN, example=WHOLE, meant=()) -> list[tuple]:
+    found = builds.problems(spec, example=example, templates=TEMPLATES, shown=shown, meant=meant,
                             run=None if steps is None else {"id": "r", "steps": steps, "error": error})
     return [(one["part"], one.get("name"), one["error"]) for one in found]
 
@@ -87,6 +92,29 @@ def test_a_view_that_failed_drew_nothing_or_is_not_there_says_so():
     assert _problems(shown={**DRAWN, "chart": _shown("", None)}) == [("drew", "Chart", "it drew nothing")]
     assert _problems(shown={"load": _shown(), "code": _shown(), "view": _shown()}) == [
         ("drew", "Chart", "it is not on the page")]
+
+
+def test_a_view_is_right_to_draw_nothing_only_where_its_fixture_says_so():
+    """Example 13 shows what a map says of a frame with no geometry, which its
+    request asks to see. A view that failed says another thing, and a request
+    that asks for no such view gets none spared."""
+    def meant(shown, *nodes: str, asked: bool) -> set:
+        return builds.meant_to_draw_nothing(WHOLE, templates=TEMPLATES, shown=shown,
+                                            declared={"nodes": list(nodes), "asked": asked, "reason": "on purpose"})
+
+    shown, both = {**DRAWN, "chart": NOTHING}, {**DRAWN, "chart": NOTHING, "view": NOTHING}
+    # The dataflow Curio ships: the views its fixture names, and no other.
+    assert meant(shown, "chart", asked=False) == {"chart"} and meant(both, "chart", asked=True) == {"chart"}
+    # A build of it: as many, where its request asks to see that.
+    assert meant(shown, "another", asked=True) == {"chart"}
+    assert meant(both, "another", asked=True) == meant(shown, "another", asked=False) == set()
+    failed = {**DRAWN, "chart": _shown("error", "Invalid specification")}
+    assert meant(failed, "chart", asked=True) == meant(failed, "another", asked=True) == set()
+    assert meant(None, "chart", asked=True) == set()
+    assert builds.meant_to_draw_nothing(WHOLE, templates=TEMPLATES, shown=shown, declared={}) == set()
+    # Spared, it keeps nothing from working, and the other still does.
+    assert _problems(shown=shown, meant={"chart"}) == []
+    assert _problems(shown=both, meant={"chart"}) == [("drew", "View", "rendered nothing: no geometry")]
 
 
 def test_a_node_the_server_only_passes_through_can_still_fail_on_the_page():
@@ -173,10 +201,12 @@ class Curio(live.HttpClient):
 
 
 class Tab:
-    """A Chrome tab that shows every node of the dataflow it opened as drawn."""
+    """A Chrome tab that shows every node of the dataflow it opened as drawn,
+    but those of *states*, by their ids."""
 
-    def __init__(self, curio: Curio, faults: int = 0, starts: bool = True):
+    def __init__(self, curio: Curio, faults: int = 0, starts: bool = True, states: dict | None = None):
         self.curio, self.faults, self.starts, self.open_now, self.calls = curio, faults, starts, None, []
+        self.states = states or {}
 
     def open(self, project_id, token, nodes, views):
         assert self.open_now is None, "two dataflows were open in the one tab"
@@ -190,7 +220,7 @@ class Tab:
             raise skill_eval_tab.Fault("the tab did not answer in 10 s")
         if self.starts:
             self.curio.start(self.open_now[0])
-        return {node: _shown() for node in self.open_now[1]}
+        return {node: self.states.get(node) or _shown() for node in self.open_now[1]}
 
     def picture(self, path: Path, *, whole: bool = False):
         path.write_bytes(b"png")
@@ -236,6 +266,21 @@ def test_a_capture_loads_runs_and_opens_the_shipped_dataflow_and_asks_no_agent(t
     assert kept["works"] is True and kept["parts"] == {"built": True, "ran": True, "drew": True}
     assert kept["request"] == WIDGET.prompt and len(kept["nodes"]) == len(builds.nodes_of(SHIPPED))
     assert (tmp_path / "widget" / "page.png").is_file()
+
+
+def test_a_shipped_dataflow_whose_views_draw_nothing_on_purpose_works_and_says_which(tmp_path):
+    fixture = FIXTURES["13-vega-lite-geometry-columns"]
+    named = fixture.draws_nothing["nodes"]
+    curio = Curio()
+    [record] = _capture(tmp_path, curio, Tab(curio, states=dict.fromkeys(named, NOTHING)), [fixture]).report.attempts
+    assert (record.works, record.problems) == (True, [])
+    assert {node["node"] for node in record.nodes if node["page"].get("meant")} == set(named)
+    # Those of a fixture that names none keep it from working.
+    fixture, curio = FIXTURES["vega"], Curio()
+    nodes = builds.nodes_of(json.loads(fixture.source_path.read_text(encoding="utf-8")))
+    [chart] = [node["id"] for node in nodes if node["type"].startswith("curio.builtin/vis-vega")]
+    [record] = _capture(tmp_path, curio, Tab(curio, states={chart: NOTHING}), [fixture]).report.attempts
+    assert record.works is False and [one["node"] for one in record.problems] == [chart]
 
 
 def test_the_command_runs_a_capture_without_the_word_a_model_needs(tmp_path, monkeypatch, capsys):
@@ -456,3 +501,34 @@ def test_the_tab_waits_until_its_run_all_has_ended(monkeypatch):
     tab._chrome._page = _Page(going=10**9)
     with pytest.raises(skill_eval_tab.Fault, match="Run all still went after"):
         tab.run_all()
+
+
+class _Map(_Page):
+    """A page with an Autark map, which a screenshot on a GPU leaves blank but
+    while its canvas is painted in."""
+
+    def __init__(self, paints: bool = True):
+        super().__init__(going=0)
+        self.paints, self.painted = paints, False
+
+    def evaluate(self, script):
+        if script == map_canvases.PAINT_MAP_CANVASES_JS and not self.paints:
+            raise RuntimeError("the page went away")
+        if script in (map_canvases.PAINT_MAP_CANVASES_JS, map_canvases.UNPAINT_MAP_CANVASES_JS):
+            self.painted = script == map_canvases.PAINT_MAP_CANVASES_JS
+            return 1
+        return None
+
+    def screenshot(self, path):
+        Path(path).write_text("its map" if self.painted else "a blank map", encoding="utf-8")
+
+
+def test_a_picture_of_the_tab_shows_its_maps(tmp_path):
+    tab, kept = skill_eval_tab.Tab("http://localhost:1", "http://localhost:2"), tmp_path / "page.png"
+    page = tab._chrome._page = _Map()
+    tab.picture(kept, whole=True)
+    assert kept.read_text(encoding="utf-8") == "its map" and not page.painted
+    # One whose maps cannot be painted in is pictured all the same.
+    tab._chrome._page = _Map(paints=False)
+    tab.picture(kept)
+    assert kept.read_text(encoding="utf-8") == "a blank map"

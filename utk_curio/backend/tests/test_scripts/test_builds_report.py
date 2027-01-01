@@ -74,7 +74,9 @@ def test_each_build_has_its_row_and_each_model_its_total(tmp_path):
 
 
 def test_the_page_shows_each_request_its_picture_and_every_error_whole(tmp_path):
-    _build(tmp_path, OPUS, "widget", pageSaid=["a warning of a page that worked"])
+    _build(tmp_path, OPUS, "widget", pageSaid=["a warning of a page that worked"], nodes=[
+        {"name": "Plain <map>", "page": {"error": "rendered nothing: no geometry", "meant": True}},
+        {"name": "Bars", "page": {"error": None}}, {"name": "Never opened"}])
     _build(tmp_path, OPUS, "vega", works=False, pageSaid=["WebGL: <context> lost"],
            problems=[{"part": "ran", "node": "n", "name": "Load violations", "error": TRACE},
                      {"part": "built", "error": "the dataflow has no node"}])
@@ -82,6 +84,8 @@ def test_the_page_shows_each_request_its_picture_and_every_error_whole(tmp_path)
     assert "Draw &lt;widget&gt; for me." in page and page.count('<img src="data:image/jpeg;base64,') == 2
     assert "<b>ran</b>, Load violations: <pre>Traceback" in page and "KeyError: &#x27;&lt;year&gt;&#x27;</pre>" in page
     assert "<b>built</b>, the dataflow: the dataflow has no node" in page
+    assert "Plain &lt;map&gt; draws nothing, as it is meant to: rendered nothing: no geometry" in page
+    assert page.count("as it is meant to") == 1
     assert "WebGL: &lt;context&gt; lost" in page and "a warning of a page that worked" not in page
     assert '<a href="#vega">vega</a>' in page and '<h2 id="vega">vega</h2>' in page
     assert 'href="https://ci.example.test/runs/7"' in page and "CC BY-SA 4.0" in page

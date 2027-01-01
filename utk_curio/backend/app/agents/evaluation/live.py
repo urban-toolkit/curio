@@ -296,7 +296,7 @@ class LiveRun:
         with self._attempted(fixture, attempt) as record:
             project_id = self._create_project(example)
             self._provision(project_id, fixture)
-            self._look(record, project_id, example)
+            self._look(record, project_id, fixture, example)
         return record
 
     def run_fixture(self, fixture, *, example: Mapping, attempt: int = 1) -> AttemptRecord:
@@ -358,7 +358,7 @@ class LiveRun:
             )
             record.score = scored.score
             record.comparison = scored.as_dict()
-            self._look(record, project_id, example, solve_results)
+            self._look(record, project_id, fixture, example, solve_results)
             if timed_out:
                 record.problems.insert(0, {
                     "part": builds.BUILT, "error": f"its agents were stopped after {fixture_budget_s() // 60} minutes"})
@@ -403,7 +403,8 @@ class LiveRun:
         body = {"name": PROJECT_NAME, "spec": spec, "outputs": []}
         return self.client.json("/api/projects", method="POST", payload=body)["id"]
 
-    def _look(self, record: AttemptRecord, project_id: str, example: Mapping, solved: Mapping | None = None) -> None:
+    def _look(self, record: AttemptRecord, project_id: str, fixture, example: Mapping,
+              solved: Mapping | None = None) -> None:
         """Run the whole dataflow on the server, then have :attr:`look` open it
         and press its Run all, and say on *record* how each node ended and what
         keeps it from working (``builds.problems``). *solved* is what the
@@ -420,9 +421,11 @@ class LiveRun:
                 shown, record.fault = None, "the page's Run all started no run"
             run = seen.get("run") or run
         record.looked = self.look is not None and not record.fault
-        record.nodes = builds.states_of(spec, run=run, shown=shown, tries=record.tries)
+        meant = builds.meant_to_draw_nothing(
+            spec, templates=self.templates, shown=shown, declared=fixture.draws_nothing)
+        record.nodes = builds.states_of(spec, run=run, shown=shown, tries=record.tries, meant=meant)
         record.problems = builds.problems(
-            spec, example=example, templates=self.templates, run=run, shown=shown, solved=solved)
+            spec, example=example, templates=self.templates, run=run, shown=shown, solved=solved, meant=meant)
 
     def _run_dataflow(self, project_id: str) -> dict:
         """Run the whole dataflow on the server, every node computed again, and

@@ -3,8 +3,9 @@
 A *build* is the dataflow a model made of one request of
 ``docs/examples/prompts`` on a live Curio (``live.LiveRun``). It **works** when
 every node that runs finished without an error and every chart, map and Simple
-View drew something. Both are read from what Curio says, the steps of a run and
-what each node shows in a browser once the page's Run all ended
+View drew something, except those meant to draw nothing
+(:func:`meant_to_draw_nothing`). Both are read from what Curio says, the steps
+of a run and what each node shows in a browser once the page's Run all ended
 (``utk_curio/tools/skill_eval_tab.py``), never from pixels. The dataflow Curio
 ships for the request says one thing here: whether a build of it should draw at
 all. How close the two are is the score's (``attempt.py``), and no part of this.
@@ -12,8 +13,9 @@ all. How close the two are is the score's (``attempt.py``), and no part of this.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 
+from utk_curio.backend.app.agents.domain.result_shape import empty_render_cause
 from utk_curio.backend.app.agents.evaluation.canonical import TemplateFacts, TemplateIndex
 from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.packages.service import canonical_template_id
@@ -73,8 +75,23 @@ def _undrawn(state: Mapping | None) -> str | None:
     return None if output.get("code") == "success" else "it drew nothing"
 
 
+def meant_to_draw_nothing(spec: Mapping, *, templates: TemplateIndex, shown: Mapping | None, declared: Mapping) -> set:
+    """The ids of the views of *spec* that are right to draw nothing: each says
+    on its page, *shown*, that it had nothing to draw, which one that failed
+    does not say. *declared*, the fixture's ``drawsNothing``, names those of
+    the dataflow Curio ships. A build may hold as many where its request asks
+    to see that, and none anywhere else."""
+    views = {node["id"] for node in nodes_of(spec) if _draws(node, templates)}
+    states = {view: (shown or {}).get(view) or {} for view in views}
+    empty = {view for view in views if empty_render_cause((states[view].get("output") or {}).get("kind")) is not None}
+    named = set(declared.get("nodes") or ())
+    if named & views:
+        return empty & named
+    return empty if declared.get("asked") and len(empty) <= len(named) else set()
+
+
 def problems(spec: Mapping, *, example: Mapping, templates: TemplateIndex, run: Mapping | None,
-             shown: Mapping | None, solved: Mapping | None = None) -> list:
+             shown: Mapping | None, solved: Mapping | None = None, meant: Collection = ()) -> list:
     """Everything that keeps the dataflow *spec* from working, each with its
     ``part`` (:data:`PARTS`), its ``error`` and, when it is a node's, the
     ``node`` and its ``name``.
@@ -83,8 +100,9 @@ def problems(spec: Mapping, *, example: Mapping, templates: TemplateIndex, run: 
     or the ``error`` of one that could not start, and *shown* each node's state
     in a browser, by its id (``Tab.run_all``); None for a dataflow that was not
     opened in one, of which nothing is said of what it drew. *example* is the
-    dataflow Curio ships for the request, and *solved* each node's result of
-    the agents' Solve, which says why one holds nothing.
+    dataflow Curio ships for the request, *solved* each node's result of the
+    agents' Solve, which says why one holds nothing, and *meant* the views that
+    are right to draw nothing (:func:`meant_to_draw_nothing`).
     """
     nodes, found = nodes_of(spec), []
     steps = {step["nodeId"]: step for step in (run or {}).get("steps") or []}
@@ -122,7 +140,7 @@ def problems(spec: Mapping, *, example: Mapping, templates: TemplateIndex, run: 
         add(RAN, told or "it did not run")
 
     for node in nodes if shown is not None else ():
-        error = _undrawn(shown.get(node["id"])) if _draws(node, templates) else None
+        error = _undrawn(shown.get(node["id"])) if _draws(node, templates) and node["id"] not in meant else None
         if error:
             add(DREW, error, node)
     return found
@@ -133,12 +151,13 @@ def name_of(node: Mapping, steps: Mapping) -> str:
     return (steps.get(node["id"]) or {}).get("label") or str(node["id"])
 
 
-def states_of(spec: Mapping, *, run: Mapping | None, shown: Mapping | None, tries: Mapping | None = None) -> list:
+def states_of(spec: Mapping, *, run: Mapping | None, shown: Mapping | None, tries: Mapping | None = None,
+              meant: Collection = ()) -> list:
     """How each node of *spec* ended, in its order: its name and type, how
     often the agents tried it (*tries*, by its id), its step's ``role``,
     ``status``, time and error in *run*, and how the page shows it (*shown*):
-    the outcome of its last draw or run, what it failed with, and what it says
-    when it shows nothing."""
+    the outcome of its last draw or run, what it failed with, what it says when
+    it shows nothing, and whether it is one of those *meant* to."""
     steps, found = {step["nodeId"]: step for step in (run or {}).get("steps") or []}, []
     for node in nodes_of(spec):
         step, state = steps.get(node["id"]) or {}, (shown or {}).get(node["id"])
@@ -148,7 +167,8 @@ def states_of(spec: Mapping, *, run: Mapping | None, shown: Mapping | None, trie
             **({"tries": tries[node["id"]]} if node["id"] in (tries or {}) else {}),
             **{key: step.get(key) for key in ("role", "status", "durationMs", "stderrTail", "skipReason") if step.get(key)},
             **({} if state is None else {"page": {
-                "code": output.get("code"), "error": output.get("content"), "empty": state.get("empty")}}),
+                "code": output.get("code"), "error": output.get("content"), "empty": state.get("empty"),
+                **({"meant": True} if node["id"] in meant else {})}}),
         })
     return found
 
