@@ -1,6 +1,6 @@
 {
   "sha256": {
-    "README.md": "d2a62399dceee85243dce154c353fb7bdfe0fd69d1767768dc70366c255dd551",
+    "README.md": "8a7b1f64bc558e9564f76f72302616acd0379a446c6feed6b83ca3d63247caa9",
     "grammars/wrf-ensemble.schema.json": "997269eb22490a944ecdcc74c102d3f14752b512a24951c77949646050427049",
     "manifest.json": "cb77d97ca109089686399d812e277bea30f870ccf53ca702b24102369cdc8392",
     "sources/wrf-settings.json": "f84905c0828de99035190b7c86c09d39d00afe20cfecbf0f8f38111e878f0f19",
@@ -9,7 +9,7 @@
     "sources/wrf_settings/domains.py": "556b9c81aa85035372191e53f85517d56b374947f7258b4927279e5dcc8d2dac",
     "sources/wrf_settings/ensemble.py": "b85eb29a7cbf5c2c54b9488a299cc4c8813f44af265363acd3d0debceba690b6",
     "sources/wrf_settings/levels.py": "5417a63f0769463ff1bb3fd3361146db93925ffcf9891686e602ca8cf9da742c",
-    "sources/wrf_settings/namelists.py": "9722197d334f7a8934373d7542743c36c781fef9fda57a160028931615516409",
+    "sources/wrf_settings/namelists.py": "e1304fb0321043fce1ecbce7b21893b4ef442936396bab63322faaa07c248ec6",
     "sources/wrf_settings/run-wrf.py": "d1a73c2a526e89bbade02f45741692bfb81e02830ea81b65d43054c552e42af9",
     "sources/wrf_settings/settings.json": "c6e93d3935d131a3ae77f1c256eea258f9cfcff5c84a1db4bec42c9ef9bb3e85"
   }

@@ -113,9 +113,10 @@ three pressures too, every 3 hours:
 - **The step of the model** is the longest that WRF takes, 6 seconds for each km of
   the first box's cell, in whole seconds. A run that becomes unstable takes a
   shorter `time_step`.
-- **The levels** are laid by WRF from the ground to 5,000 Pa, each thicker than the
-  one below. Fewer than 44 need settings of their own in `domains`: `eta_levels`,
-  with a number for each level from 1 down to 0, or a larger `dzstretch_s`.
+- **The levels** are laid by WRF from the ground to 5,000 Pa: thin ones first, each a
+  tenth thicker than the one below, then even ones. Fewer than 44 need settings of
+  their own in `domains`: `eta_levels`, with a number for each level from 1 down to
+  0, or a larger `dzstretch_s`.
 - **What goes together** is for a person to know, such as the pressures and the
   stream that writes them: the node checks the name of a setting and its kind of
   value, and no more.

@@ -59,7 +59,7 @@ FORECAST_HOURS = 6
 ALWAYS = {
     "time_control": {
         "interval_seconds": BOUNDARY_HOURS * 3600, "input_from_file": True, "frames_per_outfile": 1,
-        "adjust_output_times": True,  # a file has the name of its hour, when no step of the model ends on it
+        "adjust_output_times": True,  # a file has the name of its hour, also when no step of the model ends on that hour
         "restart": False,
         "restart_interval": 7200, "io_form_history": 2, "io_form_restart": 2, "io_form_input": 2, "io_form_boundary": 2,
     },
