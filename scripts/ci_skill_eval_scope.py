@@ -363,6 +363,8 @@ def from_input(value: str, *, root: Path) -> dict | None:
                 "why": [f"the dispatch asked for {value}", f"{len(holding)} skill(s) hold evals/{VISUAL_FILE}"],
                 "measures": _all(holding, measure)}
     asked = {"smoke": SMOKE, "core": CASES, "full": WHOLE}
+    if value == "smoke":
+        evals = {name: evals[name] for name in ('widgets', 'nodes', 'autark-starter')}
     if value in asked:
         return {"version": 1, "measure": value, "why": [f"the dispatch asked for {value}"],
                 "measures": _all(evals, asked[value])}
