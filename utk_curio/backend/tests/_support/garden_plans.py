@@ -65,6 +65,7 @@ def copied(into: Path, *, change: Callable[[dict], None] | None = None,
         if body is None:
             (target / name).unlink()
         else:
+            (target / name).parent.mkdir(exist_ok=True)
             (target / name).write_text(body, encoding="utf-8")
     return target
 

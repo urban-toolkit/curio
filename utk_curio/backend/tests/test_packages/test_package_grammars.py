@@ -79,6 +79,24 @@ def test_the_test_packages_nodes_hold_documents_that_its_functions_take():
     assert _schema_errors() == []
 
 
+def test_a_package_with_handlers_too_has_its_libraries_where_its_function_runs(tmp_path):
+    """A node's function runs in the sandbox, which sees no library of the handlers' own."""
+    from utk_curio.backend.app.packages.domain.backend_contract import PERMISSION_SERVER_CODE
+    from utk_curio.backend.app.packages.service import dep_destinations, dep_destinations_raw
+
+    def handles(raw):
+        raw.update(backend={"entry": "backend/handler.py", "handlers": [{"name": "water"}]}, permissions=[PERMISSION_SERVER_CODE])
+
+    changed = garden_plans.manifest()
+    handles(changed)
+    found = load_package_manifest(garden_plans.copied(tmp_path, change=handles, files={"backend/handler.py": ""}))
+    assert [dep_destinations(found)[0], dep_destinations_raw(changed)[0]] == ["both", "both"]
+    # Its handlers alone need none there.
+    for template in changed["templates"]:
+        template.update(grammarId="vega-lite", behavior="vega-lite")
+    assert dep_destinations_raw(changed)[0] == "overlay"
+
+
 def test_a_chart_and_a_map_hold_a_document_that_the_page_draws():
     from utk_curio.backend.app.packages.application.templates import _template_entry
 
