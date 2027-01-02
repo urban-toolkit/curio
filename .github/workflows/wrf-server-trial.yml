@@ -1,7 +1,8 @@
 name: WRF server trial
 
-# Adds one line to the image that an earlier run of this workflow built, and tries runs of a weather model on it, side by
-# side, each on a machine of its own. Nothing of Curio's is built or tested here, and this branch is not for main.
+# Every scheme that WRF Settings offers, three hours of weather each, on the image that an earlier run of this workflow
+# built. The first run prepares the land and the weather, and the others take them. Nothing of Curio's is built or tested,
+# and this branch is not for main.
 on:
   push:
     branches: [tmp/wrf-server-trial]
@@ -11,57 +12,62 @@ permissions:
   actions: read
 
 env:
-  IMAGE_RUN: "53322085895"
+  IMAGE_RUN: "53328966683"
 
 jobs:
-  mend:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with:
-          name: image
+          name: image-mended
           run-id: ${{ env.IMAGE_RUN }}
           github-token: ${{ github.token }}
-      - name: One line more
-        run: |
-          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
-          docker build --progress plain -t wrf:4.8.1 -f wrf/Dockerfile.mended wrf
-          docker save wrf:4.8.1 | zstd -q -3 -T0 -o image.tar.zst && ls -l image.tar.zst
-      - uses: actions/upload-artifact@v6
-        with:
-          name: image-mended
-          path: image.tar.zst
-          retention-days: 5
-          compression-level: 0
-
-  run:
-    needs: mend
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runs: asis, hours: 3, copy: 1 }
-          - { runs: asis, hours: 3, copy: 2 }
-          - { runs: asis, hours: 3, copy: 3 }
-          - { runs: asis, hours: 3, copy: 4 }
-          - { runs: day, hours: 24, copy: 1 }
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: image-mended
       - name: Place
         run: |
           zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
           mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-          lscpu | grep -E 'Model name|^CPU\(s\)'
-      - name: Queue
-        run: bash "$HOME/wrf/setup/up.sh"
-      - name: Data
-        run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 ${{ matrix.hours }}
-      - name: Runs
-        run: bash wrf/trial.sh "$HOME/wrf" ${{ matrix.runs }}
+      - run: bash "$HOME/wrf/setup/up.sh"
+      - run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 3
+      - run: bash wrf/trial.sh "$HOME/wrf" kessler
+      - name: What was prepared
+        run: |
+          cd "$HOME/wrf/runs/trial/kessler" && tar cf "$GITHUB_WORKSPACE/prepared.tar" prepared.json geo_em.* FILE:* met_em.*
+          ls -l "$GITHUB_WORKSPACE/prepared.tar"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: prepared
+          path: prepared.tar
+          retention-days: 3
+
+  schemes:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        runs:
+          - wsm3 eta-ferrier wsm6 goddard
+          - thompson bmj grell-freitas grell-3d
+          - grell-devenyi ysu myj mrf
+          - boulac mm5-old 5-layer
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: image-mended
+          run-id: ${{ env.IMAGE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: prepared
+      - name: Place
+        run: |
+          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
+          mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
+          tar xf prepared.tar -C "$HOME/wrf/runs/trial/kessler"
+      - run: bash "$HOME/wrf/setup/up.sh"
+      - run: bash wrf/trial.sh "$HOME/wrf" ${{ matrix.runs }}

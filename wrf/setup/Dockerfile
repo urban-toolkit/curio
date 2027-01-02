@@ -25,11 +25,16 @@ ENV NETCDF=/opt/netcdf NETCDF_classic=1 WRF_DIR=/opt/WRF
 
 # Menu 34 is gfortran with MPI, and 1 is basic nesting. The release holds the code of WRF's submodules, but not the
 # links to it. The step that makes them stops when git finds no repository, so it is run here with -i, which goes on.
+# One line is added: the driver of MYNN sets cloud water and ice to zero before it fills them, and not snow. Without snow
+# in the microphysics, as with Kessler, MYNN then reads what lies in memory, and the run crashes at random.
 # The compile script ends well even when it failed, so the programs themselves are looked for.
 RUN set -e; cd /opt \
  && curl -fsSL --retry 3 -o wrf.tar.gz https://github.com/wrf-model/WRF/releases/download/v4.8.1/v4.8.1.tar.gz \
  && echo "fe6f13bb1df1e5c2fb56775fe5e152080648e7f0b5feafdcbeae8b68b47a3dde  wrf.tar.gz" | sha256sum -c - \
  && tar xzf wrf.tar.gz && rm wrf.tar.gz && mv WRFV4.8.1 WRF && cd WRF \
+ && driver=phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90 \
+ && test "$(grep -c '^ *sqi(k) = zero' $driver)" = 1 && sed -i 's/^\( *\)sqi(k) = zero.*/&\n\1sqs(k) = zero/' $driver \
+ && test "$(grep -c '^ *sqs(k) = zero' $driver)" = 1 \
  && printf '34\n1\n' | ./configure \
  && grep -Eq '^DMPARALLEL *= *1' configure.wrf && grep -Eq '^SFC *= *gfortran' configure.wrf \
  && make -i -C phys submodules > links.log 2>&1 \
