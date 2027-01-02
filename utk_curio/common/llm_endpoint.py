@@ -34,13 +34,15 @@ backend alone.
 
 from __future__ import annotations
 
-import configparser
 import ipaddress
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping
 from urllib.parse import urlsplit
+
+from utk_curio.common import sections_file
+from utk_curio.common.run_servers import SERVERS_FILE_VARIABLE
 
 #: The path of the endpoint file, as the launcher hands it to the backend.
 ENDPOINT_FILE_VARIABLE = "CURIO_DEFAULT_LLM_ENDPOINT_FILE"
@@ -67,13 +69,15 @@ RETIRED_VARIABLES = (
 #: database's address, which for Postgres carries the password: no sandbox
 #: code reads them, and a JavaScript node has network. Nor the secret the
 #: start's backends show each other (``backend_processes.TOKEN_VARIABLE``),
-#: with which a call could change any dataflow.
+#: with which a call could change any dataflow. Nor the file of the servers
+#: this Curio may ask for runs (``run_servers.py``), which holds their keys.
 BACKEND_ONLY_VARIABLES = (
     "CURIO_DEFAULT_LLM_API_KEY",
     "CURIO_DEFAULT_LLM_BASE_URL",
     "GUEST_LLM_API_KEY",
     "GUEST_LLM_BASE_URL",
     ENDPOINT_FILE_VARIABLE,
+    SERVERS_FILE_VARIABLE,
     "SECRET_KEY",
     "DATABASE_URL",
     "DATABASE_URL_TEST",
@@ -109,15 +113,8 @@ def without_backend_only(environ: Mapping[str, str]) -> dict:
     return {name: value for name, value in environ.items() if name not in BACKEND_ONLY_VARIABLES}
 
 
-def _parser() -> configparser.ConfigParser:
-    # No interpolation: a key or a URL may hold "%". Only "=" separates a key
-    # from its value, so a URL's ":" stays in it, and a section or key given
-    # twice is refused.
-    return configparser.ConfigParser(
-        interpolation=None, delimiters=("=",), strict=True,
-        comment_prefixes=("#", ";"), inline_comment_prefixes=None,
-        empty_lines_in_values=False,
-    )
+#: The endpoint file, as its refusals name it (``sections_file.py``).
+_FILE = sections_file.Kind("LLM endpoint file", "an endpoint", EndpointFileError)
 
 
 def _models(text: str, section: str, where: str) -> tuple[str, ...]:
@@ -134,29 +131,20 @@ def _models(text: str, section: str, where: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _endpoint(parser: configparser.ConfigParser, section: str, where: str) -> Endpoint:
-    if not section.strip():
-        raise EndpointFileError(f"a section of the LLM endpoint file {where} has no name")
-    values = dict(parser.items(section, raw=True))
-    unknown = sorted(set(values) - set(_KEYS))
-    if unknown:
-        raise EndpointFileError(
-            f"[{section}] in the LLM endpoint file {where} has {unknown[0]!r}, which is not "
-            f"one of {', '.join(_KEYS)}"
-        )
-    api_key = (values.get("api_key") or "").strip()
+def _endpoint(values: dict[str, str], section: str, where: str) -> Endpoint:
+    api_key = values.get("api_key")
     if not api_key:
         raise EndpointFileError(f"[{section}] in the LLM endpoint file {where} has no api_key")
     if "models" not in values:
         raise EndpointFileError(f"[{section}] in the LLM endpoint file {where} has no models")
     models = _models(values["models"], section, where)
-    provider = (values.get("provider") or "").strip() or PROVIDERS[0]
+    provider = values.get("provider") or PROVIDERS[0]
     if provider not in PROVIDERS:
         raise EndpointFileError(
             f"[{section}] in the LLM endpoint file {where} names the provider {provider!r}, "
             f"which is not one of {', '.join(PROVIDERS)}"
         )
-    base_url = (values.get("base_url") or "").strip()
+    base_url = values.get("base_url") or ""
     if base_url:
         url = urlsplit(base_url)
         if url.scheme not in ("http", "https") or not url.hostname:
@@ -173,51 +161,14 @@ def read_endpoint_file(path: str | Path) -> tuple[Endpoint, ...]:
 
     Anything the file does not allow is an :class:`EndpointFileError` whose
     message names the section, or the line when the line is the problem."""
-    where = str(path)
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        raise EndpointFileError(f"the LLM endpoint file {where} does not exist") from None
-    except (OSError, UnicodeDecodeError):
-        raise EndpointFileError(f"the LLM endpoint file {where} cannot be read") from None
-    return parse_endpoints(text, where)
+    return parse_endpoints(sections_file.read(path, _FILE), str(path))
 
 
 def parse_endpoints(text: str, where: str) -> tuple[Endpoint, ...]:
     """The endpoints an endpoint file's *text* holds; *where* names the file
     in a refusal."""
-    parser = _parser()
-    try:
-        parser.read_string(text, source=where)
-    except configparser.MissingSectionHeaderError as exc:
-        raise EndpointFileError(
-            f"line {exc.lineno} of the LLM endpoint file {where} comes before any [section]"
-        ) from None
-    except configparser.DuplicateSectionError as exc:
-        raise EndpointFileError(
-            f"the LLM endpoint file {where} has the section [{exc.section}] twice"
-        ) from None
-    except configparser.DuplicateOptionError as exc:
-        raise EndpointFileError(
-            f"[{exc.section}] in the LLM endpoint file {where} gives {exc.option} twice"
-        ) from None
-    except configparser.ParsingError as exc:
-        # Its own message quotes the line, which may be a key.
-        line = exc.errors[0][0] if exc.errors else "?"
-        raise EndpointFileError(
-            f"line {line} of the LLM endpoint file {where} is not name=value or a [section]"
-        ) from None
-    except configparser.Error:
-        raise EndpointFileError(f"the LLM endpoint file {where} cannot be parsed") from None
-    if parser.defaults():
-        raise EndpointFileError(
-            f"the LLM endpoint file {where} has a [{parser.default_section}] section, which is "
-            "not an endpoint"
-        )
-    sections = parser.sections()
-    if not sections:
-        raise EndpointFileError(f"the LLM endpoint file {where} names no endpoint")
-    return tuple(_endpoint(parser, section, where) for section in sections)
+    found = sections_file.sections(text, where, _FILE, _KEYS)
+    return tuple(_endpoint(values, section, where) for section, values in found.items())
 
 
 def offered_models(endpoints: Iterable[Endpoint]) -> str:

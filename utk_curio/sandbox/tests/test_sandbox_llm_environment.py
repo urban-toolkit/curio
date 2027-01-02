@@ -1,10 +1,11 @@
-"""Node code never sees this Curio's own LLM endpoint, the backend's own secrets or the sandbox's token.
+"""Node code never sees this Curio's own LLM endpoint, the file of the servers it asks for runs, the backend's own secrets or the sandbox's token.
 
 The sandbox server runs node code in its own process (isolation off, a local
 launch's default) and forks every isolated child from a zygote that inherits
 its environment. So the launcher starts it (``cli/services.start_sandbox``)
 without the variables that hold the deployment's key and URL, or the path of
-the file that holds them, and without the backend's own secrets: the key its
+the file that holds them, without the path of the file with its servers' keys,
+and without the backend's own secrets: the key its
 sessions are signed with and its database's address
 (``common/llm_endpoint.BACKEND_ONLY_VARIABLES``). The sandbox holds its own
 token, which opens its routes; the zygote and every JavaScript run's Node start
@@ -30,6 +31,7 @@ DROPPED = {
     "GUEST_LLM_API_KEY": "fake-guest-key-0002",
     "GUEST_LLM_BASE_URL": "https://guest.llm.example.test/v1",
     "CURIO_DEFAULT_LLM_ENDPOINT_FILE": "/run/secrets/fake-llm-endpoint",
+    "CURIO_RUN_SERVERS_FILE": "/run/secrets/fake-run-servers",
 }
 
 #: Runs one node in the sandbox's in-process worker, in a process started with

@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 
-from utk_curio.common import env_flags, llm_endpoint
+from utk_curio.common import env_flags, llm_endpoint, run_servers
 
 
 basedir = os.path.abspath(os.path.dirname(__file__))
@@ -113,6 +113,18 @@ def _deployment_endpoints() -> tuple:
 
 
 DEFAULT_LLM_ENDPOINTS = _deployment_endpoints()
+
+
+def _run_servers() -> dict:
+    path = os.environ.get(run_servers.SERVERS_FILE_VARIABLE, "")
+    return run_servers.read_servers_file(path) if path else {}
+
+
+# The servers this Curio may ask for runs of a model that take hours, each by
+# its name, from the file the launcher names (--run-servers-file,
+# utk_curio/common/run_servers.py). With no file there is none, and no address a
+# person types is looked up or called.
+RUN_SERVERS = _run_servers()
 
 
 def _is_dev() -> bool:
