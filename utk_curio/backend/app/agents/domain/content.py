@@ -1991,7 +1991,8 @@ def words_beside(text: str) -> str:
     words of it. One that ends with another request keeps that one, as a call
     that did not run (:func:`calls_in_curio_blocks`)."""
     visible, parts = extract_content(text, calls=True)
-    return text if any(part["type"] in _REQUEST_TYPES for part in parts) else visible
+    asks = any(part["type"] in _REQUEST_TYPES for part in parts)
+    return str(_without_candidates_markup(text)) if asks else visible
 
 
 def _split_parts(reply: str) -> tuple[str, list[dict]]:
