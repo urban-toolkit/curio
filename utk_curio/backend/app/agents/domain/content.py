@@ -1527,6 +1527,8 @@ def parse_parts(body: str) -> list[dict] | None:
 
 
 _REQUEST_TYPES = ("toolRequest", "delegateRequest")
+#: The parts that ask the turn for something.
+_ASKING_TYPES = (*_REQUEST_TYPES, "dataflowPlan")
 #: The parts a reply shows something in beside its words, whatever else it
 #: does: a list of data to pick from, and a card.
 CARD_TYPES = ("datasetCandidates", "card")
@@ -1918,7 +1920,7 @@ def _asks(reply: str, parts: list[dict]) -> bool:
     *parts*, or in any fence of it, where the turn reads one too
     (``tool_rounds``)."""
     return (
-        any(part.get("type") in (*_REQUEST_TYPES, "dataflowPlan") for part in parts)
+        any(part.get("type") in _ASKING_TYPES for part in parts)
         or extract_tool_request_attempt(reply)[1] is not None
         or extract_plan_attempt(reply)[1] is not None
     )
@@ -1988,10 +1990,10 @@ def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]
 def words_beside(text: str) -> str:
     """The words of *text*, a reply without the request or the plan the turn
     read in it (``tool_rounds``): a list of data and follow-up prompts are no
-    words of it. One that ends with another request keeps that one, as a call
-    that did not run (:func:`calls_in_curio_blocks`)."""
+    words of it. One that holds another request or plan keeps that one, which
+    did not run (:func:`calls_in_curio_blocks`)."""
     visible, parts = extract_content(text, calls=True)
-    asks = any(part["type"] in _REQUEST_TYPES for part in parts)
+    asks = any(part["type"] in _ASKING_TYPES for part in parts)
     return str(_without_candidates_markup(text)) if asks else visible
 
 
@@ -2040,7 +2042,7 @@ def _split_parts(reply: str) -> tuple[str, list[dict]]:
     if parts and parts[0].get("type") in _REQUEST_TYPES:
         # A card that ends what stands before the request comes after it.
         before, shown = _split_parts(visible)
-        if any(part["type"] in (*_REQUEST_TYPES, "dataflowPlan") for part in shown):
+        if any(part["type"] in _ASKING_TYPES for part in shown):
             return visible, parts
         return before, [*parts, *(part for part in shown if part["type"] in CARD_TYPES)]
     if len(candidates) == 1:
