@@ -548,8 +548,9 @@ def test_solve_this_node_corrects_it_by_the_run_that_failed_on_it(client, user_a
     assert "TypeError: list indices must be integers" in flow.asked[-1]
     assert flow.held("Shares") == OF_THE_PASS
     runtime_journal.record_execution(
-        flow.key, flow.pid, flow.ids["Shares"], code=OF_THE_PASS, stdout="", stderr="", output={"path": "art-1"},
-        started_at="2027-01-02T04:01:00Z", duration_ms=12, ran_by=flow.key)
+        flow.key, flow.pid, flow.ids["Shares"], code=OF_THE_PASS, stdout="", stderr="",
+        output={"path": "art-1", "dataType": "dataframe"}, started_at="2027-01-02T04:01:00Z", duration_ms=12,
+        ran_by=flow.key)
     asked = len(flow.asked)
     assert flow.fill("node", "Shares")["verdict"] == "not-executable" and len(flow.asked) == asked
     assert _said_in_its_own_chat(flow)[-1] == f"Changed nothing in 'Shares': {NOT_RUN}."
