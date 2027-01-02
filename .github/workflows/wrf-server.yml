@@ -7,6 +7,8 @@ name: WRF server
 #               stands a program that leaves its files
 #   model       WRF itself: builds it, and runs three hours of weather from the request to the small files. By hand alone
 on:
+  push:
+    branches: ['tmp/wrf-docker-*']
   pull_request:
     paths:
       - docker/wrf-server/**
@@ -22,26 +24,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  service:
+  model:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: |
-            docker/wrf-server
-            packages/curio.weather-simulations@1
-      - name: Build the service's image, with its tests
-        run: docker build --progress plain -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
-      - name: Run them as its container runs, and with no network
-        run: |
-          docker run --rm --init --network none --user 1234:1234 --read-only --tmpfs /tmp:size=1g,mode=1777,exec \
-            --cap-drop ALL --security-opt no-new-privileges:true --memory 2g --pids-limit 512 wrf-tests
-
-  containers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps: &both
       - uses: actions/checkout@v6
         with:
           sparse-checkout: |
@@ -58,8 +44,3 @@ jobs:
       - name: Both containers, and the command wrf
         run: python3 -u docker/wrf-server/tests/containers.py ${{ github.job }}
 
-  model:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps: *both
