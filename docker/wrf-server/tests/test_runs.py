@@ -385,13 +385,16 @@ def test_a_run_in_trouble_holds_no_other_run_up(place, capsys):
     assert capsys.readouterr().out.count("leads to") <= 4  # and it is not said again in every round
 
 
-def test_an_hour_that_cannot_be_read_fails_a_run_that_has_ended_after_three_tries(place):
+def test_an_hour_that_cannot_be_read_fails_a_run_in_the_end_and_the_model_need_not_run_again(place, monkeypatch):
+    monkeypatch.setattr(work, "TRIES", 2)
     run = place.ask(ensemble("root"))["root"]
     place.work.look()
     place.start(run)
     place.model(run, outputs=4)
-    (place.folder(run) / f"{run['id']}_d01_2022-03-31_01:00:00.nc").write_text("no file of the model")
-    for _ in range(4):
+    hour = place.folder(run) / f"{run['id']}_d01_2022-03-31_01:00:00.nc"
+    whole = hour.read_bytes()
+    hour.write_text("no file of the model")
+    for _ in range(3):
         place.round()
     assert place.ask(ensemble("root"))["root"]["state"] == RUNNING  # as long as the model goes on
 
@@ -399,6 +402,14 @@ def test_an_hour_that_cannot_be_read_fails_a_run_that_has_ended_after_three_trie
     place.round()
     said = place.ask(ensemble("root"))["root"]
     assert said["state"] == FAILED and said["says"].startswith("The hour d01/20220331T0100Z.tif could not be read: ") and said["done"] == 0
+
+    assert not place.work.read_again({**place.store.numbered(1), "heavy": 0})  # without the model's files it has to run again
+    hour.write_bytes(whole)  # whatever the trouble was, it is gone
+    jobs = len(place.queue.jobs)
+    assert place.tell("start", 1) == {"text": " 1    root   is whole, and its hours are read again"}
+    place.round()
+    said = place.ask(ensemble("root"))["root"]
+    assert (said["state"], said["says"], said["done"], len(place.queue.jobs)) == (DONE, None, 3, jobs)
 
 
 def test_a_silent_queue_holds_no_request_up_and_the_command_says_so(place):

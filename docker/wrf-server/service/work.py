@@ -39,7 +39,8 @@ EVERY = 20  # seconds from one round of a step to the next
 #: The public archive of GFS, where it begins, and the hours after which a forecast is whole there.
 ARCHIVE, FIRST_DAY, WHOLE_AFTER = "https://noaa-gfs-bdp-pds.s3.amazonaws.com", datetime(2021, 1, 1), 8
 HOUR = Path(__file__).with_name("hour.py")
-SECONDS_AN_HOUR = 180
+#: The seconds that reading an hour may take, and how often one is tried for a run that has ended.
+SECONDS_AN_HOUR, TRIES = 180, 5
 MOST_SAID = 2000
 #: The states of a job that has not ended, in Slurm's words.
 LIVE = ("PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED")
@@ -320,7 +321,8 @@ class Work:
         self._each(self.store.rows("SELECT * FROM runs WHERE unread = 1 ORDER BY started"), self._read_finished)
 
     def _read_finished(self, run):
-        """Read what is finished of one run. When an hour of a run that has ended cannot be read three times, the run has failed."""
+        """Read what is finished of one run. When an hour of a run that has ended cannot be read, time and again, the run has
+        failed."""
         has_ended, trouble, name = run["whole"] or run["state"] in (FAILED, STOPPED), None, ""
         try:
             for name, file, before in self.finished(run):
@@ -332,7 +334,7 @@ class Work:
                 self.store.update(run, unread=0, **({"state": DONE, "step": None} if run["whole"] else {}))
             return
         self.tries[run["id"], run["attempt"]] += 1
-        if has_ended and self.tries[run["id"], run["attempt"]] >= 3:
+        if has_ended and self.tries[run["id"], run["attempt"]] >= TRIES:
             self.store.update(run, unread=0, step=None, **({"state": FAILED, "says": trouble} if run["whole"] else {}))
         raise ValueError(trouble)
 
@@ -477,6 +479,16 @@ class Work:
                 raise ValueError("has changed just now. Look at it again")
         self.rounds[self.fetch].set()
         return self._when(run, before)
+
+    def read_again(self, run):
+        """Read the hours again of a run that the model finished, when one could not be read. Returns whether that is what it
+        needs, and the model's files are still there."""
+        if not (run["state"] == FAILED and run["whole"] and run["heavy"]):
+            return False
+        self.tries.pop((run["id"], run["attempt"]), None)
+        self.store.update(run, state=RUNNING, step="its last hours", says=None, unread=1)
+        self.rounds[self.read_hours].set()
+        return True
 
     def _when(self, run, before):
         """When a run starts, and whose weather data it takes."""

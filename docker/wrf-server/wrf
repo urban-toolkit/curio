@@ -54,7 +54,7 @@ def show(said):
 def start(number):
     """Have the server mark a run as started, then release its job. Returns whether that failed."""
     said = ask(do="start", number=number)
-    if "refused" in said:
+    if "refused" in said or "id" not in said:  # one that the model has finished needs no job
         return show(said)
     run = str(said.get("id"))
     if not re.fullmatch(r"[0-9a-f]{16}", run):

@@ -147,6 +147,8 @@ class Desk:
         return does[do](run) if do in does else {"refused": "The command does not know this."}
 
     def _start(self, run):
+        if self.work.read_again(run):
+            return {"text": f" {run['number']:<4} {one_line(run['name'], 30)}   is whole, and its hours are read again"}
         try:
             return {"id": run["id"], "text": f" {run['number']:<4} {one_line(run['name'], 30)}   {self.work.start(run)}"}
         except ValueError as refused:

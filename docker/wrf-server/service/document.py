@@ -12,10 +12,12 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import resource
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -34,7 +36,9 @@ MOST_FILES, MOST_BYTES = 20_000, 2 * 2 ** 30
 CELL_BYTES, FILE_BYTES = 48, 16_384
 #: The seconds, the memory and the length of the answer of the process that checks a document.
 SECONDS, MEMORY, LONGEST_ANSWER = 10, 10 ** 9, 500_000
-KEPT = 200
+#: How many documents are kept with what came of them, and the seconds after which one that took too long is tried again: a busy
+#: machine can have been the reason.
+KEPT, TRY_AGAIN = 200, 600
 
 
 class Refused(ValueError):
@@ -113,7 +117,7 @@ class Checks:
         self.lock, self.one_at_a_time = threading.Lock(), threading.Lock()
 
     def of(self, document):
-        """The runs of *document*, as :func:`made_of` gives them. Raises Refused, or TimeoutError when too many wait."""
+        """The runs of *document*, as :func:`made_of` gives them. Raises Refused, or TimeoutError when it cannot be checked now."""
         refuse_early(document, self.known)
         text = json.dumps(document, sort_keys=True)
         digest = hashlib.sha256(text.encode()).hexdigest()
@@ -131,9 +135,11 @@ class Checks:
 
     def _kept(self, digest):
         with self.lock:
-            if digest in self.kept:
-                self.kept.move_to_end(digest)
-            return self.kept.get(digest)
+            made = self.kept.get(digest)
+            if made is None or time.monotonic() > made.get("until", math.inf):
+                return None
+            self.kept.move_to_end(digest)
+            return made
 
     def _keep(self, digest, made):
         with self.lock:
@@ -146,7 +152,9 @@ class Checks:
         try:
             done = subprocess.run(self.command, input=text.encode(), capture_output=True, timeout=self.seconds)
         except subprocess.TimeoutExpired:
-            return {"refused": "This document takes too long to check."}
+            return {"refused": "This document takes too long to check.", "until": time.monotonic() + TRY_AGAIN}
+        if done.returncode < 0:
+            raise TimeoutError("the check was ended from outside, as when memory runs out")
         if done.returncode:
             print("a document could not be checked:", ascii(done.stderr.decode(errors="replace").strip()[-500:]), flush=True)
             return {"refused": "This server cannot check the document."}

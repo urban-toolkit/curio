@@ -132,6 +132,24 @@ def test_a_check_that_does_not_end_is_ended_and_the_same_document_costs_nothing_
     assert time.monotonic() - began < 0.5
 
 
+def test_a_check_that_a_busy_machine_cut_short_is_made_again_after_a_while():
+    checks = document.Checks(command=(sys.executable, "-c", "import time; time.sleep(60)"), seconds=0.5)
+    assert refusal(checks) == "This document takes too long to check."
+    (kept,) = checks.kept.values()
+    assert document.TRY_AGAIN - 5 < kept["until"] - time.monotonic() <= document.TRY_AGAIN
+    kept["until"] = time.monotonic() - 1
+    checks.command = (sys.executable, "-c", "print('{\"lines\": [], \"runs\": {}}')")
+    checks.seconds = 10
+    assert checks.of(ensemble("root")) == {"lines": [], "runs": {}}
+
+
+def test_a_check_that_was_killed_says_nothing_of_the_document():
+    checks = document.Checks(command=(sys.executable, "-c", "import os; os.kill(os.getpid(), 9)"))
+    with pytest.raises(TimeoutError):
+        checks.of(ensemble("root"))
+    assert not checks.kept
+
+
 def test_a_check_that_asks_for_too_much_memory_is_ended(capsys):
     hungry = "import sys; sys.path.insert(0, '/app'); import document; document.made_of = lambda _: bytearray(2 * 10 ** 9); document.main()"
     assert refusal(document.Checks(command=(sys.executable, "-c", hungry))) == "This server cannot check the document."

@@ -64,6 +64,11 @@ def test_an_id_that_is_none_reaches_no_other_command(machine, run):
     assert done.returncode and "starts now" not in done.stdout and len(asked) == 1
 
 
+def test_a_run_that_needs_no_job_releases_none(machine):
+    done, asked = machine("start", "12", tell={"text": " 12   root   is whole, and its hours are read again"}, squeue="7\n")
+    assert (done.returncode, done.stdout, len(asked)) == (0, " 12   root   is whole, and its hours are read again\n", 1)
+
+
 @pytest.mark.parametrize("jobs", ["", "7\n8\n", "7;reboot\n", "--all\n", "jobname=x\n"])
 def test_what_is_no_number_of_one_job_is_not_released(machine, jobs):
     done, asked = machine("start", "12", tell={"id": RUN, "text": "starts now"}, squeue=jobs)
