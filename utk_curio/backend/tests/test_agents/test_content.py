@@ -1018,8 +1018,9 @@ class TestPromptsWithWordsAfterThem:
         # A list that is no card of the reply's stays to read, beside one that is.
         for bare in (listed, f"A.\n\n{json.dumps(CANDIDATES)}"):
             assert content.words_beside(bare, f"{bare}\n\n{request}") == f"A.\n\n{ITS_LINE}"
-        other = _tail(json.loads(candidate_blocks.listed("Parks", lane="catalog")))
-        assert ITS_LINE in content.words_beside(f"{listed}\n\n{other}", f"{listed}\n\n{request}\n\n{other}")
+        first = candidate_blocks.fenced(json.dumps(CANDIDATES), "json")
+        last = _tail(json.loads(candidate_blocks.listed("Parks", lane="catalog")))
+        assert ITS_LINE in content.words_beside(f"{first}\n\n{last}", f"{first}\n\n{request}\n\n{last}")
 
 
 class TestReportBlocks:
