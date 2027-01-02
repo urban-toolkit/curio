@@ -1,6 +1,6 @@
 # The two images of a WRF server (README.md), built from the checkout's top folder:
 #
-#   queue      WRF, WPS and a queue of one machine. Its container has no network.
+#   queue      WRF, WPS and a queue of one machine. Its container reaches nothing outside.
 #   service    what answers Curio. It runs no model.
 #
 # WRF takes about half an hour to build. Nothing that the stages "tools" and "wrf" use changes with the files of this folder.
@@ -69,8 +69,9 @@ RUN ln -sf /setup/slurm.conf /etc/slurm/slurm.conf
 CMD ["bash", "/setup/start.sh"]
 
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS service
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
 COPY docker/wrf-server/service/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir --root-user-action=ignore -r /app/requirements.txt
+RUN pip install --no-cache-dir --no-deps --root-user-action=ignore -r /app/requirements.txt && pip check
 COPY docker/wrf-server/service/ /app/
 COPY packages/curio.weather-simulations@1/ /package/
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
