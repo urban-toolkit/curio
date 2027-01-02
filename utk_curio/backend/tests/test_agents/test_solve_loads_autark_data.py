@@ -281,6 +281,17 @@ class TestAMapDrawsTablesThatAreThere:
         assert checked > 100 and known > 10, (checked, known)
 
 
+def test_the_builder_of_a_step_below_a_load_is_told_what_it_loads(app, tmp_curio):
+    """It was told of no input at all, and wrote code that reads none."""
+    spec = _below("", city=_doc(LOADS))
+    step = spec["dataflow"]["nodes"][-1]
+    step["type"] = CA
+    _events, _outcome, asked = _rounds(app, step, replies=["return input_0"], exec_fn=_Sandbox(), spec=spec)
+    contract = asked[0]["inputContract"]
+    assert (contract["kind"], contract["upstreamNodeId"], contract["chip"]) == ("single", "city", "[!! input_0 !!]")
+    assert contract["layers"] == ["table_osm_buildings", "table_osm_roads"]
+
+
 class TestALoadThatReadsItsInput:
     """A heatmap bins a table of its node's input, so its load runs the nodes
     above it, as a run on the server does."""
@@ -307,6 +318,48 @@ class TestALoadThatReadsItsInput:
         outcome, sandbox = self._binned(app, "table_road_sky", city=_doc(LOADS), sky=SKY)
         assert (outcome["verdict"], sandbox.calls) == ("not-executable", []), outcome
         assert outcome["evidence"]["documentValidated"] and "dataLoaded" not in outcome["evidence"]
+
+
+#: A step of what a GPU pass writes, one that reads it wrong, what a run of
+#: that one says, and why neither runs here.
+OF_THE_PASS = 'return curio_layer(input_0, "table_road_sky")'
+NO_KEY = 'return input_0["table_road_sky"]'
+LIST_INDEX = "Traceback (most recent call last):\nTypeError: list indices must be integers or slices, not str"
+NOT_RUN = "only a browser makes what it reads, so its code was not run; Run the dataflow to see it"
+
+
+class TestCodeBelowAGpuPass:
+    """It was run on what the pass reads, in the place of what it writes."""
+
+    def _step(self, content: str = "") -> tuple[dict, dict]:
+        spec = _below(content, city=_doc(LOADS), sky=SKY)
+        step = spec["dataflow"]["nodes"][-1]
+        step.update(type=CA, goal="Shares: mean the sky")
+        return spec, step
+
+    def test_it_runs_nowhere_and_has_no_verdict(self, app, tmp_curio):
+        (spec, step), sandbox = self._step(), _Sandbox()
+        _events, outcome, asked = _rounds(app, step, replies=[OF_THE_PASS], exec_fn=sandbox, spec=spec)
+        assert (outcome["verdict"], outcome["rounds"], outcome["candidate"]) == ("not-executable", 1, OF_THE_PASS), outcome
+        assert outcome["evidence"]["detail"] == NOT_RUN and sandbox.calls == [], outcome["evidence"]
+        # Its builder is told whose work it reads.
+        assert asked[0]["inputContract"]["upstreamNodeId"] == "sky"
+
+    def test_its_own_code_that_a_run_failed_on_is_corrected_by_that_failure(self, app, tmp_curio):
+        spec, step = self._step(NO_KEY)
+        _events, outcome, asked = _rounds(
+            app, step, replies=[OF_THE_PASS], exec_fn=_Sandbox(), spec=spec, start_from_current=True,
+            recorded_failure={"stderr": LIST_INDEX, "origin": "play"})
+        assert [(a["verdict"], a["kind"]) for a in outcome["attempts"]] == [
+            ("fail", "execution-error"), ("not-executable", "not-executable")], outcome["attempts"]
+        assert LIST_INDEX in asked[0]["validationError"] and asked[0]["previousAttempt"] == NO_KEY, asked[0]
+        assert outcome["candidate"] == OF_THE_PASS
+
+    def test_its_own_code_that_nothing_failed_on_stays(self, app, tmp_curio):
+        (spec, step), sandbox = self._step(OF_THE_PASS), _Sandbox()
+        _events, outcome, asked = _rounds(
+            app, step, replies=[], exec_fn=sandbox, spec=spec, start_from_current=True)
+        assert (outcome["verdict"], asked, sandbox.calls) == ("not-executable", [], []), outcome
 
 
 class _Flow:
@@ -382,9 +435,10 @@ class _Flow:
         builder = spec_reads._node_attachment_declaring(self.spec(), "node.content.generate", node_id)
         return _sse_events(self._post(builder["attachmentId"], "solve-node", {"nodeId": node_id}))[-1][1]
 
-    def said(self, words: str) -> list[str]:
-        """The turns of the plan's chat that hold *words*."""
-        r = self.client.get(f"/api/agents/projects/{self.pid}/attachments/{self.att}/session", headers=_auth(self.token))
+    def said(self, words: str, attachment: str | None = None) -> list[str]:
+        """The turns of the plan's chat, or of *attachment*'s, that hold *words*."""
+        r = self.client.get(f"/api/agents/projects/{self.pid}/attachments/{attachment or self.att}/session",
+                            headers=_auth(self.token))
         return [turn["text"] for turn in r.get_json()["turns"] if words in (turn.get("text") or "")]
 
 
@@ -430,3 +484,72 @@ def test_a_solve_runs_the_nodes_below_a_load_on_what_it_loaded_and_says_what_onl
     assert drawn["reason"] == "autk-grammar document validated, its data loaded, not executed: only a browser runs it"
     assert flow.said("Solved 3 of 3") == [
         "Solved 3 of 3 plan nodes. 1 of them holds a document only a browser runs: run the dataflow to see it."]
+
+
+def _sky_flow(client, user_and_token, monkeypatch, path: str, *shares: str) -> _Flow:
+    """A plan of a load, a GPU pass over it and a step of what the pass
+    writes, for which the builder writes *shares* in turn, the first two
+    filled by *path*."""
+    user, token = user_and_token
+    flow = _Flow(client, user, token, monkeypatch, documents={"City": _doc(LOADS), "Sky": SKY, "Shares": list(shares)},
+                 plan={"goal": "the sky over the streets", "nodes": [
+                     {"ref": "city", "nodeType": AUTK, "title": "City", "intent": f"load the streets of {EXTRACT}"},
+                     {"ref": "sky", "nodeType": AUTK, "title": "Sky", "intent": "count the sky over each street"},
+                     {"ref": "shares", "nodeType": CA, "title": "Shares", "intent": "mean the sky"},
+                 ], "edges": [{"from": "city", "to": "sky"}, {"from": "sky", "to": "shares"}]})
+    assert [flow.fill(path, title)["verdict"] for title in ("City", "Sky")] == ["pass", "not-executable"]
+    return flow
+
+
+def _said_in_its_own_chat(flow: _Flow) -> list[str]:
+    builder = spec_reads._node_attachment_declaring(flow.spec(), "node.content.generate", flow.ids["Shares"])
+    return flow.said("only a browser makes", builder["attachmentId"])
+
+
+@pytest.mark.parametrize("path", ["solve", "build", "node"])
+def test_a_step_below_a_gpu_pass_is_written_and_said_to_be_unrun(client, user_and_token, tmp_curio, monkeypatch, path):
+    """In each way to fill it, with no check on its row, which says *Not
+    checked*. A Solve counts it in the sentence that ends it."""
+    flow = _sky_flow(client, user_and_token, monkeypatch, path, OF_THE_PASS)
+
+    filled = flow.fill(path, "Shares")
+
+    assert filled["verdict"] == "not-executable", filled
+    assert flow.held("Shares") == OF_THE_PASS
+    assert [endpoint for endpoint, _payload in flow.sandbox.calls if endpoint == "/exec"] == []
+    plan = spec_reads._record_or_404(flow.spec(), flow.att)["builderSession"]
+    assert "shares" not in (plan.get("nodeChecks") or {}) and "city" in plan["nodeChecks"], plan
+    if path == "solve":
+        assert filled["verification"] == {"status": "not-run", "reason": NOT_RUN}
+        assert flow.said("Solved 1 of 1")[-1] == (
+            "Solved 1 of 1 plan nodes. 1 of them reads what only a browser makes, so its code was not run: "
+            "run the dataflow to see it.")
+    else:
+        [said] = _said_in_its_own_chat(flow)
+        assert said.startswith("Wrote '") and said.endswith(f": {NOT_RUN}."), said
+
+
+def test_solve_this_node_corrects_it_by_the_run_that_failed_on_it(client, user_and_token, tmp_curio, monkeypatch):
+    """A person's run of the dataflow is where its code runs: what it said is
+    the next try's correction. With nothing failed, the code stays."""
+    from utk_curio.backend.app.execution import runtime_journal
+
+    flow = _sky_flow(client, user_and_token, monkeypatch, "node", NO_KEY, OF_THE_PASS)
+    flow.fill("node", "Shares")
+    assert flow.held("Shares") == NO_KEY
+    runtime_journal.record_execution(
+        flow.key, flow.pid, flow.ids["Shares"], code=NO_KEY, stdout="", stderr=LIST_INDEX, output={"path": ""},
+        started_at="2027-01-02T04:00:00Z", duration_ms=12, ran_by=flow.key)
+
+    filled = flow.fill("node", "Shares")
+
+    assert [(a["verdict"], a["kind"]) for a in filled["attempts"]] == [
+        ("fail", "execution-error"), ("not-executable", "not-executable")], filled
+    assert "TypeError: list indices must be integers" in flow.asked[-1]
+    assert flow.held("Shares") == OF_THE_PASS
+    runtime_journal.record_execution(
+        flow.key, flow.pid, flow.ids["Shares"], code=OF_THE_PASS, stdout="", stderr="", output={"path": "art-1"},
+        started_at="2027-01-02T04:01:00Z", duration_ms=12, ran_by=flow.key)
+    asked = len(flow.asked)
+    assert flow.fill("node", "Shares")["verdict"] == "not-executable" and len(flow.asked) == asked
+    assert _said_in_its_own_chat(flow)[-1] == f"Changed nothing in 'Shares': {NOT_RUN}."
