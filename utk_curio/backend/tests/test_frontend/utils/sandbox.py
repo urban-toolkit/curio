@@ -645,14 +645,15 @@ def _catalog_dataset_paths(code: str) -> dict[str, str]:
 
 def _catalog_resolution(code: str, username: str | None = None, node_type: str | None = None, **on_circles) -> dict:
     """``{"paths", "formats", "collections", "mediaDir", "models", "modelWeights",
-    "packageModules", "documentRules", "tiles"}`` for *code*, as the backend resolves them for
+    "packageModules", "documentRules", "tiles", "serverRuns"}`` for *code*, as the backend resolves them for
     ``/processPythonCode``, as *username* when given; see ``_catalog_dataset_paths``.
     ``modelWeights`` are the fetched weights a model reads in place,
     ``packageModules`` what the node of *node_type* may import from its package,
     ``documentRules`` the rules of the document it holds, when a function of
     that package takes it, and ``tiles`` the map tiles its ``curio_load_tiles`` calls ask for, of a
     photo that comes in *on_circles* too: the node's input, its ``filePath``,
-    ``dataType`` and ``inputSlots``.
+    ``dataType`` and ``inputSlots``. So are ``serverRuns``, what servers have of the
+    runs its ``curio_load_runs`` calls load.
 
     Asked for every node, not only one that names a dataset: ``mediaDir`` is
     where a node downstream of a collection writes the files it derives.
@@ -699,6 +700,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         f"call takes the bare manifest id with no '@major'."
     )
     assert not answer.get("tilesRefused"), f"a run of the node gets no map tiles: {answer['tilesRefused']}"
+    assert not answer.get("serverRunsRefused"), f"a run of the node gets no runs: {answer['serverRunsRefused']}"
     return {
         "paths": resolved,
         "formats": answer.get("formats") or {},
@@ -709,6 +711,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         "packageModules": answer.get("packageModules"),
         "documentRules": answer.get("documentRules"),
         "tiles": answer.get("tiles") or {},
+        "serverRuns": answer.get("serverRuns") or {},
     }
 
 
@@ -859,6 +862,7 @@ def execute_workflow_programmatically(
                 **({"document_rules": resolution["documentRules"]}
                    if resolution.get("documentRules") is not None else {}),
                 **({"tiles": resolution["tiles"]} if resolution.get("tiles") else {}),
+                **({"server_runs": resolution["serverRuns"]} if resolution.get("serverRuns") else {}),
                 # The wired circles, as the backend's runner sends them: each
                 # circle k is the code's input_k.
                 **({"input_slots": slots} if slots else {}),

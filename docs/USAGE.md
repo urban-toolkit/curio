@@ -109,6 +109,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 |---|---|---|
 | `--monitor-dir PATH` | `.curio/monitor/` | Where the monitor page keeps its histories, the Usage tab's figures and the open files of the last 90 days, across restarts, readable by the backend's own account alone. Name a folder outside `.curio` when your deploys delete it. See [DEPLOYMENT.md](DEPLOYMENT.md#the-monitor-page) |
 | `--backend-processes N` | 1 | How many backend processes serve, each keeping the dataflows it owns. Above 1 they serve behind nginx on the backend's host and port, which sends each request to the process that owns its dataflow; nginx must be on `PATH`, and `--dev` runs one. See [DEPLOYMENT.md](DEPLOYMENT.md#3-build-and-run) |
+| `--run-servers-file PATH` | none | The file of the servers this Curio may ask for [runs on another machine](#runs-on-another-machine), each with its key and its certificate. Without it, Curio asks none. See [DEPLOYMENT.md](DEPLOYMENT.md#servers-for-long-runs) |
 | `--js-parallelism N` | half the host's cores, from 2 to 16 | How many JavaScript nodes the sandbox runs at once |
 | `--read-parallelism N` | the CPUs the sandbox can use, from 2 to 8 | With isolation on, how many reads the sandbox makes at once: stored rasters, geo tables and lists and dicts for the page and for JavaScript nodes' inputs, the outputs a dict of more than 1 MiB that spells `outputs` names, the table a JavaScript node's list or dict saves, a JavaScript node's result of more than 1 MiB that its code writes in a layout of its own, a dataset's extent, zip exports, Parquet files' and JSON and GeoJSON datasets' previews, Parquet files' GeoJSON or CSV exports, the first rows the agents read of a Parquet dataset, the count of a CSV, JSON or GeoJSON dataset's rows, the media URLs a saved output's rows hold, a copy's table with its paths pointed at the account it goes into, GeoPackage, OSM PBF and shapefile imports, a Discovery job's reads (a source's files combined into one table, JSON Lines files, GTFS feeds, a collection's metadata tables, OpenStreetMap layers, and remote GeoParquet files and the areas placed on them), thumbnails, and the details of a collection's files. Each read runs in a process of its own with a memory budget of 1024 MB, but the read of the outputs a node's input names, of a saved output's media URLs, of a copy's paths and a Discovery job's reads, which have the node run's (`--exec-memory-mb`). The reads of a collection's files and a Discovery job's, which adds make several at once, take every slot but one, at least one, so with two slots or more they leave one that they never take, for any other read, a view's among them. The reads that draw map tiles share the places of those, at most half of the slots, each with a memory budget of 512 MB. The smaller copies of a large raster that map tiles are drawn from are made outside the slots, each within 1024 MB: one at a time for accounts, two with 8 slots or more, and one for dashboard visitors and hosted guests together. The tools of node packages that agents call run outside the slots too, each call within 1024 MB: two at a time for accounts, never two of one account, and one for hosted guests together, with twice as many of each with 8 slots or more |
 | `--map-tiles-max-gb GB` | `10` | How much disk the map tiles Curio makes of large rasters and of collections' raster files may take together in `.curio/data/map-tiles/`, for every account. Past it, those of the rasters shown longest ago go first, and are made again when a map asks for them. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
@@ -718,11 +719,12 @@ changed: the code, a widget value, a selection or a connection of its node or of
 a node above it.
 
 A run uses the stored result of a code node that nothing changed, instead of
-running its code again. Its code, inputs, packages, the datasets it reads and
-the [folders it names](#a-folder-that-something-else-writes) are those of its
-last result, however old, or of another from the last 7 days, on
-the same version of Curio, whether you, the dataflow's owner or an editor they
-invited made it. The node's output panel says when the result was made.
+running its code again. Its code, inputs, packages, the datasets it reads, the
+[folders it names](#a-folder-that-something-else-writes) and what a
+[server](#runs-on-another-machine) has of its runs are those of its last result,
+however old, or of another from the last 7 days, on the same version of Curio,
+whether you, the dataflow's owner or an editor they invited made it. The node's
+output panel says when the result was made.
 
 **Shift+click** on **Run this node** runs the node's code again though nothing
 changed. Use it on a node whose code reads what can change by itself, such as a
@@ -763,11 +765,11 @@ A dataflow opened while it runs shows the run going on. Opened afterwards, in
 any browser and after signing in again, it shows what was left: each node its
 last result, and the charts and maps drawn from those results. An Autark map or
 plot that also loads data or runs a pass draws its own last result. No node
-runs. One whose code, inputs, packages, datasets or folders changed since it ran
-shows its last result without the check mark on its icon, and the next run
-that needs it makes it again. A node with no such result shows its saved output, if
-its **Save output** is on, and otherwise waits for a run. A
-[dashboard](#dashboards) shows its saved outputs.
+runs. One whose code, inputs, packages, datasets or folders changed since it ran,
+or whose server has more of its runs, shows its last result without the check
+mark on its icon, and the next run that needs it makes it again. A node with no
+such result shows its saved output, if its **Save output** is on, and otherwise
+waits for a run. A [dashboard](#dashboards) shows its saved outputs.
 
 A dataflow has one last result of each node, whether its owner or an invited
 editor ran the node, and shows it to everyone who opens the dataflow, by its
@@ -811,6 +813,35 @@ node. **Run All** then runs it and the nodes below it. When nothing changed,
 - The folder is on the computer Curio runs on. A Curio started with `--deploy`
   reads files through the [Data Catalog](DATA-CATALOG.md) instead, and the call
   says so.
+
+### Runs on another machine
+
+A model that takes hours can run on a server of its own, while you go on working
+or close Curio. Its package has a node that holds the settings of the runs, and
+another, below it, that loads what the server has of them.
+
+1. Type the server's address into the field **Server** of the settings node.
+2. Press **Run All**. The server gets each run it does not have yet, and keeps it
+   on hold until whoever runs the server starts it.
+3. Open the dataflow again later. The node that loads the runs is out of date
+   once one of them has come further.
+4. Press **Run All** again. It brings what is new, and runs the nodes below.
+   Nothing on the server starts again, and when nothing is new, the stored
+   results are used.
+
+- Curio asks the servers that whoever runs it named
+  ([DEPLOYMENT.md](DEPLOYMENT.md#servers-for-long-runs)). For any other address
+  the node stops and says so.
+- The owner of a saved dataflow and the editors they invited send its runs. The
+  server is told their username. Everyone else sees what the server has, and the
+  node says why it sent nothing.
+- Curio runs nothing by itself. While the dataflow stays open, **Run All** asks
+  the server each time, and so does **Run this node**. With
+  [Run stale nodes automatically](#running-stale-nodes-automatically) on,
+  changing a widget of the settings sends the new runs.
+- When the server takes more than two seconds to answer, the dataflow opens with
+  the node out of date. A run waits longer, and the node says so when no answer
+  came.
 
 ### Running stale nodes automatically
 

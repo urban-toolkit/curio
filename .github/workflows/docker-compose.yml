@@ -1962,6 +1962,9 @@ jobs:
       CURIO_LIVE_SANDBOX_TOKEN: ci-sandbox-token-not-a-secret
       CURIO_LIVE_LAUNCH_DIR: /app
       CURIO_LIVE_EXEC_USER: curio-exec
+      # The file of the servers this Curio asks for runs, which the overlay hands
+      # over as the LLM endpoints' (live/test_exec_user_llm_endpoint.py).
+      CURIO_LIVE_CLOSED: /run/secrets/curio_run_servers
     steps:
       - *reclaim
 
@@ -1984,7 +1987,7 @@ jobs:
           # file itself, and could not once it is hardened. The seed runs after
           # the pull, so the stack's own image, never pulled, makes it root's.
           seed: |
-            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery .curio/source-tiles instance datasets
+            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery .curio/source-tiles .curio/server-runs instance datasets
             echo "another user's private dataset" > .curio/users/some-other-user/canary.txt
             echo "SECRET_KEY=ci-planted-not-a-secret" > ci-planted.env
             docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'
@@ -1993,6 +1996,9 @@ jobs:
             # deploy.yml writes it, which the overlay hands over as a secret.
             install -m 600 /dev/null ci-planted-llm-endpoint
             echo "api_key=ci-planted-not-a-secret" > ci-planted-llm-endpoint
+            # And that of the servers it asks for runs, the same way.
+            install -m 600 /dev/null ci-planted-run-servers
+            echo "key=ci-planted-not-a-secret" > ci-planted-run-servers
             # What a pip install keeps after downloading the files its package
             # leaves out (left_out_files.py): one release's folder under
             # .curio/fetched, which the boot's hardening closes as it closes

@@ -295,6 +295,7 @@ def execute_isolated(
     tiles=None,
     output_session=None,
     document_rules=None,
+    server_runs=None,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
 
@@ -346,7 +347,9 @@ def execute_isolated(
     *tiles* are the map tiles of the code's ``curio_load_tiles`` calls
     (``collections.tile_refs``), linked into the scratch directory from those
     this Curio keeps. A tile that is no longer there fails the node in words
-    (``staging.TilesNotStaged``) before any child starts.
+    (``staging.NotStaged``) before any child starts. So are the files of
+    *server_runs*, what servers have of the setups its ``curio_load_runs`` calls
+    name (``staging.stage_server_runs``).
 
     *user_key* switches the child into that user's own work directory instead:
     persistent and writable, where relative reads and writes in node code land.
@@ -399,7 +402,8 @@ def execute_isolated(
         staged_rules = staging.stage_document_rules(document_rules, scratch_dir)
         try:
             staged_tiles = staging.stage_source_tiles(tiles, scratch_dir)
-        except staging.TilesNotStaged as refused:
+            staged_runs = staging.stage_server_runs(server_runs or {}, scratch_dir)
+        except staging.NotStaged as refused:
             return _failure(str(refused))
 
         request = protocol.build_exec_request(
@@ -424,6 +428,7 @@ def execute_isolated(
             secrets=secrets,
             input_slots=input_slots,
             tiles=staged_tiles,
+            server_runs=staged_runs,
             accounts=own_files.accounts_of(user_key, library_keys),
         )
         if identity is not None:

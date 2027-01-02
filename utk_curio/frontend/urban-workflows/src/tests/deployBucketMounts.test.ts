@@ -148,11 +148,11 @@ describe("The deploy's bucket mount service", () => {
             const order = [
                 job.search(/printf ' {4}command: \[/),
                 once(job, `printf '    volumes: [%s]\\n' "$curio_volumes" >> "$site"`),
-                once(job, `printf '    secrets: [curio_llm_endpoint]\\n' >> "$site"`),
+                once(job, `printf '    secrets: [%s]\\n' "$curio_secrets" >> "$site"`),
                 once(job, "printf '  bucket-mounts:\\n"),
-                // The checkout's file by its absolute path, which reads right
-                // wherever the site file sits.
-                once(job, `printf 'secrets:\\n  curio_llm_endpoint:\\n    file: %s/.secrets/llm-endpoint\\n' "$PWD" >> "$site"`),
+                // Each the checkout's file by its absolute path, which reads
+                // right wherever the site file sits (deployRunServers.test.ts).
+                once(job, `printf 'secrets: {%s}\\n' "$secret_files" >> "$site"`),
                 once(job, "export COMPOSE_FILE=$COMPOSE_FILE:$site"),
             ];
             expect(order[0]).toBeGreaterThan(-1);

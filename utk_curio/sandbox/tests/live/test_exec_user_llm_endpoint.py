@@ -9,9 +9,11 @@ refuses it, in Python and in JavaScript, whose node has the network.
 Both jobs that run this plant the file: ``test-exec-user`` in the stack the
 boundary suite asks, and the Skill evaluations workflow's ``builds``, where
 agents write the code that runs, in its own stack before any of them does, with
-the models' real endpoint there or a stand-in when no model is asked. That job
-also names the files that would tell an agent the answer
-(``CURIO_LIVE_CLOSED``), which its image closes.
+the models' real endpoint there or a stand-in when no model is asked. Each names
+further files in ``CURIO_LIVE_CLOSED``: the first the file of the servers Curio
+asks for runs (``--run-servers-file``), which holds their keys and is a secret of
+the same kind, and that job the files that would tell an agent the answer, which
+its image closes.
 
 Each play goes over HTTP to the stack's backend, as a page sends one, from an
 account it signs up: nothing here imports from the project. A file that is not

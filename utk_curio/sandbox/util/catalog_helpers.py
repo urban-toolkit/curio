@@ -27,6 +27,9 @@
     ``path``: those of a box in degrees, or those ``tiles=[...]`` names by
     their ids. The backend reads the call in the code and sends its tiles with
     the run.
+``curio_load_runs(setup)``
+    The folder with what a server has of the runs of a setup, an input of the
+    node (``util/loaded_runs.py``). The backend reads this call in the code too.
 ``curio_load_model("<id>")``
     A Model Catalog model: its ``id``, ``folder``, ``manifest`` and ``path``,
     the ``.onnx`` file or checkpoint folder its manifest's entry names. Node
@@ -569,6 +572,7 @@ def install_catalog_helpers(
     tiles: dict | None = None,
     tiles_base: str | None = None,
     accounts: list | None = None,
+    server_runs: dict | None = None,
 ) -> None:
     """Put the catalog helpers into one execution's *namespace*.
 
@@ -585,8 +589,11 @@ def install_catalog_helpers(
     for the run (``staging.stage_source_tiles``), in folders below
     *tiles_base*. *accounts* are those whose files the run opens: a file a
     dataset names in another is opened in theirs (``own_files.owned``).
+    *server_runs* are the folders of the runs servers have
+    (``staging.stage_server_runs``).
     """
     from utk_curio.sandbox.util.collections import make_collection_helpers
+    from utk_curio.sandbox.util.loaded_runs import make_load_runs
     from utk_curio.sandbox.util.models import make_model_folder
     from utk_curio.sandbox.util.own_files import owned
 
@@ -676,6 +683,7 @@ def install_catalog_helpers(
     namespace["curio_load_data"] = curio_load_data
     namespace.update(collection_helpers)
     namespace["curio_load_model"] = curio_load_model
+    namespace["curio_load_runs"] = make_load_runs(server_runs)
     namespace["curio_segment"] = _renamed("curio_segment", "segment_images", message=SEGMENT_REMOVED)
     namespace["curio_dataset_path"] = _renamed(
         "curio_dataset_path",

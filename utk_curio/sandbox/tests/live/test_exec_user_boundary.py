@@ -556,6 +556,7 @@ DENIED = (
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/fetched", "the catalog files a pip install downloaded, which a node reads only as staged links"),
     (".curio/source-tiles", "the map tiles fetched once for every account, which a node reads only as links"),
+    (".curio/server-runs", "the files of servers' runs, which a node reads only as links, and who asked for what"),
 )
 
 

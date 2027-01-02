@@ -534,6 +534,16 @@ def without_rows(value):
     return value
 
 
+def only(value, keys):
+    """What the dict *value* holds under *keys*, but for a table or a raster:
+    what the backend reads of a node's input before the node runs (``/get``'s
+    ``only``), a few words that can stand beside megabytes. Nothing for a value
+    that is no dict."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: value[key] for key in keys if key in value and not _holds_frames({key: value[key]})}
+
+
 def _raster_described(dataset):
     """What a chip's preview shows of the rasterio *dataset*
     (``rasters.described``), or None when GDAL cannot say: ``/get`` still

@@ -34,7 +34,7 @@ import re
 import shutil
 from pathlib import Path
 
-from utk_curio.common import tile_files, tile_grid
+from utk_curio.common import server_runs, tile_files, tile_grid
 from utk_curio.sandbox.isolation import exec_folders
 from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.collections import tile_refs
@@ -1036,16 +1036,22 @@ TILES_DIR = "tiles"
 TILE_GONE = "A map tile this node reads is no longer on Curio's server. Run this node again to download it again."
 
 
-class TilesNotStaged(StagingError):
-    """A run's map tiles could not be linked for it. Its words are the node's
-    output, and name no path."""
+#: Where what servers computed for a run is, inside the run's own folder, and what
+#: a run says when a file of it is no longer where the backend found it.
+SERVER_RUNS_DIR = "server_runs"
+RUNS_GONE = "A file of the runs this node reads is no longer on Curio's server. Run this node again to get it again."
 
 
-def tiles_not_staged(error):
-    """The :class:`TilesNotStaged` of an ``OSError`` that is no missing tile,
-    with the system's own words, such as ``No space left on device``."""
+class NotStaged(StagingError):
+    """What a run reads, its map tiles or the files of a server's runs, could not
+    be linked for it. Its words are the node's output, and name no path."""
+
+
+def not_staged(error, what="the map tiles it reads"):
+    """The :class:`NotStaged` of an ``OSError`` that is no missing file, with the
+    system's own words, such as ``No space left on device``."""
     said = os.strerror(error.errno) if error.errno else type(error).__name__
-    return TilesNotStaged(f"Curio could not give this node the map tiles it reads ({said}). Run this node again.")
+    return NotStaged(f"Curio could not give this node {what} ({said}). Run this node again.")
 
 
 def stage_source_tiles(tiles, run_dir):
@@ -1062,8 +1068,8 @@ def stage_source_tiles(tiles, run_dir):
 
     Returns, by each photo's dataset, its ``folder`` relative to *run_dir*, None
     when none of its tiles has a picture, and its ``calls`` as they came. Raises
-    :class:`TilesNotStaged` when a tile is not there (:data:`TILE_GONE`) or
-    cannot be linked.
+    :class:`NotStaged` when a tile is not there (:data:`TILE_GONE`) or cannot be
+    linked.
     """
     staged = {}
     for index, (dataset_id, photo) in enumerate(tile_refs(tiles).items()):
@@ -1072,38 +1078,81 @@ def stage_source_tiles(tiles, run_dir):
             for tile_id, ext in listed:
                 if ext is not None:
                     tile = tile_grid.tile_of_id(tile_id)
-                    files.setdefault(tile_files.shard(tile), set()).add(tile_files.file_name(tile, ext))
+                    name = tile_files.file_name(tile, ext)
+                    files.setdefault((photo["store"], tile_files.shard(tile)), {})[name] = name
         folder = f"{TILES_DIR}/{index}" if files else None
         if folder:
             try:
-                _link_tiles(photo["store"], files, run_dir, folder)
-            except (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile):
-                # Not there, or no file and no folder of the store's own.
-                raise TilesNotStaged(TILE_GONE) from None
+                _link_files(tile_files.store_root(), files, run_dir, folder)
+            except _GONE:
+                raise NotStaged(TILE_GONE) from None
             except OSError as error:
-                raise tiles_not_staged(error) from None
+                raise not_staged(error) from None
         staged[dataset_id] = {"folder": folder, "calls": photo["calls"]}
     return staged
 
 
-def _link_tiles(store, files, run_dir, into):
-    """Link *files*, the names of a photo's tiles by the folder each is in
-    (``tile_files.shard``), from the store's folder *store* into *into*, below
-    *run_dir*. A file with nothing in it is no tile, as in the backend's own
-    look at its store."""
+def stage_server_runs(asked, run_dir):
+    """Give a run what servers have of the setups it asked about, each in a folder
+    of its own, ``<run_dir>/server_runs/<n>/``: what the server answered, in
+    ``answer.json``, the setup's document, in ``document.json``, and the files of
+    each run, in a folder named by its id, each by its name.
+
+    *asked* is what the run's request holds (``common/server_runs.handed``, which
+    checked it). It names a file by its digest, never by a path: a run's links
+    come from where the backend keeps those files and from nowhere else, as its
+    map tiles do (:func:`stage_source_tiles`).
+
+    Returns the folder of each setup by the setup's digest. Raises
+    :class:`NotStaged`.
+    """
+    staged = {}
+    for index, (digest, held) in enumerate(asked.items()):
+        folder, files = f"{SERVER_RUNS_DIR}/{index}", {}
+        for run, names in held["files"].items():
+            for name, sha256 in names.items():
+                inside, _, last = f"{folder}/{run}/{name}".rpartition("/")
+                files.setdefault(inside, {}).setdefault(("files", sha256[:2]), {})[last] = sha256
+        try:
+            with exec_folders.open_base(run_dir) as run:
+                run.modes = (0o755, exec_folders.FIXED_MODE)
+                with run.reach(folder.split("/"), create=True) as place:
+                    for name in ("answer", "document"):
+                        with os.fdopen(place.create(f"{name}.json"), "w", encoding="utf-8") as file:
+                            json.dump(held[name], file)
+            for inside, named in files.items():
+                _link_files(server_runs.root(), named, run_dir, inside)
+        except _GONE:
+            raise NotStaged(RUNS_GONE) from None
+        except OSError as error:
+            raise not_staged(error, "the files of its runs") from None
+        staged[digest] = os.path.join(str(run_dir), folder)
+    return staged
+
+
+#: What says that a file is not in a store: it is not there, or what is there is
+#: no file, or in no folder, of the store's own.
+_GONE = (FileNotFoundError, exec_folders.LinkRefused, exec_folders.NotARegularFile)
+
+
+def _link_files(root, files, run_dir, into):
+    """Link *files* of the store *root* into *into*, below *run_dir*. By the
+    folder of the store each is in, its names one below the other, they give the
+    name of each in the store by the name it gets. A file with nothing in it is
+    none, as in the backend's own look at its store."""
     with contextlib.ExitStack() as opened:
         run = opened.enter_context(exec_folders.open_base(run_dir))
         # A copy has the store's mode too, whatever the creation mask.
         run.modes = (0o755, exec_folders.FIXED_MODE)
         target = opened.enter_context(run.reach(into.split("/"), create=True))
-        kept = opened.enter_context(exec_folders.open_base(tile_files.store_root()))
+        kept = opened.enter_context(exec_folders.open_base(root))
         for folder, names in files.items():
-            with kept.reach([store, folder]) as source:
-                for name in names:
+            with kept.reach(folder) as source:
+                for new_name, name in names.items():
                     status = source.stat_entry(name)
                     if status is None or not status.st_size:
-                        raise FileNotFoundError(errno.ENOENT, "no such tile", name)
-                    target.link_in(source, name, name)
+                        raise FileNotFoundError(errno.ENOENT, "no such file", name)
+                    target.link_in(source, name, new_name)
 
 
 def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, art_id=None):

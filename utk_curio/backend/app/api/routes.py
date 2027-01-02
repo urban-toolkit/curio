@@ -1,4 +1,5 @@
 import contextlib
+from dataclasses import replace
 from pathlib import PurePosixPath
 
 from flask import request, abort, jsonify, g, Response, current_app
@@ -613,7 +614,8 @@ def relay_output_file(file_name, session_id):
 @require_auth
 def process_python_code():
     body = request.json
-    run = node_exec.NodeRun.from_request_json(body, started_by=run_starter.of(g.user))
+    # A person's own run of a node, who may have a server take what it computes.
+    run = replace(node_exec.NodeRun.from_request_json(body, started_by=run_starter.of(g.user)), may_send=True)
     try:
         # How far the node's downloads on first use have come, which the page
         # asks while it waits (``/processPythonCode/progress``), under the id

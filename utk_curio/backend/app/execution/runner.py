@@ -43,7 +43,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.common import autk_data_compiler
-from utk_curio.common import redaction
+from utk_curio.common import redaction, server_runs
 from utk_curio.sandbox import run_place
 
 SANDBOX_CONNECT_TIMEOUT_S = 30
@@ -863,6 +863,29 @@ def run_through_node(
             if brought.tiles:
                 payload["tiles"] = brought.tiles
             code_problem, download_problem = _why_no_tiles(brought.refused)
+        if is_py and code_problem is None and download_problem is None and server_runs.FUNCTION in payload["code"]:
+            # What a server has of the runs the node's code loads, as on Play,
+            # but that it is sent none: nobody started this run to have it
+            # compute anything.
+            from utk_curio.backend.app.execution import run_servers
+            from utk_curio.backend.app.execution.node_exec import read_setup
+            from utk_curio.backend.app.packages.service import package_of_node
+
+            def setup_on(circle: int):
+                name = run_tiles.stored_on(circle, file_path, data_type, input_slots)
+                return name, read_setup(name, session_id=session_id, account=read_key, owners=read_owners) if name else {}
+
+            try:
+                with _downloads_told(downloads, node.id):
+                    runs = run_servers.bring(payload["code"], setup_on, **package_of_node(
+                        acting_key if owners is not None else exec_user_key or user_key, node.raw_type, project_id,
+                        owners=owners,
+                    ))
+            except SandboxTransportError as exc:
+                return _sandbox_unreachable(report, exc, keys_now(), secrets)
+            if runs.handed:
+                payload["server_runs"] = runs.handed
+            download_problem = runs.refused
         if is_py and code_problem is None and download_problem is None:
             # The folders and files outside Curio the node's code names, looked
             # at as it is about to run, as on Play: what a node above wrote is

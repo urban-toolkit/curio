@@ -203,14 +203,16 @@ def _check_inline_value(kind, value):
 
 
 def validate_payload(payload, *, _depth=0):
-    """Validate one output descriptor, recursing into ``outputs`` bundles.
+    """Validate one output descriptor, recursing into ``outputs`` bundles and
+    into lists and dicts that name their items.
 
     Returns the normalized descriptor. Raises :class:`ProtocolError` on
     anything the parent should not act on.
     """
-    if _depth > 2:
-        # A tuple of tuples of tuples is not a shape Curio produces, and
-        # unbounded recursion here is a denial-of-service on the parent.
+    if _depth > 3:
+        # An output holds others three levels down at most, as a dict of a
+        # table and a list with a dict of rasters for each of its rows does.
+        # Unbounded recursion here is a denial-of-service on the parent.
         raise ProtocolError("output nesting is too deep")
     if not isinstance(payload, dict):
         raise ProtocolError(f"output descriptor must be an object, got {type(payload).__name__}")
@@ -555,6 +557,7 @@ def build_exec_request(
     tiles=None,
     accounts=None,
     document_rules=None,
+    server_runs=None,
 ):
     """Assemble the request the parent hands to the zygote.
 
@@ -622,6 +625,8 @@ def build_exec_request(
         # {datasetId: {"folder": the linked tiles, relative to scratch_dir,
         # "calls": {call_key: [[tile id, ending or None], ...]}}}.
         "tiles": dict(tiles or {}),
+        # {digest of a setup: the folder of its runs}: curio_load_runs.
+        "server_runs": dict(server_runs or {}),
         "media_dir": str(media_dir) if media_dir else None,
         "accounts": list(accounts or []),
         "session_imports": list(session_imports or []),

@@ -45,6 +45,7 @@ from dataclasses import replace
 from typing import NamedTuple, Optional
 
 from utk_curio.backend.app.runs import kept
+from utk_curio.common import server_runs
 
 log = logging.getLogger(__name__)
 
@@ -177,7 +178,8 @@ class _Steps:
     input's value says, which an open does not read (:meth:`keyed`), and a copy
     reads for a result a page made (:meth:`pick`). *seen* is what the walks of
     one open or one copy found at the folders and files the nodes name by their
-    path (``named_paths.look``), each looked at once for all of them. Raises
+    path (``named_paths.look``), each looked at once for all of them, and what
+    servers have of the runs they load (``run_servers.seen``). Raises
     ``run_engine.PlanError`` for a dataflow that cannot be planned."""
 
     def __init__(
@@ -213,7 +215,8 @@ class _Steps:
         codes.update({
             (node_id, place): call.code for node_id, calls in self.picks.items() for place, call in enumerate(calls)
         })
-        self.datasets = _datasets_by_node(codes, project_id, owner, seen)
+        self.seen = {} if seen is None else seen
+        self.datasets = _datasets_by_node(codes, project_id, owner, self.seen)
         self.packages = kept.packages_key(kept.packages_fingerprint(user_key))
         # An editor's step may name packages of his own.
         self.stores = kept.members_keys(project_id)
@@ -246,6 +249,7 @@ class _Steps:
         of Curio, the last one made from what makes this input tells: the
         input can have been made again since, and hold another value. Both None
         when no output does."""
+        from utk_curio.backend.app.execution import run_servers
         from utk_curio.backend.app.execution.run_engine import reads_no_input, step_input
 
         step = self.plan.steps[node_id]
@@ -265,11 +269,20 @@ class _Steps:
                 packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
             )
 
+        def reads(call, read) -> tuple:
+            # What a server has of the runs it loads is told by its input, which
+            # only the walk knows.
+            return call, {**read, **run_servers.seen(
+                call.code, input_ref, call.slots, self.seen, sends=False, within=run_servers.OPEN_S,
+            )}
+
         if node_id in self.sent:
             self._with_its_chips(step, input_ref)
-            chosen = self.calls[node_id], self.datasets[node_id]
+            chosen = reads(self.calls[node_id], self.datasets[node_id])
         else:
-            choices = [(call, self.datasets[node_id, place]) for place, call in enumerate(self.picks.get(node_id, ()))]
+            choices = [
+                reads(call, self.datasets[node_id, place]) for place, call in enumerate(self.picks.get(node_id, ()))
+            ]
             for tell in (key, now):
                 if node_id not in self.picked:
                     told = {self.known.get(tell(*choice)): place for place, choice in enumerate(choices)}
@@ -664,7 +677,8 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
     any below one that did not: its node would show it as made from what the
     copy shows above it. The walk of the copy gives each its key: one it has
     none for shows out of date, and so does one whose code names a folder or a
-    file by its path, since nothing tells what its run saw there."""
+    file by its path, or loads a server's runs, since nothing tells what its run
+    saw there."""
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import artifact_row
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
@@ -698,7 +712,8 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
             continue
         # The codes of the choices of a picked one name the same paths.
         code = (copy.calls.get(ref.node_id) or copy.picks[ref.node_id][0]).code
-        found[ref.node_id] = LAST if named_paths.in_code(code) else BY_KEY, folders, {
+        unseen = named_paths.in_code(code) or server_runs.FUNCTION in code
+        found[ref.node_id] = LAST if unseen else BY_KEY, folders, {
             "node_id": ref.node_id, "step_key": "", "made_from": None, "session_id": to,
             "output": json.dumps({"path": ref.filename, "dataType": ref.data_type or ""}),
             "output_path": ref.filename, "artifact_ids": json.dumps(held["ids"]), "size_bytes": held["bytes"],

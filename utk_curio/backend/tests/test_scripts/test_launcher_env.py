@@ -602,6 +602,7 @@ def test_only_with_examples_seeds_examples():
 
 AGENT_AND_BUILD_KEYS = (
     "CURIO_DEFAULT_LLM_ENDPOINT_FILE",
+    "CURIO_RUN_SERVERS_FILE",
     "CURIO_SEARCH_URL",
     # The LLM settings the endpoint file replaced: a start refuses them.
     *RETIRED_VARIABLES,
@@ -946,6 +947,80 @@ class TestTheEndpointFileUnderDeploy:
         assert ENDPOINT_FILE not in os.environ
 
 
+# ── The servers this Curio may ask for runs: handled as the endpoint file is ──
+
+SERVERS_FILE = "CURIO_RUN_SERVERS_FILE"
+
+
+@pytest.fixture(scope="module")
+def run_server():
+    """A server of runs, which listens nowhere: its key and its certificate."""
+    from utk_curio.backend.tests._support.run_server import RunServer
+
+    return RunServer("runs.example.test")
+
+
+def _servers_file(tmp_path, text, mode=0o600):
+    path = tmp_path / "run-servers"
+    path.write_text(text, encoding="utf-8")
+    os.chmod(path, mode)
+    return path
+
+
+class TestTheServersFile:
+    def test_only_its_path_is_in_the_environment_and_the_backend_reads_it(self, tmp_path, run_server):
+        path = _servers_file(tmp_path, run_server.section)
+
+        set_environment_variables(**BASE, run_servers_file=str(path))
+
+        assert os.environ[SERVERS_FILE] == str(path.resolve())
+        environment = json.dumps(dict(os.environ))
+        assert run_server.key not in environment and "runs.example.test" not in environment
+        read = "[[name, s.name, s.port, s.key, s.certificate.hex()] for name, s in m.RUN_SERVERS.items()]"
+        assert _fresh("utk_curio.backend.config", read) == [
+            ["runs.example.test", "runs.example.test", 443, run_server.key, run_server.certificate.hex()],
+        ]
+
+    def test_without_it_curio_asks_no_server(self):
+        set_environment_variables(**BASE)
+
+        assert SERVERS_FILE not in os.environ
+        assert _fresh("utk_curio.backend.config", "m.RUN_SERVERS") == {}
+
+    def test_a_file_it_cannot_use_stops_the_start(self, tmp_path, run_server):
+        for make, fragment in (
+            (lambda: tmp_path / "no-such-file", "does not exist"),
+            (lambda: tmp_path, "cannot be read"),
+            (lambda: _servers_file(tmp_path, run_server.section.replace("port=443", "port=443a")), "has a port"),
+        ):
+            with pytest.raises(SystemExit) as stopped:
+                set_environment_variables(**BASE, run_servers_file=str(make()))
+
+            message = str(stopped.value)
+            assert message.startswith("Refusing to start: ") and fragment in message, message
+            assert run_server.key not in message and SERVERS_FILE not in os.environ
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX accounts and modes")
+    def test_under_deploy_only_its_owner_may_read_it(
+        self, tmp_path, run_server, linux_host, has_exec_account, monkeypatch,
+    ):
+        """Not the execution user, nor the system account of one of Curio's
+        accounts, which one that owns the file would be."""
+        path = _servers_file(tmp_path, run_server.section)
+        _exec_account(monkeypatch, path)
+        set_environment_variables(**BASE, deploy=True, run_servers_file=str(path))
+        assert os.environ.pop(SERVERS_FILE) == str(path.resolve())
+
+        path.chmod(0o644)
+        with pytest.raises(SystemExit, match="the execution user can read"):
+            set_environment_variables(**BASE, deploy=True, run_servers_file=str(path))
+        path.chmod(0o600)
+        uid = _owned_by_the_account_41(monkeypatch, path)
+        with pytest.raises(SystemExit, match=f"is owned by uid {uid}"):
+            set_environment_variables(**BASE, deploy=True, run_servers_file=str(path))
+        assert SERVERS_FILE not in os.environ
+
+
 class _Started:
     """A child the launcher believes it started and still running."""
 
@@ -1014,7 +1089,7 @@ def _child_environments(monkeypatch):
 
 BACKEND_ONLY = (
     "CURIO_DEFAULT_LLM_API_KEY", "CURIO_DEFAULT_LLM_BASE_URL",
-    "GUEST_LLM_API_KEY", "GUEST_LLM_BASE_URL", ENDPOINT_FILE,
+    "GUEST_LLM_API_KEY", "GUEST_LLM_BASE_URL", ENDPOINT_FILE, SERVERS_FILE,
 )
 
 
@@ -1022,14 +1097,18 @@ BACKEND_ONLY = (
 # variables back, and a monkeypatch undo after them would delete it.
 
 
-def test_only_the_backend_starts_with_the_endpoint_and_its_file(tmp_path, monkeypatch):
-    set_environment_variables(**BASE, llm_endpoint_file=str(_endpoint_file(tmp_path)))
+def test_only_the_backend_starts_with_the_endpoint_and_its_files(tmp_path, monkeypatch, run_server):
+    set_environment_variables(
+        **BASE, llm_endpoint_file=str(_endpoint_file(tmp_path)),
+        run_servers_file=str(_servers_file(tmp_path, run_server.section)),
+    )
     for name in ("GUEST_LLM_API_KEY", "GUEST_LLM_BASE_URL"):
         os.environ[name] = "guest-fake-value-0003"
 
     environments = _child_environments(monkeypatch)
 
     assert environments["backend"][ENDPOINT_FILE] == os.environ[ENDPOINT_FILE]
+    assert environments["backend"][SERVERS_FILE] == os.environ[SERVERS_FILE]
     assert environments["backend"]["GUEST_LLM_API_KEY"] == "guest-fake-value-0003"
     for child in ("sandbox", "frontend", "frontend (--dev)"):
         held = [name for name in BACKEND_ONLY if name in environments[child]]

@@ -449,6 +449,7 @@ def start_run(
     fresh: bool = False,
     trigger: Optional[str] = None,
     rerun_of: Optional[str] = None,
+    may_send: bool = False,
 ) -> DataflowRun:
     """Run *project_id*'s dataflow as its doc holds it, one node of it, or
     several nodes (*target_node_ids*: an automatic run, #845), on a thread of
@@ -456,7 +457,8 @@ def start_run(
     (:func:`_dataflow_for_runs`), as the account :func:`_runs_as` names. A node
     nothing changed of uses its kept
     result; with *fresh*, those the run is asked for compute it again, every
-    node when it names none. Refused for a guest, for anyone else, while
+    node when it names none. With *may_send*, as a person's own start says, its
+    steps may have a server take new runs (``node_exec.sends_runs``). Refused for a guest, for anyone else, while
     *user* runs the dataflow already, and past *user*'s cap, and first of all
     in a process that does not own the dataflow
     (``collaboration/owner_guard.py``): nothing of the run is kept there."""
@@ -524,7 +526,7 @@ def start_run(
     app = current_app._get_current_object()
     events = _run_thread(
         app, run_id, user.id, token, project_id, plan, spec, ukey,
-        records_outputs=role == access.OWNER, started_by=run_starter.of(user), fresh=fresh,
+        records_outputs=role == access.OWNER, started_by=run_starter.of(user), fresh=fresh, may_send=may_send,
     )
     # Made before the run's job starts, so a Stop right after the start finds
     # it: the run's thread takes this flag, and drops it as it ends.
@@ -562,7 +564,7 @@ def _token_taken_out(token: Optional[str]) -> Optional[dict]:
 
 def _run_thread(
     app, run_id, user_id, token, project_id, plan, spec, user_key=None, *, records_outputs=True,
-    started_by=None, fresh=False,
+    started_by=None, fresh=False, may_send=False,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine, record each event, pass it on.
     Each step runs as *user_id*, with *token*, and is started by *started_by*,
@@ -570,7 +572,8 @@ def _run_thread(
     *user_key* is the store key of the dataflow's owner, whose packages say
     what each node's template declares. With *records_outputs*, the owner's run, an output is recorded
     in the dataflow as ``save_policy`` says; an invited editor's run records
-    none, as their Play does not. *fresh* is :func:`start_run`'s.
+    none, as their Play does not. *fresh* and *may_send* are
+    :func:`start_run`'s.
 
     The run counts once in the monitor's Usage tab (``monitor/usage.py``'s
     ``run``), from its start to its end: as it finishes, failed when it ends
@@ -581,7 +584,7 @@ def _run_thread(
     record says it ended: a start of the dataflow that reads that end is not
     refused for this run, while its thread still tells its followers the end."""
     from utk_curio.backend import config
-    from utk_curio.backend.app.execution import node_exec, runtime_journal
+    from utk_curio.backend.app.execution import node_exec, run_servers, runtime_journal
     from utk_curio.backend.app.execution.run_engine import run_events
     from utk_curio.backend.app.monitor import usage as monitor_usage
     from utk_curio.backend.app.execution.save_policy import (
@@ -634,7 +637,10 @@ def _run_thread(
             packages = kept.packages_key(owners, kept.own_packages(f"{step.node_type} {call.code}", *own))
             key = kept.call_key(
                 call, packages=packages, node_type=step.node_type,
-                datasets=kept.datasets_read(call.code, project_id, user),
+                datasets=kept.datasets_read(call.code, project_id, user, runs=run_servers.seen(
+                    call.code, call.input, call.slots, {},
+                    sends=node_exec.sends_runs(user, node_run)[0], within=run_servers.ASK_S,
+                )),
             )
             reply = kept.kept_reply(project_id, key, maker, node_id=step.node_id)
             if reply is None:
@@ -660,6 +666,8 @@ def _run_thread(
             input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
             input_reads=dict(reads_by_output),
             started_by=started_by,
+            # A node no installed package provides runs nothing, so sends nothing.
+            may_send=may_send and step.role != "missing",
         )
 
     def stored(step, code, input_ref):
@@ -879,14 +887,14 @@ def stop_runs() -> list:
     return live
 
 
-def rerun(user, token: Optional[str], run_id: str) -> DataflowRun:
+def rerun(user, token: Optional[str], run_id: str, *, may_send: bool = False) -> DataflowRun:
     """Run what *run_id* ran again: the whole dataflow, the same node, or the
-    same nodes."""
+    same nodes. *may_send* is :func:`start_run`'s."""
     run = get_run(user, run_id)
     return start_run(
         user, token, run.project_id,
         target_node_id=run.target_node_id, target_node_ids=run.target_ids,
-        trigger="rerun", rerun_of=run.id,
+        trigger="rerun", rerun_of=run.id, may_send=may_send,
     )
 
 

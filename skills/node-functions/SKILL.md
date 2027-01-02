@@ -58,6 +58,14 @@ Reads tiles of an aerial photo kept as map tiles, which is one row whose `ext` i
 - `zoom`: the zoom of the tiles it gives; None is the photo's own.
 - `most`: the most tiles the node takes, past which the run ends and downloads none; None is the source's limit for a run.
 
+### curio_load_runs(setup)
+
+Engines: python.
+
+Gives the path of a folder with the runs a server has of a setup, for a model that runs there for hours: what the server answered (`answer.json`), the setup's document (`document.json`) and the files of each run so far, in a folder named by the run's id, such as `folder = curio_load_runs(input_0)`. Curio asks the server and downloads the files before the node runs, and the node is out of date once the server has something new.
+
+- `setup`: an input of the node, such as `input_0`, which holds the server's address under `server` and what to run under `ensemble`.
+
 ### curio_derived_file(dataset_id, file_id, t_ms, ext=None, *, kind="video", tag=None)
 
 Engines: python.

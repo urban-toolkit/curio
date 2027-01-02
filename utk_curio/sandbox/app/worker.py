@@ -521,26 +521,27 @@ def _stage_package_modules(package_modules):
     return run_dir, (os.path.join(run_dir, staged["root"]), tuple(staged["names"]))
 
 
-def _stage_tiles(tiles):
-    """The map tiles the node's code reads, linked into a folder of this run's
-    own as the isolated path links them into the child's scratch.
+def _stage_files(tiles, server_runs):
+    """The map tiles the node's code reads and what servers have of its runs,
+    linked into a folder of this run's own as the isolated path links them into
+    the child's scratch.
 
-    Returns ``(run_dir, staged)``: *run_dir* is removed when the run ends, and
-    *staged* is what ``install_catalog_helpers`` takes. ``(None, {})`` for a run
-    that reads none. Raises ``staging.TilesNotStaged``, and leaves no folder,
-    when the tiles cannot be linked: the node then fails in its words."""
-    if not tiles:
-        return None, {}
+    Returns ``(run_dir, tiles, runs)``: *run_dir* is removed when the run ends,
+    and the others are what ``install_catalog_helpers`` takes. ``(None, {}, {})``
+    for a run that reads neither. Raises ``staging.NotStaged``, and leaves no
+    folder, when they cannot be linked: the node then fails in its words."""
+    if not tiles and not server_runs:
+        return None, {}, {}
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch, make_scratch_dir
     from utk_curio.sandbox.util.parsers import _shared_data_dir
-    from utk_curio.sandbox.util.staging import stage_source_tiles, tiles_not_staged
+    from utk_curio.sandbox.util.staging import not_staged, stage_server_runs, stage_source_tiles
 
     try:
         run_dir = make_scratch_dir(str(_shared_data_dir()))
     except OSError as error:
-        raise tiles_not_staged(error) from None
+        raise not_staged(error, "the map tiles it reads" if tiles else "the files of its runs") from None
     try:
-        return run_dir, stage_source_tiles(tiles, run_dir)
+        return run_dir, stage_source_tiles(tiles, run_dir), stage_server_runs(server_runs or {}, run_dir)
     except BaseException:
         cleanup_scratch(run_dir)
         raise
@@ -592,7 +593,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
                  imports_session=None, model_weights=None, tiles=None, output_session=None, accounts=None,
-                 document_rules=None):
+                 document_rules=None, server_runs=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -648,6 +649,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 those this Curio keeps (``collections.tile_refs``), linked into
                 a folder of this run's own until it ends.
 
+    server_runs: what servers have of the setups the code's curio_load_runs
+                calls name (``common/server_runs.handed``), in the same folder.
+
     package_modules: {"root", "names"}, or a list of them: the modules the
                 node's package ships beside its templates, and those of the
                 packages it depends on, importable by name for this run only
@@ -682,7 +686,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.util import documents, input_names, output_files, own_files
     from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
-    from utk_curio.sandbox.util.staging import TilesNotStaged
+    from utk_curio.sandbox.util.staging import NotStaged
     from utk_curio.sandbox.util.user_code import compile_user_code
 
     # _exec_lock serializes sys.stdout mutation, os.chdir and os.environ.
@@ -703,8 +707,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         t_load = t_code = t_save = t0
         # #468: the package's own modules, importable until the run ends.
         modules_dir, modules = _stage_package_modules(package_modules)
-        # The folder of the map tiles the code reads, until the run ends.
-        tiles_dir = None
+        # The folder of the map tiles and the runs the code reads, until the run
+        # ends.
+        files_dir = None
         # The id the output is stored as, and the folder of the files the run
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
@@ -737,7 +742,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
 
                 from utk_curio.sandbox.util.catalog_helpers import install_catalog_helpers
 
-                tiles_dir, staged_tiles = _stage_tiles(tiles)
+                files_dir, staged_tiles, staged_runs = _stage_files(tiles, server_runs)
                 install_catalog_helpers(
                     ns,
                     data_path=_make_curio_data_path(dataset_paths),
@@ -748,7 +753,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     model_weights=model_weights,
                     output_dir=str(output_files.run_output_dir(art_id, made_in)),
                     tiles=staged_tiles,
-                    tiles_base=tiles_dir,
+                    tiles_base=files_dir,
+                    server_runs=staged_runs,
                     accounts=accounts,
                 )
                 # Code that still reads `arg` or `input`, or holds a chip spelled
@@ -825,11 +831,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
 
-        except (NotALiteral, InputNotLoaded, TilesNotStaged) as refused:
+        except (NotALiteral, InputNotLoaded, NotStaged) as refused:
             # A bundled input whose text is not a literal, an input whose read
-            # raised a KeyError or was refused in words, or a map tile that is
-            # not there: the node fails with the message alone, as on the
-            # isolated path, before its code runs.
+            # raised a KeyError or was refused in words, or a map tile or a file
+            # of a run that is not there: the node fails with the message alone,
+            # as on the isolated path, before its code runs.
             captured_stderr.write(str(refused))
         except (TableNotWritten, RasterNotWhole) as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
@@ -845,7 +851,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         finally:
             _put_back_the_environment(original_environment)
             os.chdir(original_dir)
-            for run_dir in (modules_dir, tiles_dir):
+            for run_dir in (modules_dir, files_dir):
                 if run_dir:
                     cleanup_scratch(run_dir)
             if not result['path']:

@@ -15,6 +15,7 @@ Assumed setup: a Linux server with the hostname already pointing at it, Docker E
   - [Curio's dataflows](#curios-dataflows)
   - [Bucket mounts](#bucket-mounts)
   - [Web search](#web-search)
+  - [Servers for long runs](#servers-for-long-runs)
 - [2. Configure Caddy](#2-configure-caddy)
 - [3. Build and run](#3-build-and-run)
   - [The GPU](#the-gpu)
@@ -66,10 +67,11 @@ match the deployed commit too. Pass `--packages-root` or `--discovery-root` to
 
 ### Outbound requests
 
-Three features make outbound requests on a user's behalf: the Discovery
-Catalog, JavaScript nodes and a user's own LLM configurations. A JavaScript node's Node.js has the network the container
-has, with no address policy, loopback included; isolated Python node code has
-no network. Every Discovery Catalog URL - search,
+Four features make outbound requests on a user's behalf: the Discovery
+Catalog, JavaScript nodes, a user's own LLM configurations and nodes that load
+the runs of a [server](#servers-for-long-runs). A JavaScript node's Node.js has
+the network the container has, with no address policy, loopback included;
+isolated Python node code has no network. Every Discovery Catalog URL - search,
 describe, download, and each redirect hop - passes the same default-deny
 address policy the agent tools use: https/http only, private, loopback,
 link-local and reserved addresses refused *after* DNS resolution, each
@@ -82,6 +84,11 @@ A user's own LLM configuration is not checked: an OpenAI-compatible one's
 requests, API Settings' model list among them, go to the server its base URL
 names, wherever that server is, as the requests of `--llm-endpoint-file`'s
 endpoints do.
+
+A node that loads the runs of a server reaches the servers of
+`--run-servers-file` and no other, wherever they are: each at the address and
+port of its section, over TLS, while it shows the certificate the section
+holds.
 
 What a deployment should know:
 
@@ -660,6 +667,85 @@ in JSON of at most 256 KiB. Without `--agent-search-url`, agents search
 DuckDuckGo's keyless Instant Answer API, and `searchProvider` reads
 `api.duckduckgo.com`.
 
+### Servers for long runs
+
+A model that takes hours can run on a server of its own, on another machine. A
+node then loads what its runs have made so far: Curio asks the server about
+them, downloads their files, and puts the node out of date once there is more
+([USAGE.md](USAGE.md#runs-on-another-machine)).
+[`docker/wrf-server/`](../docker/wrf-server/README.md) makes such a server of a
+machine of yours, for the weather model WRF.
+
+Curio asks only the servers in the file that `--run-servers-file` names, and
+none without the flag. The file holds one section per server, named by the
+address people type for it, in lower case and with no port. Whoever runs the
+server gives you the section, with the key it has for this Curio:
+
+```ini
+[runs.example.org]
+port=8443
+key=<64 hex digits>
+certificate=<the server's certificate, DER in base64, on one line>
+```
+
+| Line | What it sets |
+|---|---|
+| `key` | What the server knows this Curio by. Required. |
+| `certificate` | The one certificate the server shows, made for the section's name. Required. Curio speaks with nobody who shows another, whoever signed it. |
+| `port` | The port the server answers at, 443 when left out. |
+
+Lines starting with `#` or `;` are comments.
+
+To set it up on a server:
+
+1. Write the file as you write the [LLM endpoint file](#llm-configurations):
+   outside the checkout, or in a folder git and Docker ignore, readable by its
+   owner only. A `--deploy` start refuses a file node code could read, by the
+   same rules.
+2. Mount it read-only into the container and pass its path. A stack with both
+   files names both in one `secrets:` list:
+
+   ```yaml
+   services:
+     curio:
+       secrets:
+         - llm_endpoints
+         - run_servers
+       command: ["--llm-endpoint-file", "/run/secrets/llm_endpoints", "--run-servers-file", "/run/secrets/run_servers"]
+   secrets:
+     llm_endpoints:
+       file: /srv/secrets/llm-endpoints
+     run_servers:
+       file: /srv/secrets/run-servers
+   ```
+
+3. Recreate the stack.
+
+The start stops with a message that names the section, and holds none of its
+values, when a section is not named by a host's name, lacks `key` or
+`certificate`, holds a line that is unknown or that does not read, or repeats,
+when the file is missing or cannot be read, and, under `--deploy`, when the
+execution account could read it. The frontend, the sandbox and node code never
+see the file, its path or its values.
+
+What a deployment should know:
+
+- **A server is asked** each time such a node runs, whoever runs it, and each
+  time its dataflow opens. It gets the settings of the runs, and the id and
+  version of the node's package.
+- **It is sent new runs** by people signed in with an account of their own,
+  from a saved dataflow that they own or were invited to edit. It is then told
+  the account's username too, with a word each that stands for the dataflow and
+  the node. Guests, a dashboard's visitors, people who only watch a dataflow,
+  Curio's own account and agents send none.
+- **Nobody waits long for a server that does not answer.** An ask ends after 20
+  seconds, all the downloads of one run of a node after 10 minutes, and the asks
+  of a dataflow that opens after 2 seconds.
+- **One answer brings** at most 40 runs, with 20,000 files of up to 32 MiB each
+  and 2 GiB together. A file is kept only when it has the digest the server named.
+- **The files are on this machine's disk**, in `.curio/server-runs/`, at most
+  10 GiB ([Security checklist](#security-checklist)).
+
 ## 2. Configure Caddy
 
 Caddy terminates HTTPS and forwards traffic into the Docker container. The two `handle_path` blocks below split incoming requests by URL prefix: anything under `/curio/api/` goes to the backend on port 5002, everything else under `/curio/` goes to the frontend on port 8080. The `handle_path` directive strips the prefix before forwarding, so your backend code sees normal paths like `/live` and `/upload`.
@@ -853,6 +939,8 @@ To give both stacks an LLM endpoint of their own (the **Curio** rows and Curio's
 4. Sign in to the stack and open **API Settings**: the **API keys** tab shows the **Curio** row, **Provided by Electronic Visualization Lab**, with the first model marked **Curio default**.
 
 Without both secrets, the deploy removes `.secrets/llm-endpoint` and the stack has no endpoint of its own.
+
+To give a stack [servers for long runs](#servers-for-long-runs), open its environment in **Settings → Environments** and add the secret `CURIO_DEPLOY_RUN_SERVERS`: the whole text of its servers' file, with the key each server has for this stack. Each deploy writes it to `.secrets/run-servers` in the stack's checkout, a file only the `deploy` user reads, and starts the stack with `--run-servers-file`. Without the secret, the deploy removes the file and the stack asks no server.
 
 Both stacks mount `/srv/curio-model-weights` at `/model-weights` and start with `--model-weights-dir /model-weights`, so a model's weights download there once for each set of files its `model.fetch` names, at a start of either stack for a model the examples run and on the first node that runs any other, into a folder of that set's key: a stack on another version of the package never downloads over the other's ([Model weights a package fetches](#model-weights-a-package-fetches)). Each deploy gives the folder to root, the account both containers' servers run as, readable by every account and writable by no other.
 
@@ -1160,6 +1248,7 @@ flooding it cannot push real errors out of the log.
 - **Map tiles have a disk budget and memory of their own.** What a map draws of a large raster, or of a collection's raster files, is kept in `.curio/data/map-tiles/`, the tiles and the smaller copies they are drawn from, for every account together up to `--map-tiles-max-gb` (10 by default). Past it, those of the rasters shown longest ago go first, and are made again when a map asks for them. Each sweep, every 6 hours, removes those of a raster no map showed for 7 days, and those of one whose file is gone or has changed. Making the smaller copies of one large raster takes up to 1 GB of memory and 5 minutes, beside the reads of `--read-parallelism`: one raster at a time for accounts, two where Curio makes 8 reads or more at once, and one for dashboard visitors and hosted guests together. Count 1 GB for each when you size the memory. Each backend process answers at most 3,000 map tiles a minute for one address, and 30,000 for all of them; a map asks again for the rest.
 - **Tools from node packages have memory of their own.** Each call an agent makes of a [package's tool](AGENT-TOOLS.md#tools-from-packages) runs confined as a node does, with up to 1 GB of memory and a node's time (`--exec-timeout`), beside the nodes and the reads of `--read-parallelism`: two calls at a time for accounts, never two of one account, and one for hosted guests together, with twice as many of each where Curio makes 8 reads or more at once. Count 1 GB for each when you size the memory.
 - **The tiles of aerial photos are in another folder.** `.curio/source-tiles/` holds the map tiles nodes download of the Discovery Catalog's [photos of tiles](DISCOVERY-CATALOG.md#aerial-photos-as-map-tiles), one file a tile for every account. A tile is kept for 7 days after its download, used or not, then the sweep every 6 hours removes it, and a node that reads it again downloads it again. Nothing else bounds the folder. A person who downloads the most one service allows, 20,000 tiles a day, fills about 2 GB of it in those 7 days. Everyone together downloads at most 600 tiles a minute from one service, about 90 GB in 7 days. You may delete the folder while Curio is stopped.
+- **The files of runs on other machines are in one folder.** `.curio/server-runs/` holds what nodes load from [servers for long runs](#servers-for-long-runs), each file once for every account. The sweep every 6 hours removes the files no run read for 7 days and, past 10 GiB in all, those unread the longest; the next run that needs one downloads it again. Node code reads the files its own run loads and no other. You may delete the folder while Curio is stopped: each node that loads runs is then out of date until it runs again.
 - **Node authoring is still close to shell access.** A node author cannot read `instance/urban_workflow.db` or another session's artifacts, cannot open a socket, and cannot start a process in a new session or process group (`subprocess.Popen(start_new_session=True)` raises `PermissionError`), but can run arbitrary Python within the child's limits, and writes are bounded by ownership and `RLIMIT_FSIZE` rather than confined to a directory. Give accounts accordingly. See [ARCHITECTURE.md § Sandbox Isolation](ARCHITECTURE.md#sandbox-isolation).
 - **To turn it off** (an incident, or a host where it cannot work), set `CURIO_ISOLATION=off` in `docker-compose.deploy.yml`'s environment and redeploy. Remove the `CURIO_ISOLATION=fork` line at the same time, or the fail-closed setting will keep winning. The permission changes above are not reverted by that; `chmod` them back by hand if something else needs them.
 - `docker-compose.site.yml` is gitignored, but verify with `git status` after creating it.

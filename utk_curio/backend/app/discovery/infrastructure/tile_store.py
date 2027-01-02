@@ -32,17 +32,14 @@ import os
 import re
 import stat
 import time
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from utk_curio.backend.app.common import safe_archive
-from utk_curio.backend.app.common.owner_only_file import ensure_private_dir
+from utk_curio.backend.app.common import linked_files, safe_archive
 from utk_curio.backend.app.common.user_storage import curio_root
 from utk_curio.common.tile_files import EXTS, FOLDER, file_name, is_digest, shard
 from utk_curio.common.tile_grid import Tile
-from utk_curio.sandbox.isolation import exec_folders
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +49,6 @@ log = logging.getLogger(__name__)
 LATE_S = 60 * 60
 
 _FILE_RE = re.compile(r"[0-9a-f]{16}\.(?:%s)" % "|".join(EXTS))
-
-#: How the name of an unfinished file ends.
-_PART = ".part"
 
 
 @dataclass(frozen=True)
@@ -117,22 +111,8 @@ def keep(digest: str, tile: Tile, data: bytes, ext: str) -> Held:
     here = held(digest, [tile]).get(tile)
     if here is not None:
         return here
-    name = file_name(tile, ext)
-    part = f".{name}.{uuid.uuid4().hex}{_PART}"
     try:
-        ensure_private_dir(root())
-        with exec_folders.open_base(_place(digest, tile), create=True) as place:
-            try:
-                fd = place.create(part, exec_folders.FIXED_MODE, exact=True)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                place.rename_entry(part, place, name)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    place.remove(part)
-                raise
+        linked_files.write_whole(root(), _place(digest, tile), file_name(tile, ext), data)
     except OSError as exc:
         raise TileNotKept(os.strerror(exc.errno) if exc.errno else str(exc)) from exc
     return Held(ext, len(data))
@@ -171,7 +151,7 @@ def sweep() -> int:
     for photo in _entries(root()):
         for path, status in _files(Path(photo.path)):
             is_tile = _FILE_RE.fullmatch(path.name) is not None
-            if not is_tile and not path.name.endswith(_PART):
+            if not is_tile and not path.name.endswith(linked_files.PART):
                 continue
             if status.st_mtime < (tiles_since if is_tile else others_since):
                 with contextlib.suppress(OSError):  # gone already, or it stays until the next sweep

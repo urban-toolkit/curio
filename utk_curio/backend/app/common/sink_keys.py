@@ -5,9 +5,10 @@ A member's keys are each kind an account saves: its Node code keys
 (``users/connection_keys.py``), each named as node code reads it with
 ``curio_secret``; its Data source keys (``users/source_keys.py``); and the
 keys of its LLM configurations (``agents/infrastructure/llm_configs.py``).
-This Curio's own are its LLM endpoints' (``--llm-endpoint-file``) and the
-Discovery Catalog's operator keys (``CURIO_DEFAULT_<id>``). A file is read
-again only once it changed, and a dataflow's members are asked again after
+This Curio's own are its LLM endpoints' (``--llm-endpoint-file``), those it
+shows the servers it asks for runs (``--run-servers-file``) and the Discovery
+Catalog's operator keys (``CURIO_DEFAULT_<id>``). A file is read again only once
+it changed, and a dataflow's members are asked again after
 :data:`MEMBERS_SECONDS`.
 
 Every place a text leaves the server, a choke, takes them out with
@@ -52,6 +53,7 @@ _SCRUBBERS = 64
 SOURCE_KEY = "data-source-key"
 LLM_KEY = "llm-api-key"
 DEPLOYMENT_LLM_KEY = "llm-deployment-key"
+RUN_SERVER_KEY = "run-server-key"
 
 _lock = threading.Lock()
 _files: dict[str, tuple[tuple[int, int, int], tuple[tuple[str, str], ...]]] = {}
@@ -134,8 +136,9 @@ _own: tuple[tuple[str, str], ...] = ()
 
 
 def own_keys() -> tuple[tuple[str, str], ...]:
-    """This Curio's own keys: its LLM endpoints' and the Discovery Catalog's
-    operator keys, read at call time, as their readers read them."""
+    """This Curio's own keys: its LLM endpoints', those of the servers it asks
+    for runs and the Discovery Catalog's operator keys, read at call time, as
+    their readers read them."""
     from utk_curio.backend import config
     from utk_curio.backend.app.discovery.domain.manifest import DEFAULT_VARIABLE_PREFIX, is_own_setting
 
@@ -143,6 +146,7 @@ def own_keys() -> tuple[tuple[str, str], ...]:
     found = [(DEPLOYMENT_LLM_KEY, endpoint.api_key)
              for endpoint in (getattr(config, "DEFAULT_LLM_ENDPOINTS", None) or ())
              if isinstance(getattr(endpoint, "api_key", None), str)]
+    found += [(RUN_SERVER_KEY, server.key) for server in config.RUN_SERVERS.values()]
     found += [(SOURCE_KEY, value) for variable, value in os.environ.items()
               if variable.startswith(DEFAULT_VARIABLE_PREFIX) and not is_own_setting(variable) and value.strip()]
     _own = tuple(found)

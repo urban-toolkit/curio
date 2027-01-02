@@ -64,7 +64,7 @@ DEEPEST = 30
 _LONGEST_NUMBER = 40
 
 #: An input of the node, by its circle (``sandbox/util/input_names.py``).
-_INPUT_RE = re.compile(r"input_(0|[1-9][0-9]{0,2})")
+INPUT_RE = re.compile(r"input_(0|[1-9][0-9]{0,2})")
 
 #: A dataset's id, as node code names one.
 _ITEM_ID_RE = re.compile(shared_constants.read("catalogCode")["itemId"])
@@ -124,23 +124,32 @@ def calls_in(code: str) -> list[Call]:
     read (``tile_files.MOST_CODE``) or with too many calls, nor in code that
     does not parse, whose run then says what is wrong with it.
     """
-    if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or FUNCTION not in code:
-        return []
+    found, given, body = found_in(code, FUNCTION)
+    names = _Names(given, body if found else [])
+    return [names.call(node) for node in found]
+
+
+def found_in(code: str, function: str) -> tuple[list[ast.Call], Counter[str], list[ast.stmt]]:
+    """The calls of *function* in *code*, in their order, how often the code
+    gives each name a value of its own (:func:`_names_given`), and the statements
+    that stand in no other. No call in code that :func:`calls_in` reads none
+    of."""
+    if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or function not in code:
+        return [], Counter(), []
     parsed = _parsed(code)
     if parsed is None:
-        return []
+        return [], Counter(), []
     tree, body = parsed
     given, found = Counter(), []
     for node in ast.walk(tree):
         for name in _names_given(node):
             given[name] += 1
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == function:
             found.append(node)
-    if given[FUNCTION] or len(found) > tile_files.MOST_CALLS:
-        return []
-    names = _Names(given, body)
+    if given[function] or len(found) > tile_files.MOST_CALLS:
+        found = []
     # The walk goes level by level, and a code is read line by line.
-    return [names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset))]
+    return sorted(found, key=lambda node: (node.lineno, node.col_offset)), given, body
 
 
 class _Names:
@@ -219,7 +228,7 @@ class _Names:
     def _named(self, name: str, line: int) -> Any:
         """What *name* stands for on *line*."""
         if not self._given[name]:
-            found = _INPUT_RE.fullmatch(name)
+            found = INPUT_RE.fullmatch(name)
             return Input(int(found[1])) if found else _UNREAD
         last, value = self._values.get(name, (line, _UNREAD))
         return value if last < line else _UNREAD

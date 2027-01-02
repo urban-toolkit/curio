@@ -2428,6 +2428,54 @@ def test_a_run_lets_go_of_its_tiles_when_the_node_is_stopped(isolated, workspace
         reply.read_to_the_end()
 
 
+def test_a_node_reads_its_servers_runs_from_a_store_the_sandboxs_start_closed(isolated_dropped, monkeypatch):
+    """A run's files are second names of the store's, whose mode they share. The
+    start closes the store to node code, and leaves its files as they are: the
+    node reads its runs, and neither changes them nor reaches the store."""
+    import hashlib
+
+    from utk_curio.backend.app.execution import server_runs_store
+    from utk_curio.common import server_runs
+    from utk_curio.sandbox.isolation import hardening
+
+    from .test_server_runs import HOURS, READS, SETUP, TWO, asked
+
+    launch = os.environ["CURIO_LAUNCH_CWD"]
+    monkeypatch.setenv("CURIO_STATE_DIR", os.path.join(launch, ".curio"))
+    for data in HOURS.values():
+        server_runs_store.keep(hashlib.sha256(data).hexdigest(), data)
+    server_runs_store.note("1700000000000_0123abcd", {"server": "localhost"})
+    hardening.harden_paths(launch)
+    store = server_runs.root()
+    kept = sorted(str(path) for path in store.rglob("*") if path.is_file())
+    assert len(kept) == 3 and store.stat().st_mode & 0o777 == 0o700
+    code = f"setup = {SETUP!r}\n" + READS.replace("input_0", "setup") + f"""
+def came(do):
+    try:
+        do()
+    except PermissionError:
+        return "refused"
+    return "done"
+
+
+print(came(lambda: os.listdir({str(store)!r})))
+for name in {kept!r}:
+    print(came(lambda: open(name).close()))
+print(came(lambda: open(path, "r+b").close()), came(lambda: os.remove(path)))
+return os.getuid()
+"""
+
+    result = run_isolated(isolated_dropped, textwrap.indent(code, "    "), server_runs=asked(*TWO))
+
+    assert result["stderr"] == "", result["stderr"]
+    first, *read, _folder, listed, one, two, three, changed = result["stdout"]
+    assert first == "localhost True"
+    assert [line.split(" ", 2)[2].rsplit(" ", 2)[0] for line in read] == [
+        "the first hour", "the second hour", "the first hour",
+    ]
+    assert [listed, one, two, three, changed] == ["refused"] * 4 + ["refused refused"]
+
+
 # ---------------------------------------------------------------------------
 # Zygote lifecycle
 # ---------------------------------------------------------------------------

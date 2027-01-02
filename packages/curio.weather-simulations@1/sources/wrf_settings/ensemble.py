@@ -17,9 +17,9 @@ import pandas as pd
 
 from .domains import FINEST, boxes_of, layer_of, placed, problems_of_boxes, problems_of_domains
 from .levels import LAID_BY, problems_of_levels
-from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
+from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, NO_SNOW, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
 
-__all__ = ["set_up"]
+__all__: list[str] = []
 
 #: The script of a run, which is a text here: its name is no module's.
 SCRIPT = Path(__file__).with_name("run-wrf.py")
@@ -60,6 +60,18 @@ class Run:
         return self.start.astimezone(timezone.utc), self.end.astimezone(timezone.utc)
 
 
+@dataclass(frozen=True)
+class Ensemble:
+    """What a document says, read."""
+
+    runs: list[Run]
+    domains: list[Domain]
+    #: The distance from GMT of the clock of its dates: of those that all runs share, or else of the first run's.
+    clock: timezone
+    #: The document again, with the dates and the boxes that its inputs brought written in. It is plain JSON and names no server.
+    document: dict
+
+
 def set_up(document):
     """Every run of an ensemble in full, its domains, and the files that WRF reads, from one document.
 
@@ -68,8 +80,26 @@ def set_up(document):
     it, and ``files`` holds for each run its texts by name: ``namelist.wps`` and
     ``namelist.input``, WRF's settings, ``run.json``, the run in a few words, and
     ``run_wrf.py``, the script that prepares its data and runs the model on a
-    cluster. It starts nothing.
+    cluster. When the document names a server, the dict also has that name under
+    ``server``, and under ``ensemble`` the document with every input read in,
+    which a WRF Runs node sends there. It starts nothing.
     """
+    server = document.get("server", "")
+    if not isinstance(server, str):
+        raise EnsembleRefused(f"server: it takes a server's name, which is a text, and not {type(server).__name__}")
+    ensemble, script = read(document), SCRIPT.read_text(encoding="utf-8")
+    made = {
+        "runs": pd.DataFrame([row_of(run) for run in ensemble.runs]),
+        "domains": layer_of(ensemble.domains),
+        "files": {run.name: {**settings_files(run, ensemble.domains), "run.json": _summary(run, ensemble.domains), "run_wrf.py": script}
+                  for run in ensemble.runs},
+    }
+    print(_printed(ensemble.runs, server))
+    return {**made, "server": server, "ensemble": ensemble.document} if server else made
+
+
+def read(document: dict) -> Ensemble:
+    """Every run of *document* in full, and the domains they share. What no runs can be made of stops here, with every reason."""
     _refuse(_problems_of_names(document["runs"]))
     shared, problems = _settings_of(document, "")
     lines = {}
@@ -85,10 +115,9 @@ def set_up(document):
         {name: _problems_of_run(settings, len(boxes)) for name, settings in full.items()}))
 
     runs = [_run(line, full[line["name"]]) for line in document["runs"]]
-    script = SCRIPT.read_text(encoding="utf-8")
-    files = {run.name: {**settings_files(run, domains), "run.json": _summary(run, domains), "run_wrf.py": script} for run in runs}
-    print(_printed(runs))
-    return {"runs": pd.DataFrame([_row(run) for run in runs]), "domains": layer_of(domains), "files": files}
+    return Ensemble(runs, domains, shared.get("period", {}).get("start", runs[0].start).tzinfo, {
+        **_read_in(document, shared), "domains": {**document["domains"], "boxes": boxes, "cellSize": cell},
+        "runs": [_read_in(line, lines[line["name"]]) for line in document["runs"]]})
 
 
 # --- The lines ----------------------------------------------------------------------
@@ -131,6 +160,14 @@ def _settings_of(part: dict, at: str) -> tuple[dict, list[str]]:
     if "period" in part:
         settings["period"], found = _period(part["period"])
     return settings, [f"{at}period{problem}" for problem in found]
+
+
+def _read_in(part: dict, settings: dict) -> dict:
+    """*part*, the document or a line of it, with its dates as *settings* read them, and without a server."""
+    out = {word: value for word, value in part.items() if word != "server"}
+    if "period" in settings:
+        out["period"] = {word: value if word == "hours" else value.isoformat(timespec="minutes") for word, value in settings["period"].items()}
+    return out
 
 
 def _in_full(lines: list[dict], shared: dict, own: dict[str, dict]) -> dict[str, dict]:
@@ -300,7 +337,7 @@ def _run(line: dict, settings: dict) -> Run:
         every_hours=settings.get("everyHours", EVERY_HOURS), namelist=settings.get("namelist", {}), description=line.get("description"))
 
 
-def _row(run: Run) -> dict:
+def row_of(run: Run) -> dict:
     """The run's row in the table ``runs``, under the document's own words."""
     return {
         "run": run.name, "from": run.parent, **run.physics, "start": run.start.isoformat(timespec="minutes"),
@@ -319,12 +356,18 @@ def _summary(run: Run, domains) -> str:
     }, indent=1, ensure_ascii=False) + "\n"
 
 
-def _printed(runs: list[Run]) -> str:
-    names = [run.name for run in runs]
-    more = f" and {len(names) - MOST_NAMED} more" if len(names) > MOST_NAMED else ""
-    said = f"{len(names)} {'run' if len(names) == 1 else 'runs'} set up: {', '.join(names[:MOST_NAMED])}{more}. Nothing was started."
-    waiting = [run.name for run in runs if run.boundary_data != "GFS"]
-    if waiting:
-        said += (f"\nThe script of a run prepares boundary data of GFS alone, and stops for {', '.join(waiting[:MOST_NAMED])}"
-                 f"{f' and {len(waiting) - MOST_NAMED} more' if len(waiting) > MOST_NAMED else ''}.")
-    return said
+def named(runs: list[Run]) -> str:
+    """The names of *runs*, and of many the first."""
+    more = f" and {len(runs) - MOST_NAMED} more" if len(runs) > MOST_NAMED else ""
+    return ", ".join(run.name for run in runs[:MOST_NAMED]) + more
+
+
+def _printed(runs: list[Run], server: str) -> str:
+    said = [f"{len(runs)} {'run' if len(runs) == 1 else 'runs'} set up: {named(runs)}. Nothing was started."]
+    if waiting := [run for run in runs if run.boundary_data != "GFS"]:
+        said.append(f"The script of a run prepares boundary data of GFS alone, and stops for {named(waiting)}.")
+    unset = [run for run in runs if run.physics["boundaryLayer"] == "MYNN3" and run.physics["microphysics"] in NO_SNOW]
+    if unset and not server:  # a server brings its own WRF
+        said.append(f"WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow of its own: {named(unset)}. To fix it, add the line "
+                    "sqs(k) = zero below sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
+    return "\n".join(said)
