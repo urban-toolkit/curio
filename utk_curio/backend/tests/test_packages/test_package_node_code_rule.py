@@ -28,7 +28,10 @@ value or the input it writes. The code holds:
 - one ``return`` of a call of a function it imports, each argument a
   literal, an input or its chip, a setting, a widget chip or a plain cast of
   one (``int``, ``float``, ``str``, ``bool``), one of Curio's functions
-  handed whole, a catalog call, or a list, tuple or dict of those;
+  handed whole, a catalog call, or a list, tuple or dict of those. An
+  argument may also be ``curio_load_runs(input_<k>)``, just so, since Curio
+  asks the server that the input names before the node runs, and that
+  function is never handed whole either;
 - or, for a loader, nothing but one ``return`` of a read of the Data
   Catalog.
 
@@ -69,8 +72,9 @@ CODE_SUFFIX = ".py"
 DOCUMENT_SUFFIXES = {"vega-lite": ".vl.json", "autk-grammar": ".json"}
 #: The casts a widget chip's value may take as an argument.
 CASTS = ("int", "float", "str", "bool")
-#: The function whose tiles Curio downloads before the node runs.
-TILES = "curio_load_tiles"
+#: The function whose tiles Curio downloads before the node runs, and the one
+#: whose runs it asks a server about then.
+TILES, RUNS = "curio_load_tiles", "curio_load_runs"
 #: The catalog items a read of the Data Catalog names (``node_functions``).
 DATA_CATALOG = ("dataset", "collection")
 #: The name a chip stands as while the code is parsed, and how to read it back.
@@ -162,7 +166,7 @@ class Rule:
             for place, argument in enumerate(function.arguments)
             if argument.catalog in DATA_CATALOG
         }
-        self.handed_whole = {function.name for function in python if not function.catalog_arguments} - {TILES}
+        self.handed_whole = {function.name for function in python if not function.catalog_arguments} - {TILES, RUNS}
 
 
 def code_problems(code: str, rule: Rule) -> list[str]:
@@ -246,6 +250,13 @@ def code_problems(code: str, rule: Rule) -> list[str]:
             and bool(node.args) and isinstance(node.args[0], ast.Name) and INPUT_RE.match(node.args[0].id) is not None
             and all(of_tiles(arg) for arg in node.args[1:])
             and all(keyword.arg is not None and of_tiles(keyword.value) for keyword in node.keywords)
+        )
+
+    def runs_of_an_input(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == RUNS
+            and len(node.args) == 1 and not node.keywords
+            and isinstance(node.args[0], ast.Name) and INPUT_RE.match(node.args[0].id) is not None
         )
 
     def argument(node: ast.AST, settings: set) -> bool:
@@ -335,11 +346,11 @@ def code_problems(code: str, rule: Rule) -> list[str]:
         for given in [*call.args, *call.keywords]:
             value = given.value if isinstance(given, ast.keyword) else given
             unnamed = isinstance(given, ast.Starred) or (isinstance(given, ast.keyword) and given.arg is None)
-            if unnamed or not argument(value, settings):
+            if unnamed or not (argument(value, settings) or runs_of_an_input(value)):
                 problems.append(
                     f"{at(last)}: the argument {written(given)} is no literal, input, setting, widget or its "
-                    "cast, Curio function handed whole, catalog call of an id or a widget, or a list, tuple or "
-                    "dict of those"
+                    "cast, Curio function handed whole, catalog call of an id or a widget, a list, tuple or "
+                    f"dict of those, or {RUNS} of an input"
                 )
     elif call.func.id in rule.reads:
         if head:
@@ -444,11 +455,22 @@ def _extract_sidewalks(*replacements: tuple[str, str]) -> tuple[str, str, str]:
     return "model.curio.tile2net@1", code, original
 
 
+def _wrf_runs(*replacements: tuple[str, str]) -> tuple[str, str, str]:
+    """Weather Simulations' WRF Runs, which hands on what a server has of an
+    input's runs, with *replacements* made, as :func:`_sample_video_frames`
+    gives its own."""
+    code = original = _source("curio.weather-simulations@1", "wrf-runs")
+    for old, new in replacements:
+        code = _plant(code, old, new)
+    return "curio.weather-simulations@1", code, original
+
+
 IMPORT = "from media_collections import sample_video_frames"
 CALL = "return sample_video_frames("
 EVERY = "every_seconds=float([!! every_seconds !!])"
 OF_TILES = "photo = curio_load_tiles(input_0, tiles=None, zoom=19, most=16 * [!! max_windows !!])"
 MOST = "most=16 * [!! max_windows !!]"
+OF_RUNS = "curio_load_runs(input_0)"
 #: Code planted with one break of the rule each: how to make it, and the
 #: words the problem it must raise holds. Loaders are written whole.
 PLANTED = {
@@ -532,6 +554,30 @@ PLANTED = {
     "a-cast-of-a-number-of-tiles-that-is-not-read": (
         lambda: _extract_sidewalks((MOST, "most=float([!! max_windows !!])")),
         "Curio cannot read most from the code before the node runs",
+    ),
+    "the-runs-of-what-is-no-input": (
+        lambda: _wrf_runs((OF_RUNS, 'curio_load_runs({"server": "wrf.example.org"})')),
+        "the argument curio_load_runs({'server': 'wrf.example.org'})",
+    ),
+    "the-runs-of-a-part-of-an-input": (
+        lambda: _wrf_runs((OF_RUNS, 'curio_load_runs(input_0["ensemble"])')),
+        "the argument curio_load_runs(input_0['ensemble'])",
+    ),
+    "the-runs-with-a-second-argument": (
+        lambda: _wrf_runs((OF_RUNS, "curio_load_runs(input_0, send=True)")),
+        "the argument curio_load_runs(input_0, send=True)",
+    ),
+    "the-runs-in-a-list": (
+        lambda: _wrf_runs((OF_RUNS, f"[{OF_RUNS}]")),
+        "the argument [curio_load_runs(input_0)]",
+    ),
+    "the-runs-on-a-line-of-their-own": (
+        lambda: _wrf_runs(("return runs_of(", f"folder = {OF_RUNS}\nreturn runs_of("), (f"    {OF_RUNS},", "    folder,")),
+        "folder = curio_load_runs(input_0): no setting",
+    ),
+    "the-runs-function-handed-whole": (
+        lambda: _wrf_runs((OF_RUNS, "curio_load_runs, input_0")),
+        "the argument curio_load_runs is no literal",
     ),
     "a-loader-that-reads-a-catalog-path-with-a-library": (
         lambda: (
