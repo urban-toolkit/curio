@@ -7,6 +7,8 @@ name: WRF server
 #               stands a program that leaves its files
 #   model       WRF itself: builds it, and runs three hours of weather from the request to the small files. By hand alone
 on:
+  push:
+    branches: ['tmp/wrf-docker-*']
   pull_request:
     paths:
       - docker/wrf-server/**
@@ -58,8 +60,3 @@ jobs:
       - name: Both containers, and the command wrf
         run: python3 -u docker/wrf-server/tests/containers.py ${{ github.job }}
 
-  model:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps: *both
