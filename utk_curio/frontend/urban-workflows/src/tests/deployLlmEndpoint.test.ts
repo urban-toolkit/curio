@@ -17,9 +17,12 @@ describe("The deploy's LLM endpoint", () => {
 
     test("each job reads the two secrets and the models through a step's env only", () => {
         const lines = text.split("\n").filter((line) => /(secrets|vars)\.CURIO_DEPLOY_/.test(line));
-        expect(lines).toHaveLength(6);
+        // And a third secret, the servers for runs (deployRunServers.test.ts).
+        expect(lines).toHaveLength(8);
         for (const line of lines) {
-            expect(line).toMatch(/^ {10}CURIO_DEPLOY_(API_KEY|BASE_URL|MODELS): \$\{\{ (secrets|vars)\.CURIO_DEPLOY_\1 \}\}$/);
+            expect(line).toMatch(
+                /^ {10}CURIO_DEPLOY_(API_KEY|BASE_URL|MODELS|RUN_SERVERS): \$\{\{ (secrets|vars)\.CURIO_DEPLOY_\1 \}\}$/,
+            );
         }
         expect(sends).toHaveLength(2);
         for (const send of sends) {
