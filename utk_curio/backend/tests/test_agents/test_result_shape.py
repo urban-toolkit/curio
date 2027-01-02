@@ -56,6 +56,15 @@ class TestRowCountAndEmptiness:
         assert rs.is_empty(partly) is False
         assert rs.row_count(partly) == 4
 
+    def test_a_dict_of_tables_is_empty_when_all_it_holds_is_known_to_be(self):
+        none, some = {"kind": "table", "rowCount": 0}, {"kind": "geotable", "rowCount": 4}
+        for parts, left_out, empty in (
+            ([none, none], 0, True), ([none, some], 0, False), ([none, {"kind": "raster"}], 0, False),
+            ([none, none], 1, False),
+        ):
+            summary = {"kind": "dict", "parts": parts, **({"partsElided": left_out} if left_out else {})}
+            assert rs.is_empty(summary) is empty, summary
+
     def test_an_uncountable_shape_is_never_empty(self):
         for summary in ({"kind": "dict"}, {"kind": "raster"}, {"kind": "value"},
                         {"kind": "table"}, {"kind": "parts", "parts": []}):
@@ -311,6 +320,14 @@ class TestNullColumnsAreEmptinessToo:
         code = 'return input_0[input_0["kind"] == "video"][["gps_lat"]]'
         survey = [{"schema": _three({"kind": "image", "gps_lat": above})}]
         assert rs.created_null_columns(_three({"gps_lat": None}), survey, code=code) == its_doing
+
+    @pytest.mark.parametrize("left_out, its_doing", [(0, ["rate"]), (1, [])], ids=["told-whole", "one-left-out"])
+    def test_a_blank_column_of_a_table_left_out_is_not_laid_on_the_code(self, left_out, its_doing):
+        """A dict of tables told in part may have brought it."""
+        tables = [{"key": "areas", **_three({"tract": 1})}]
+        above = [{"schema": {"kind": "dict", "parts": tables, **({"partsElided": left_out} if left_out else {})}}]
+        result = _three({"tract": 1, "rate": None})
+        assert rs.created_null_columns(result, above, code="return rated(input_0)") == its_doing
 
     @pytest.mark.parametrize("code, tables, its_doing", [
         ("return sample_video_frames(input_0, curio_derived_file)", 1, []),

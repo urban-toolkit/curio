@@ -41,6 +41,7 @@ from utk_curio.backend.app.agents.domain.contracts import (
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.agents.domain import upstream_schema
 
 #: The summary kinds emptiness is defined for. A ``VALUE``, a ``dict``, a raster
 #: or a plot has no row count, and inventing one would be a guess.
@@ -65,18 +66,14 @@ def row_count(summary: dict | None) -> int | None:
     if kind in COUNTABLE_KINDS:
         count = summary.get("rowCount")
         return int(count) if isinstance(count, int) else None
-    if kind == "parts":
-        # Several inputs are a LIST of frames: the row count is the total across the
-        # parts, so "empty" means every part is empty.
-        total = 0
-        seen = False
-        for part in summary.get("parts") or []:
-            part_count = row_count(part if isinstance(part, dict) else None)
-            if part_count is not None:
-                seen = True
-                total += part_count
-        return total if seen else None
-    return None
+    # Several inputs are a LIST of frames: the row count is the total across the
+    # parts, so "empty" means every part is empty. Nothing says so of the parts
+    # left out, nor of a raster or a text beside the tables of a dict.
+    counts = [row_count(part) for part in summary.get("parts") or []]
+    known = [count for count in counts if count is not None]
+    if not known or summary.get("partsElided") or (kind == "dict" and len(known) < len(counts)):
+        return None
+    return sum(known)
 
 
 def is_empty(summary: dict | None) -> bool:
@@ -160,10 +157,11 @@ _HOLDS_ANY = frozenset({"parts", "list", "tuple", "outputs", "dict"})
 
 def says_its_columns(schema: object) -> bool:
     """Whether an input's summary says which columns it brings: a table's
-    does, and a raster or a number brings none. One with no summary, or a list
-    or a dict of things no column of which is named, may bring any: what an
-    Autark node loads is one list of layers, more than a preview holds."""
-    if not isinstance(schema, dict):
+    does, and a raster or a number brings none. One with no summary, one that
+    leaves some out, or a list or a dict of things no column of which is named,
+    may bring any: what an Autark node loads is one list of layers, more than a
+    preview holds."""
+    if upstream_schema.leaves_out(schema):
         return False
     return bool(column_names(schema)) or "texts" in schema or schema.get("kind") not in _HOLDS_ANY
 
@@ -332,7 +330,7 @@ def created_null_columns(
     made = set(column_names(summary)) - described - answers
     if told and 2 * len(made.intersection(nulls)) >= len(made):
         answers = answers | made
-    if not told or len(inputs) > 1 or inputs[0].get("kind") == "parts":
+    if not told or len(inputs) > 1 or inputs[0].get("parts"):
         answers = answers | described
     return [name for name in emptied if name in answers]
 

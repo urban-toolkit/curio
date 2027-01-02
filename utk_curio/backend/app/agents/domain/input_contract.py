@@ -250,12 +250,14 @@ def input_names(shape: dict | None) -> list[str] | None:
 
 
 def _trim_schema(schema: object) -> object:
-    """A slot carries the columns and the shape, not the sample rows nor a
-    list's texts: those already ride ``upstreamOutputs`` and one copy is
-    enough."""
+    """A slot carries the columns and the shape, its parts' too, not the
+    sample rows nor a list's texts: those already ride ``upstreamOutputs`` and
+    one copy is enough."""
     if not isinstance(schema, dict):
         return schema
     trimmed = {k: v for k, v in schema.items() if k not in ("sampleRows", "texts")}
+    if trimmed.get("parts"):
+        trimmed["parts"] = [_trim_schema(part) for part in trimmed["parts"]]
     columns = trimmed.get("columns")
     if isinstance(columns, list) and len(columns) > _COLUMNS_PER_SLOT:
         trimmed["columns"] = columns[:_COLUMNS_PER_SLOT]

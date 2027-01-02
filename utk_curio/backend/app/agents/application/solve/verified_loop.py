@@ -570,8 +570,13 @@ class VerifiedRounds:
                 inputs["sourceGrounding"]["confirmedSource"] = confirmed
         if self.arg_contract.get("kind") != input_contract.KIND_NONE:
             # dev/128 (DEC-063, ninth application): the shape of the inputs, per
-            # node, on the first generation and on every correction.
+            # node, on the first generation and on every correction. An Autark
+            # document draws them by name, as its check holds it to.
             inputs["inputContract"] = self.arg_contract
+            arriving = self._tables_arriving()
+            if arriving is not None and arriving.tables:
+                inputs["inputContract"] = {**self.arg_contract, "tables": document_validation.tables_by_place(
+                    arriving.tables, upstream_schema.TRIED_ROWS_CHARS)}
         if self.extra_inputs:
             inputs.update({k: v for k, v in self.extra_inputs.items() if k not in inputs})
         if self.previous_attempt is not None or (self.previous_error or "").strip():
