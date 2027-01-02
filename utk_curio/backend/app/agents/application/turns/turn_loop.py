@@ -516,9 +516,11 @@ class AttachmentTurn:
                 yield from self._emit("usage", {"usage": dict(self.usage_total)})
             if result.get("stopped") or self._stopping():
                 # What the round showed stays; what it asked for does not run.
+                self._keep_cards(result)
                 self._stop_here(result["shown"] if result.get("stopped") else result["visible"])
                 break
             if result["turn"].cut_at_output_cap:
+                self._keep_cards(result)
                 self._cut(result)
                 break
             parts = result["parts"]
@@ -584,6 +586,14 @@ class AttachmentTurn:
             self.reported = [one for one in self.reported if one["type"] == reports.TYPE]
         if f'"{reports.TYPE}"' in reply:
             self.reported = []
+
+    def _keep_cards(self, result: dict) -> None:
+        """Keep the cards of a round the turn ends on early, at Stop, at its
+        clock or at its server's cut: the words kept of it say nothing of
+        what a card shows, such as a list of data."""
+        self.final_parts = [
+            part for part in result.get("parts") or () if part.get("type") in ("datasetCandidates", "card")
+        ]
 
     def _judged(self) -> int:
         """How many of the turn's checks and tries ran so far."""
@@ -731,7 +741,7 @@ class AttachmentTurn:
         kept = _before_an_open_block(result["visible"])
         if kept:
             self.folded.append(kept)
-        thinking = turn.thinking and not kept
+        thinking = turn.thinking and not (kept or self.final_parts)
         limit = f"{turn.cut_at:,}" if turn.cut_at else None
         if turn.cut_at_context_window:
             line = agent_text.message("turn.cut-at-context-window")
@@ -1033,7 +1043,7 @@ class AttachmentTurn:
         reply, markup = _without_call_markup(turn.text)
         if markup is not None:
             turn = dataclasses.replace(turn, text=reply)
-        visible, parts = content.extract_content(reply)
+        visible, parts = content.extract_content(reply, calls=bool(self.conversation.native_calls(turn)))
         self._check_candidates(parts)
         result = {"reply": reply, "visible": visible, "parts": parts, "turn": turn}
         if markup is not None:
@@ -1120,8 +1130,10 @@ class AttachmentTurn:
                         # Closed fence followed by more content: not terminal,
                         # so flush the closed block verbatim and rescan the
                         # rest. A report's never shows: it is the turn's card.
-                        block = withheld[: close + 4]
-                        if not content.report_blocks(withheld[: close + 5]):
+                        # Candidates show as their rows' lines, which a turn
+                        # that stops here keeps, until their card does.
+                        block = content._without_candidates_markup(withheld[: close + 4])
+                        if block and not content.report_blocks(withheld[: close + 5]):
                             shown.append(block)
                             yield ("delta", block)
                         buf = withheld[close + 4 :]
@@ -1151,10 +1163,10 @@ class AttachmentTurn:
             if close_stream is not None:
                 close_stream()
         reply, called = _without_call_markup("".join(chunks) + "".join(markup))
-        visible, parts = content.extract_content(reply)
-        self._check_candidates(parts)
         turn = ChatTurn(text=reply, tool_calls=tuple(calls), stop_reason=str(finish.get("reason") or ""),
                         thinking=bool(finish.get("thinking")), output_limit=finish.get("limit") or None)
+        visible, parts = content.extract_content(reply, calls=bool(self.conversation.native_calls(turn)))
+        self._check_candidates(parts)
         result = {"reply": reply, "visible": visible, "parts": parts, "turn": turn}
         if called is not None:
             result["callMarkup"] = called

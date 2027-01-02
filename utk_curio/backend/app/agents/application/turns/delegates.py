@@ -46,42 +46,29 @@ from utk_curio.backend.app.projects import storage as projects_storage
 
 log = logging.getLogger(__name__)
 
-#: A fenced block of a reply, of any language tag: what
-#: :func:`_extract_candidates_reply` and :func:`_candidates_block_error` read.
-_FENCED_BLOCK_RE = _re2.compile(r"```[A-Za-z0-9_.-]*[ \t]*\n(.*?)\n?```", _re2.DOTALL)
+#: A list of candidates, as JSON or as XML, whatever holds it: what
+#: :func:`_candidates_block_error` tells from a reply that lists none.
+_LISTS_CANDIDATES_RE = _re2.compile(r'"(?:datasetCandidates|lanes)"\s*:|<datasetCandidates\b')
 
 
-def _candidates_answer(child_text: str) -> str | None:
+def _candidates_answer(child_text: str) -> content.CandidatesBlock | None:
     """The block of a reply that is its ``datasetCandidates`` answer: the last
-    of its JSON, the whole reply when it starts as an object, or a fenced
-    block of any language tag, that names ``datasetCandidates``, never an
-    example of the block shown before it; None when none names it. Both
-    readers of a Finder's reply read this one (:func:`_extract_candidates_reply`,
+    that names them, in any form a chat reads a card from
+    (``content.candidates_blocks``), never an example of the block shown
+    before it; None when none names them. Both readers of a Finder's reply
+    read this one (:func:`_extract_candidates_reply`,
     :func:`_candidates_block_error`)."""
-    stripped = child_text.strip()
-    blocks = [m.group(1).strip() for m in _FENCED_BLOCK_RE.finditer(child_text)]
-    named = [block for block in ([stripped] if stripped.startswith("{") else []) + blocks
-             if "datasetCandidates" in block]
-    return named[-1] if named else None
+    blocks = content.candidates_blocks(child_text)
+    return blocks[-1] if blocks else None
 
 
 def _extract_candidates_reply(child_text: str) -> dict | None:
-    """dev/114: the child reply's ``datasetCandidates`` payload, or None —
-    schema-only recognition (DEC-063): a JSON object, bare or inside a fence
-    of any language tag (the #269 schema teaches a curio.v1 fence), whose
+    """dev/114: the child reply's ``datasetCandidates`` payload, or None:
+    schema-only recognition (DEC-063), a JSON object whose
     ``datasetCandidates.lanes`` is a dict, read from the reply's answer
     (:func:`_candidates_answer`). Chat JSON never matches."""
-
-    if not isinstance(child_text, str) or not child_text.strip():
-        return None
-    answer = _candidates_answer(child_text)
-    if answer is None:
-        return None
-    try:
-        payload = _json.loads(answer)
-    except ValueError:
-        return None
-    block = payload.get("datasetCandidates") if isinstance(payload, dict) else None
+    answer = _candidates_answer(child_text) if isinstance(child_text, str) else None
+    block = (answer.payload or {}).get("datasetCandidates") if answer is not None else None
     return block if isinstance(block, dict) and isinstance(block.get("lanes"), dict) else None
 
 
@@ -1437,35 +1424,34 @@ _BLOCK_ERROR_CONTEXT = 60
 
 
 def _candidates_block_error(child_text: str) -> str | None:
-    """Why the ``datasetCandidates`` block of a Dataset Finder's reply does
-    not parse, or None: its block parses (:func:`_extract_candidates_reply`),
-    or the reply holds no such block, as prose holds none. Its block is the
-    reply's answer: the last of its JSON, the whole reply or a fenced block
-    of any language tag, that names ``datasetCandidates``, never an example
-    of the block shown before it; or a fenced block that names it and is cut
-    off before its fence closes. The reason names the JSON error, where it
-    is and the words just before it, as a draft's parse error names its own
-    (:func:`_extract_draft_params_verbose`), so the Finder asked again can
-    mend the block (:func:`_asked_again_for_the_block`)."""
-    if not isinstance(child_text, str) or "datasetCandidates" not in child_text:
+    """Why the ``datasetCandidates`` block of a Dataset Finder's reply cannot
+    be read, or None: its block is read (:func:`_extract_candidates_reply`),
+    or the reply lists no candidates, as prose lists none. Its block is the
+    reply's answer (:func:`_candidates_answer`). The reason names the JSON
+    error, where it is and the words just before it, as a draft's parse error
+    names its own (:func:`_extract_draft_params_verbose`), that the reply
+    ends before its block does, or that what lists its candidates is no block
+    of them, so the Finder asked again can mend the block
+    (:func:`_asked_again_for_the_block`)."""
+    if not isinstance(child_text, str) or _extract_candidates_reply(child_text) is not None:
         return None
-    if _extract_candidates_reply(child_text) is not None:
-        return None
-    parts = child_text.split("```")
-    if len(parts) % 2 == 0 and "datasetCandidates" in parts[-1]:
-        # An odd count of fences: the last block never closed, as a reply cut
-        # off before its block ended reads.
-        return "the block was cut off before its closing fence"
     answer = _candidates_answer(child_text)
     if answer is None:
-        return None
+        if _LISTS_CANDIDATES_RE.search(child_text) is None:
+            return None
+        return "no JSON object on lines of its own names datasetCandidates"
+    if answer.cut:
+        return "the block was cut off before its closing fence"
+    if answer.payload is not None:
+        return "it parses, but its datasetCandidates holds no lanes object"
+    body = answer.body
     try:
-        _json.loads(answer)
-    except ValueError as exc:
+        _json.loads(body)
+    except (ValueError, RecursionError) as exc:
         at = getattr(exc, "pos", None)
-        near = f", near {answer[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""
+        near = f", near {body[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""
         return f"{exc}{near}"
-    return "it parses, but its datasetCandidates holds no lanes object"
+    return None
 
 
 def _asked_again_for_the_block(child_text: str, ask_again) -> str:

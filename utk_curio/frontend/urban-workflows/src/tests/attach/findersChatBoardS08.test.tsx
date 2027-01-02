@@ -47,6 +47,7 @@ const LANES = {
 const BLOCK = JSON.stringify({ datasetCandidates: { lanes: LANES } }, null, 2);
 const PROSE =
   "The project's Data Catalog holds no Chicago community area dataset, so the external lane offers the boundaries.";
+const QUESTION = "Which one do you want to add?";
 
 /** The task another agent asked of the Finder, drawn as one quiet line. */
 const ASKED = {
@@ -99,6 +100,21 @@ describe("the Finder's reply is drawn without the candidates its card shows", ()
     renderFinder([ASKED, reply(cut), FOUND]);
     expect(screen.getByText(PROSE)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("datasetCandidates");
+  });
+
+  it.each([
+    ["in a fence, with words after it", `\`\`\`curio.v1\n${BLOCK}\n\`\`\``],
+    ["in a fence that says more than its tag", `\`\`\`curio.v1 json\n${BLOCK}\n\`\`\``],
+    ["in a fence, short of its last brackets", `\`\`\`json\n${BLOCK.replace(/\s*\}\s*\}$/, "")}\n\`\`\``],
+    ["in a fence that never closes", `\`\`\`curio.v1\n${BLOCK}`],
+    ["in no fence", BLOCK],
+  ])("draws its words on both sides of the candidates it printed %s", (_form, printed) => {
+    // Every form the runtime reads the card from (`content.candidates_blocks`).
+    renderFinder([ASKED, reply(`${PROSE}\n\n${printed}\n\n${QUESTION}`), FOUND]);
+    expect(screen.getByText(PROSE)).toBeInTheDocument();
+    expect(screen.getByText(QUESTION)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("datasetCandidates");
+    expect(document.body.textContent).not.toContain('"lanes"');
   });
 
   it("draws no turn for a reply that was only its candidates", () => {

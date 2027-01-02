@@ -9,6 +9,7 @@ import re
 import pytest
 
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.tests._support import candidate_blocks
 
 
 def _tail(payload: object) -> str:
@@ -19,8 +20,13 @@ PROMPTS = {"suggestedPrompts": {"primary": "Do the thing", "alternatives": ["Or 
 CARDS = {"cards": [{"kind": "result", "title": "Created node"}]}
 REPORT = {"report": {"verdict": "Not right", "findings": [{"kind": "problem", "title": "Every building has one color."}]}}
 REQUEST = {"toolRequest": {"tool": "node.read", "params": {"nodeId": "map"}}}
+DELEGATION = {"delegateRequest": {"capability": "node.kind.author", "inputs": {"look": "post-it"}}}
 CANDIDATES = {"datasetCandidates": {"lanes": {"catalog": [
     {"name": "Trees", "sourceType": "catalog", "datasetId": "data.test.trees"}]}}}
+#: The line a person reads of its row where no card shows it.
+ITS_LINE = "- Trees · catalog · data.test.trees"
+PLAN = {"dataflowPlan": {"goal": "Map the trees", "nodes": [
+    {"ref": "a", "title": "Trees", "nodeType": "curio.builtin/python-computation", "intent": "Load the trees"}]}}
 
 
 class TestSplitTail:
@@ -166,18 +172,30 @@ class TestParseParts:
 
     @pytest.mark.parametrize("payload", [
         REQUEST,
-        {"delegateRequest": {"capability": "node.kind.author", "inputs": {"look": "post-it"}}},
-        {"dataflowPlan": {"goal": "Map the trees", "nodes": [
-            {"ref": "a", "title": "Trees", "nodeType": "curio.builtin/python-computation", "intent": "Load the trees"}]}},
-        CANDIDATES,
+        DELEGATION,
+        PLAN,
         {**PROMPTS, "futurePartType": {}},
-    ], ids=["tool", "delegation", "plan", "candidates", "unknown-key"])
+        {**CANDIDATES, **PLAN},
+    ], ids=["tool", "delegation", "plan", "unknown-key", "a-plan-beside-candidates"])
     def test_a_block_that_asks_for_something_is_never_mended(self, payload):
         """It is asked for again, with what is wrong with it."""
         body = json.dumps(payload)
 
         assert content.parse_parts(body)
         assert content.parse_parts(body[:-1]) is None
+
+    @pytest.mark.parametrize("payload", [CANDIDATES, {**CANDIDATES, **PROMPTS}], ids=["alone", "beside-prompts"])
+    def test_candidates_that_miss_only_brackets_at_their_end_are_read(self, payload):
+        """Every row is there, so the person gets the card. What misses more,
+        or a bracket before others, is broken."""
+        body = json.dumps(payload)
+        whole = content.parse_parts(body)
+        brackets = len(body) - len(body.rstrip("]}"))
+
+        assert whole and brackets > 1
+        assert all(content.parse_parts(body[:-missing]) == whole for missing in range(1, brackets + 1))
+        assert content.parse_parts(body[:-brackets - 1]) is None
+        assert content.parse_parts(body + "}") is None
 
     @pytest.mark.parametrize("held", [REPORT, CANDIDATES], ids=["a-report", "candidates"])
     def test_a_block_that_misses_an_earlier_bracket_is_not_mended(self, held):
@@ -790,10 +808,113 @@ class TestDecoratedDisplayParts:
         assert visible == "Searching."
 
 
+class TestCandidatesWhereverTheyStand:
+    """A list of data is a card to pick from wherever it stands in its reply,
+    whose words stay around it: a model that asked *Which one do you want to
+    add?* after it left the person a few lines and nothing to pick.
+    ``test_candidates_in_a_turn.py`` has the turns, and
+    ``test_finder_found_nothing.py`` the other reader of these forms."""
+
+    @pytest.mark.parametrize("place", candidate_blocks.PLACES)
+    @pytest.mark.parametrize("form", candidate_blocks.READ)
+    def test_a_list_in_any_form_is_a_card_and_the_words_around_it_stay(self, form, place):
+        body = candidate_blocks.listed("New York State aerial photo", "United States aerial photo")
+        reply, words = candidate_blocks.said(candidate_blocks.READ[form](body), place)
+
+        assert content.extract_content(reply) == (words, content.parse_parts(body))
+
+    @pytest.mark.parametrize("form, place", candidate_blocks.UNREAD_PLACES)
+    def test_a_list_that_cannot_be_read_is_no_card_and_its_rows_stay_to_read(self, form, place):
+        make, _why = candidate_blocks.UNREAD[form]
+        body = candidate_blocks.listed("A photo", "Another photo", lane="catalog")
+        reply, words = candidate_blocks.said(make(body), place)
+
+        visible, parts = content.extract_content(reply)
+
+        assert parts == []
+        assert "A photo" in visible and all(line in visible for line in words.splitlines())
+        # A fence of it is its rows, a line each.
+        if form not in ("in-a-sentence", "no-datasetCandidates-around-it"):
+            assert "```" not in visible and "datasetCandidates" not in visible
+
+    @pytest.mark.parametrize("field", [
+        {"fit": 90}, {"fit": {"score": "90", "rationale": "It covers it"}}, {"url": "discovery"}, {"requirement": False},
+        {"sourceType": "spaceship"}, {"resourceId": None},
+    ], ids=["fit-a-number", "score-in-quotes", "url-no-address", "requirement-false", "no-such-source-type", "half-a-pair"])
+    @pytest.mark.parametrize("place", candidate_blocks.PLACES)
+    def test_one_row_that_breaks_the_contract_costs_the_list_its_card(self, place, field):
+        payload = json.loads(candidate_blocks.listed("A photo", "Another photo"))
+        payload["datasetCandidates"]["lanes"]["external"][1].update(field)
+        reply, words = candidate_blocks.said(_tail(payload), place)
+
+        visible, parts = content.extract_content(reply)
+
+        assert parts == []
+        assert "\n- A photo · " in f"\n{visible}" and "\n- Another photo · " in visible
+        assert all(line in visible for line in words.splitlines())
+
+    def test_what_its_block_shows_beside_it_comes_with_it(self):
+        beside = {**CANDIDATES, **CARDS, **REPORT, **PROMPTS}
+
+        assert content.extract_content(f"A.\n\n{_tail(beside)}\n\nB.") == ("A.\n\nB.", content.parse_parts(json.dumps(beside)))
+
+    def test_the_replys_last_block_gives_its_follow_up_prompts_when_it_has_some(self):
+        beside = {**CANDIDATES, "suggestedPrompts": {"primary": "Add the trees"}}
+        [candidates] = content.parse_parts(json.dumps(CANDIDATES))
+        [last] = content.parse_parts(json.dumps(PROMPTS))
+
+        for tag in ("json", "curio.v1"):
+            block = candidate_blocks.fenced(json.dumps(beside), tag)
+            visible, parts = content.extract_content(f"A.\n\n{block}\n\nB.\n\n{_tail(PROMPTS)}")
+            assert (visible.split(), parts) == (["A.", "B."], [candidates, last]), tag
+
+    def test_each_list_of_a_reply_is_a_card_in_their_order(self):
+        here, there = (candidate_blocks.listed(name, lane=lane) for name, lane in (("Here", "catalog"), ("There", "external")))
+        reply = f"In your catalog:\n{_tail(json.loads(here))}\nElsewhere:\n{candidate_blocks.fenced(there, 'json')}\nPick one."
+
+        assert content.extract_content(reply) == (
+            "In your catalog:\n\nElsewhere:\n\nPick one.", [*content.parse_parts(here), *content.parse_parts(there)])
+
+    def test_a_list_written_twice_is_one_card(self):
+        twice = f"A.\n\n{candidate_blocks.fenced(json.dumps(CANDIDATES), 'json')}\n\nB.\n\n{_tail(CANDIDATES)}"
+
+        assert content.extract_content(twice) == ("A.\n\nB.", content.parse_parts(json.dumps(CANDIDATES)))
+
+    @pytest.mark.parametrize("tag", ["python", ""], ids=["tagged", "no-tag"])
+    def test_every_other_word_stays_as_the_model_wrote_it(self, tag):
+        code = f"```{tag}\nx = 1\n\n\n{{'a': 2}}\n```"
+        after = f"Two\n\n\n\n  blank lines, {{and}} brackets.\n{code}"
+
+        assert content.extract_content(f"{code}\n{json.dumps(CANDIDATES)}\n\n  {after}") == (
+            f"{code}\n\n{after}", content.parse_parts(json.dumps(CANDIDATES)))
+
+    @pytest.mark.parametrize("asked", [REQUEST, DELEGATION], ids=["a-tool", "a-delegation"])
+    def test_a_reply_that_ends_with_a_request_is_that_request_and_its_list_stays_lines(self, asked):
+        reply = f"A.\n\n{_tail(CANDIDATES)}\n\nB.\n\n{_tail(asked)}"
+
+        assert content.extract_content(reply) == (f"A.\n\n{ITS_LINE}\n\nB.", content.parse_parts(json.dumps(asked)))
+
+    @pytest.mark.parametrize("asked", [REQUEST, DELEGATION, PLAN], ids=["a-tool", "a-delegation", "a-plan"])
+    def test_a_request_or_a_plan_in_the_middle_of_a_reply_runs_no_more_than_it_did_and_the_list_stays_lines(self, asked):
+        """It is no part of the reply: the turn reads it there and in another
+        fence (``tool_rounds``), and the reply is then that request."""
+        block, elsewhere = _tail(asked), candidate_blocks.fenced(json.dumps(asked), "json")
+
+        for reply in (f"A.\n\n{_tail(CANDIDATES)}\n\n{block}\n\nB.", f"{block}\n\nA.\n\n{_tail(CANDIDATES)}\n\nB.",
+                      f"A.\n\n{_tail(CANDIDATES)}\n\nB.\n\n{elsewhere}"):
+            visible, parts = content.extract_content(reply)
+            assert parts == [] and ITS_LINE in visible, reply
+
+    def test_a_reply_beside_a_native_call_is_that_call_and_its_list_stays_lines(self):
+        reply = f"A.\n\n{_tail(CANDIDATES)}\n\nB."
+
+        assert content.extract_content(reply, calls=True) == (f"A.\n\n{ITS_LINE}\n\nB.", [])
+
+
 class TestReportBlocks:
     """A report is the card of the turn that wrote it, wherever it stands in
-    its replies (``test_reports.py`` has the turns). Any other block counts
-    only at a reply's end."""
+    its replies (``test_reports.py`` has the turns), as a list of data is a
+    card. Any other block counts only at a reply's end."""
 
     def test_each_report_is_found_wherever_it_stands_and_leaves_the_words(self):
         first = {"report": {"verdict": "Right", "findings": []}, **PROMPTS}

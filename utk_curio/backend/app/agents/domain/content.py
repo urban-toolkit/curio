@@ -11,12 +11,14 @@ the bounded v1 part contracts below, and persists the resulting parts on the
 agent turn (`DEC-043`). Fail-open for model content: a malformed, oversized,
 or unknown block is *not* stripped — it stays visible exactly as the model
 wrote it and no parts attach; nothing the model says is ever silently lost.
-Three exceptions: a datasetCandidates block that did not become a card keeps
-its rows visible as text, without the tags, the fence or the JSON keys (#269,
-#356); a report is its turn's card wherever the model wrote it
-(:func:`report_blocks`); and a block that only shows something is read
-although its last bracket is missing (:func:`_mended`). Bounds are enforced
-here, server-side, never trusted from the model.
+Four exceptions: a datasetCandidates block is a card wherever the model wrote
+it, in a fence of any tag or in none (:func:`candidates_blocks`); one that did
+not become a card keeps its rows visible as text, without the tags, the fence
+or the JSON keys (#269, #356); a report is its turn's card wherever the model
+wrote it (:func:`report_blocks`); and a block that only shows something is read
+although its last bracket is missing, one of candidates although its last
+brackets are (:func:`_mended`). Bounds are enforced here, server-side, never
+trusted from the model.
 
 Part types (v1) and their bounds — the single place limits are named:
 
@@ -37,6 +39,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from typing import NamedTuple
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
@@ -1392,19 +1395,29 @@ _SHOWN_KEYS = frozenset({"suggestedPrompts", "cards", reports.TYPE})
 _BLOCK_KEYS = _SHOWN_KEYS | {"dataflowPlan", "datasetCandidates", *REQUEST_KEYS}
 
 
+#: A string of JSON, whose own brackets close nothing.
+_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+
+
 def _mended(body: str) -> dict | None:
     """What a *body* that is no JSON holds when it misses only its last
-    bracket, as models leave it out of a block that ends in a list; None when
-    it is broken otherwise, when one part would hold another's key, since the
-    bracket it misses is then an earlier one, or when it does more than show
-    something (:data:`_SHOWN_KEYS`): a request, a plan and candidates are
-    asked for again, with what is wrong with them."""
+    bracket, as models leave it out of a block that ends in a list, or, when
+    it holds candidates, only brackets at its end; None when it is broken
+    otherwise, when one part would hold another's key, since the bracket it
+    misses is then an earlier one, or when it does more than show something
+    (:data:`_SHOWN_KEYS`, or candidates): a request and a plan are asked for
+    again, with what is wrong with them."""
+    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
+    missing = "}"
+    if "datasetCandidates" in named:
+        brackets = _JSON_STRING_RE.sub("", body)
+        missing = "".join(_CLOSES[_OPENS.index(brackets[at])] for at in reversed(_left_open(brackets)))
     try:
-        payload = json.loads(body + "}")
+        payload = json.loads(body + missing)
     except ValueError:
         return None
-    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
-    return payload if isinstance(payload, dict) and set(payload) == named and named <= _SHOWN_KEYS else None
+    shown = named <= _SHOWN_KEYS | {"datasetCandidates"}
+    return payload if isinstance(payload, dict) and set(payload) == named and shown else None
 
 
 def parse_parts(body: str) -> list[dict] | None:
@@ -1622,7 +1635,7 @@ def calls_in_curio_blocks(text: str) -> list[str | None]:
 
 # #269, #356: a datasetCandidates block that did not become a card. The model
 # wrote XML, or a fence whose JSON breaks the contract (a bad row, too many
-# rows, broken JSON) or is not the reply's last block, and the raw markup
+# rows, broken JSON), or the block beside a request, and the raw markup
 # reached the chat. The rows' text still does; the tags, the fence and the
 # JSON keys do not. Only a block that IS the candidates block counts: a
 # request whose params mention the name, or prose naming it, stays as it is.
@@ -1786,8 +1799,115 @@ def without_reports(text: str) -> str:
     return text.strip() if blocks else text
 
 
-def extract_content(reply: str) -> tuple[str, list[dict]]:
+class CandidatesBlock(NamedTuple):
+    """A block of a text that names ``datasetCandidates`` (:func:`candidates_blocks`)."""
+
+    #: Where it begins and ends in the text, its fence included.
+    start: int
+    end: int
+    #: Its JSON as the model wrote it, and what that holds: None when it does not parse.
+    body: str
+    payload: dict | None
+    #: Whether the text ends before its fence closes, and before its JSON is whole.
+    cut: bool
+
+
+#: Where a block's JSON may begin: an object that begins a line.
+_OBJECT_RE = re.compile(r"^[ \t]*(?=\{)", re.MULTILINE)
+#: A fence that begins a line, and the fence right before an object, with
+#: whatever its line says, its tag first.
+_FENCE_LINE_RE = re.compile(r"^[ \t]*`{3,}", re.MULTILINE)
+_FENCE_BEFORE_RE = re.compile(r"`{3,}([^`\n]*)\n\s*\Z")
+#: The next fence, on a line of its own or after a last bracket: with no tag it
+#: closes the block, and with one it opens another.
+_NEXT_FENCE_RE = re.compile(r"(?:\n[ \t]*|(?<=[}\]])[ \t]*)`{3,}(\w?)")
+_CANDIDATES_KEY_RE = re.compile(r"\bdatasetCandidates[\"']?\s*:")
+_JSON_DECODER = json.JSONDecoder()
+
+
+def candidates_blocks(text: str) -> list[CandidatesBlock]:
+    """Each block of *text* that names ``datasetCandidates``, in order: every
+    form a list of data is read in, wherever it stands, in a chat
+    (:func:`extract_content`) and in the reply of a Dataset Finder another
+    agent asked (``delegates._extract_candidates_reply``) alike. It is a JSON
+    object that begins a line, in a fence of any tag or in none. In a fence
+    that closes it may miss brackets at its end (:func:`_mended`), and in one
+    that never does it is read when it is whole. One that does not parse is
+    a block too, with no payload."""
+    found: list[CandidatesBlock] = []
+    opened = _OBJECT_RE.search(text) if "datasetCandidates" in text else None
+    while opened is not None:
+        block = _block_from(text, opened.end())
+        if _CANDIDATES_KEY_RE.search(block.body):
+            found.append(block)
+        opened = _OBJECT_RE.search(text, block.end if block.payload is not None else opened.end() + 1)
+    return found
+
+
+def _block_from(text: str, at: int) -> CandidatesBlock:
+    """The block of *text* whose JSON begins at *at*."""
+    try:
+        payload, end = _JSON_DECODER.raw_decode(text, at)
+    except (ValueError, RecursionError):
+        payload, end = None, at
+    fence = _FENCE_BEFORE_RE.search(text, 0, at)
+    if fence is not None and not fence[1].strip() and len(_FENCE_LINE_RE.findall(text, 0, at)) % 2 == 0:
+        fence = None  # it closes the block before, and this object has none
+    closes = _NEXT_FENCE_RE.search(text, end) if fence else None
+    if closes is not None and closes[1]:
+        closes = None
+    start = fence.start() if fence else at
+    if payload is not None and (closes is None or not text[end:closes.start()].strip()):
+        return CandidatesBlock(start, closes.end() if closes else end, text[at:end], payload, False)
+    if closes is not None:
+        body = text[at:closes.start()]
+        return CandidatesBlock(start, closes.end(), body, _mended(body), False)
+    return CandidatesBlock(start, len(text), text[at:], None, fence is not None)
+
+
+def _asks(reply: str, parts: list[dict]) -> bool:
+    """Whether *reply* asks for something: a request or a plan among its
+    *parts*, or in any fence of it, where the turn reads one too
+    (``tool_rounds``)."""
+    return (
+        any(part.get("type") in (*_REQUEST_TYPES, "dataflowPlan") for part in parts)
+        or extract_tool_request_attempt(reply)[1] is not None
+        or extract_plan_attempt(reply)[1] is not None
+    )
+
+
+def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[str, list[dict]]:
+    """*visible* and *parts*, what :func:`_split_parts` leaves of *reply*,
+    with each block of candidates left in the words made a part of it, and the
+    words around it kept: a list of data is a card wherever it stands, one
+    card when the reply writes it twice. What only shows something beside the
+    candidates, in their block, comes with them, but for follow-up prompts
+    when the reply's last block has its own. A block that breaks the contract
+    stays, and so does every one of a reply that asks for something
+    (:func:`_asks`)."""
+    offered: list[tuple[CandidatesBlock, list[dict]]] = []
+    for block in candidates_blocks(visible) if isinstance(visible, str) else ():
+        held = parse_parts(block.body) if block.payload is not None else None
+        types = {part["type"] for part in held or ()}
+        if "datasetCandidates" in types and types <= {"datasetCandidates", "card", "suggestedPrompts", reports.TYPE}:
+            offered.append((block, held))
+    if not offered or _asks(reply, parts):
+        return visible, parts
+    prompted = any(part["type"] == "suggestedPrompts" for part in parts)
+    words, cards, at = [], [], 0
+    for block, held in offered:
+        words.append(visible[at:block.start])
+        at = block.end
+        cards += [part for part in held if part not in (*cards, *parts)
+                  and not (prompted and part["type"] == "suggestedPrompts")]
+    words.append(visible[at:])
+    return "\n\n".join(piece.strip() for piece in words if piece.strip()), [*cards, *parts][:MAX_PARTS]
+
+
+def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]]:
     """The runtime entry point: ``(visible_text, parts)`` for one reply.
+    *calls* says that a native call came with it, which is then the request
+    the reply holds.
 
     A valid terminal tail is stripped and returned as parts; anything else —
     no tail, malformed tail, unknown-only payload — returns the reply
@@ -1804,11 +1924,16 @@ def extract_content(reply: str) -> tuple[str, list[dict]]:
     behavior byte-identically (the conservative boundary: this tolerance
     exists for the observed decorated-request shape only).
 
-    #269, #356: a datasetCandidates block left in the visible text (it did
-    not parse, or sat where no tail counts) keeps its rows' text and loses
-    its markup. Every other visible text is returned byte for byte.
+    A datasetCandidates block counts wherever it stands, in any form
+    :func:`candidates_blocks` reads (:func:`_with_its_candidates`), unless the
+    reply holds a request or a plan: such a reply is that request. One left in
+    the visible text (it breaks the contract, or the reply is a request) keeps
+    its rows' text and loses its markup (#269, #356). Every other visible text
+    is returned byte for byte.
     """
     visible, parts = _split_parts(reply)
+    if not calls:
+        visible, parts = _with_its_candidates(reply, visible, parts)
     return _without_candidates_markup(visible), parts
 
 
