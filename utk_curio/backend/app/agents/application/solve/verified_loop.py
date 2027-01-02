@@ -1511,13 +1511,16 @@ class VerifiedRounds:
     def _inputs_read(self) -> list[dict]:
         """A row of each input of the node, with its ``schema`` when something
         says it: those the loop was handed, else those of the outputs the
-        round's own run made, since Solve this node hands it none. Both are
-        looked for through the nodes that hand on what they get, and an Autark
-        load above the node is one of them (``session._upstream_outputs_for``)."""
+        round's own run made, since Solve this node and Build & validate hand
+        it none, and a Solve none of a node it did not run. Both are looked
+        for through the nodes that hand on what they get
+        (``session._upstream_outputs_for``)."""
         handed = [row for row in (self.extra_inputs or {}).get("upstreamOutputs") or () if isinstance(row, dict)]
-        return handed or agents_session._upstream_outputs_for(
+        if handed and all(row.get("schema") for row in handed):
+            return handed
+        return agents_session._upstream_outputs_for(
             self.spec, self.node_id, {nid: {"output": output} for nid, output in self.round_outputs.items()},
-            schema_fn=self.result_summary_fn)
+            schema_fn=self.result_summary_fn) or handed
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first

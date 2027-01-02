@@ -10,6 +10,10 @@ pool) in the order its circles are read.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from utk_curio.backend.app.agents.application.solve import budgets
 from utk_curio.backend.app.agents.application.solve import session
 from utk_curio.backend.app.agents.domain import upstream_schema as us
@@ -306,6 +310,27 @@ class TestTheWalkThroughAPool:
         assert [r["nodeId"] for r in rows] == ["b"]
         assert "argIndex" not in rows[0]
         assert rows[0]["circle"] == 0
+
+    @pytest.mark.parametrize("kind, content", [
+        ("curio.builtin/autk-grammar", {"compute": [{"dataRef": "input_0", "outputColumnName": "sky"}]}),
+        ("curio.builtin/autk-grammar", {"data": [{"type": "geojson", "outputTableName": "parks"}]}),
+        ("curio.builtin/python-computation", "return input_0.assign(sky=1)"),
+    ], ids=["a-gpu-pass", "a-load", "code"])
+    def test_a_node_that_makes_its_own_tables_and_has_not_run_here_says_nothing_of_them(self, kind, content):
+        """What it reads is no input of the node below it: a chart of the
+        column ``sky`` was refused, as the loader's rows hold none."""
+        spec = {"dataflow": {
+            "nodes": [{"id": "b", "type": "curio.builtin/data-loading", "goal": "Boundaries"},
+                      {"id": "m", "type": kind, "goal": "Sky",
+                       "content": content if isinstance(content, str) else json.dumps(content)},
+                      {"id": "a", "type": "curio.builtin/vis-vega", "goal": "Chart"}],
+            "edges": [{"id": "e0", "source": "b", "target": "m", "targetHandle": "in"},
+                      {"id": "e1", "source": "m", "target": "a", "targetHandle": "in"}],
+        }}
+        rows = session._upstream_outputs_for(
+            spec, "a", self._wave_outputs(), schema_fn=lambda _artifact: us.summarize(BOUNDARIES))
+        assert rows == [{"nodeId": "m", "circle": 0}]
+        assert us.columns_of(rows) == []
 
     def test_the_walk_is_depth_bounded(self):
         # A chain of pools longer than the bound resolves nothing rather than

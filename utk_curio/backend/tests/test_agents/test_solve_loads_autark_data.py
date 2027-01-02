@@ -281,6 +281,17 @@ class TestAMapDrawsTablesThatAreThere:
         assert checked > 100 and known > 10, (checked, known)
 
 
+def test_the_builder_of_a_step_below_a_load_is_told_what_it_loads(app, tmp_curio):
+    """It was told of no input at all, and wrote code that reads none."""
+    spec = _below("", city=_doc(LOADS))
+    step = spec["dataflow"]["nodes"][-1]
+    step["type"] = CA
+    _events, _outcome, asked = _rounds(app, step, replies=["return input_0"], exec_fn=_Sandbox(), spec=spec)
+    contract = asked[0]["inputContract"]
+    assert (contract["kind"], contract["upstreamNodeId"], contract["chip"]) == ("single", "city", "[!! input_0 !!]")
+    assert contract["layers"] == ["table_osm_buildings", "table_osm_roads"]
+
+
 class TestALoadThatReadsItsInput:
     """A heatmap bins a table of its node's input, so its load runs the nodes
     above it, as a run on the server does."""

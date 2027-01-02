@@ -10,7 +10,9 @@ circle k (``sandbox/util/input_names.py``), usually through its chip,
 generated: ``runner.run_through_node`` hands a node one value per wired circle,
 in circle order (``workflow_spec.upstream_nodes``, ``in``, ``in_1``, ...), and
 a node with no code of its own (a pool, a passive view) passes what it received
-straight through. This module is the ONE place that reads it.
+straight through, but for an Autark document that loads or computes, which
+hands on its own tables (``autk_spec_kind.hands_on_its_own``). This module is
+the ONE place that reads it.
 
 Two halves, both deterministic:
 
@@ -44,6 +46,7 @@ import re
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import contracts
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.execution import autk_spec_kind
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +106,9 @@ def arg_shape(spec: dict | None, node_id: str, *, templates: dict | None = None)
     chip, ...}], "via": "<node id>"}``: one circle that holds several edges'
     values as a list, ``input_k[argIndex]`` each.
     ``{"kind": "single", upstreamNodeId, goal, upstreamNodeType, chip}`` or
-    ``{"kind": "none"}``.
+    ``{"kind": "none"}``. One from an Autark node that hands on tables of its
+    own names them, where the documents say them all: ``layers``, each read by
+    a layer chip.
     """
     graph = _graph(spec)
     if graph is None:
@@ -127,6 +132,10 @@ def arg_shape(spec: dict | None, node_id: str, *, templates: dict | None = None)
         }
         if arg_index is not None:
             row["argIndex"] = arg_index
+        layers = node and autk_spec_kind.hands_on_its_own(node.content) and autk_spec_kind.tables_handed_on(
+            graph, nid, lambda each: autk_spec_kind.hands_on_its_own(each.content))
+        if layers:
+            row["layers"] = [name for _workspace, name in autk_spec_kind.in_order(layers)]
         return row
 
     try:
@@ -170,7 +179,8 @@ def arg_shape(spec: dict | None, node_id: str, *, templates: dict | None = None)
             return {"kind": KIND_SEVERAL, "length": len(ups), "circles": circles, "slots": slots}
         upstream = ups[0]
         node = nodes.get(upstream)
-        if node is not None and getattr(node, "category", "code") != "code" and depth < _WALK_MAX_DEPTH:
+        if (node is not None and getattr(node, "category", "code") != "code" and depth < _WALK_MAX_DEPTH
+                and not autk_spec_kind.hands_on_its_own(node.content)):
             # A pass-through: what IT receives is what this node receives.
             return _resolve(upstream, depth + 1)
         return {"kind": KIND_SINGLE, **_describe(upstream), "chip": own_chip}
