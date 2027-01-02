@@ -1,0 +1,338 @@
+{
+  "dataflow": {
+    "name": "Sidewalk reports along the streets",
+    "description": "Where along its streets a town has the most reports of broken and blocked sidewalks.",
+    "task": "Find the stretches of street with the most sidewalk reports.",
+    "timestamp": 0,
+    "provenance_id": "street-marks-sidewalk-reports",
+    "packages": [
+      "curio.street-marks@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "streets",
+        "type": "curio.builtin/data-loading",
+        "title": "Streets",
+        "x": 0,
+        "y": 0,
+        "content": "return curio_load_data(\"local.data.streets\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the town's streets, a line for each, with its name.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "reports",
+        "type": "curio.builtin/data-loading",
+        "title": "Reports",
+        "x": 0,
+        "y": 430,
+        "content": "reports = curio_load_data(\"local.data.sidewalk-reports\")\nreports[\"reports\"] = 1\nfor kind in [\"broken\", \"blocked\"]:\n    reports[kind] = (reports[\"kind\"] == kind).astype(int)\nreturn reports\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the sidewalk reports, a point for each, with a column of ones to count them and one for each kind.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "pieces",
+        "type": "curio.street-marks/cut-streets",
+        "title": "Pieces",
+        "x": 645,
+        "y": 0,
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"streets\",\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"outputTableName\": \"pieces\",\n      \"at\": \"[!! at !!]\",\n      \"density\": \"[!! density !!]\",\n      \"middle\": [!! middle !!]\n    }\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Cut each block into pieces of about 13 m that keep off its corners.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "density",
+              "type": "text",
+              "label": "Pieces for each 200 m",
+              "default": "",
+              "value": "15"
+            },
+            {
+              "name": "middle",
+              "type": "slider",
+              "label": "Share of each block",
+              "default": 1,
+              "options": {
+                "min": 0.1,
+                "max": 1,
+                "step": 0.05
+              },
+              "value": 0.7
+            },
+            {
+              "name": "at",
+              "type": "choice",
+              "label": "Cut at",
+              "default": "corners",
+              "options": {
+                "choices": [
+                  "corners",
+                  "bends"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "near-pieces",
+        "type": "curio.street-marks/add-nearby",
+        "title": "Reports by piece",
+        "x": 1290,
+        "y": 215,
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"nearby\",\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"joinDataRef\": \"[!! input_1 !!]\",\n      \"[!! take !!]\": [!! amount !!],\n      \"around\": \"[!! around !!]\",\n      \"sum\": [!! sum !!],\n      \"mean\": [!! mean !!],\n      \"min\": [!! min !!],\n      \"max\": [!! max !!]\n    }\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count the reports within 20 m of each piece, all of them and by kind.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "take",
+              "type": "choice",
+              "label": "Take the points by",
+              "default": "distance",
+              "options": {
+                "choices": [
+                  "distance",
+                  "nearest"
+                ]
+              }
+            },
+            {
+              "name": "amount",
+              "type": "number",
+              "label": "Meters, or how many points",
+              "default": 20,
+              "options": {
+                "min": 1
+              }
+            },
+            {
+              "name": "around",
+              "type": "choice",
+              "label": "Measure from",
+              "default": "street",
+              "options": {
+                "choices": [
+                  "street",
+                  "middle"
+                ]
+              }
+            },
+            {
+              "name": "sum",
+              "type": "text-list",
+              "label": "Sum of these columns",
+              "default": [],
+              "value": [
+                "reports",
+                "broken",
+                "blocked"
+              ]
+            },
+            {
+              "name": "mean",
+              "type": "text-list",
+              "label": "Mean of these columns",
+              "default": []
+            },
+            {
+              "name": "min",
+              "type": "text-list",
+              "label": "Least of these columns",
+              "default": []
+            },
+            {
+              "name": "max",
+              "type": "text-list",
+              "label": "Greatest of these columns",
+              "default": []
+            }
+          ]
+        }
+      },
+      {
+        "id": "report-bars",
+        "type": "curio.street-marks/street-bars",
+        "title": "Reports along each street",
+        "x": 1935,
+        "y": 215,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\"source\": \"osmLight\"},\n    \"camera\": {\"pitch\": [!! tilt !!]},\n    \"layerRefs\": [\n      {\"dataRef\": \"[!! input_1:*surface !!]\"},\n      {\"dataRef\": \"[!! input_1:*parks !!]\"},\n      {\"dataRef\": \"[!! input_1:*water !!]\"},\n      {\"dataRef\": \"[!! input_1:*roads !!]\"},\n      {\"dataRef\": \"[!! input_1:*buildings !!]\", \"layerType\": \"[!! buildings_as !!]\"},\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"title\": \"Bristles: length [!! bristles !!], color [!! bristles_color !!]\",\n        \"color\": \"[!! bristles_color !!]\",\n        \"isPick\": true,\n        \"selectFields\": [!! link_by !!],\n        \"mark\": {\n          \"orientation\": \"[!! stand !!]\",\n          \"alignment\": \"[!! bristles_side !!]\",\n          \"height\": {\"column\": \"[!! bristles !!]\", \"domain\": [0, [!! full !!]], \"range\": [0, [!! highest !!]]}\n        }\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"title\": \"Bars: height [!! height !!], color [!! color !!]\",\n        \"color\": \"[!! color !!]\",\n        \"colorMapDomain\": [!! kinds !!],\n        \"colorMapCategoryColors\": [!! colors !!],\n        \"isPick\": true,\n        \"selectFields\": [!! link_by !!],\n        \"mark\": {\n          \"method\": \"rect\",\n          \"orientation\": \"[!! stand !!]\",\n          \"alignment\": \"[!! side !!]\",\n          \"height\": {\"column\": \"[!! height !!]\", \"domain\": [0, [!! full !!]], \"range\": [0, [!! highest !!]]}\n        }\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw a bar on each piece, as high as its reports.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "height",
+              "type": "text",
+              "label": "Height of the bars",
+              "default": "10",
+              "value": "reports"
+            },
+            {
+              "name": "highest",
+              "type": "number",
+              "label": "Highest bar",
+              "default": 22,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "full",
+              "type": "number",
+              "label": "Value of the highest",
+              "default": 0,
+              "options": {
+                "min": 0
+              }
+            },
+            {
+              "name": "side",
+              "type": "choice",
+              "label": "Side of the bars",
+              "default": "right",
+              "options": {
+                "choices": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            {
+              "name": "stand",
+              "type": "choice",
+              "label": "Orientation",
+              "default": "perpendicular",
+              "options": {
+                "choices": [
+                  "perpendicular",
+                  "upright"
+                ]
+              }
+            },
+            {
+              "name": "color",
+              "type": "text",
+              "label": "Color of the bars",
+              "default": "#d55e00"
+            },
+            {
+              "name": "kinds",
+              "type": "text-list",
+              "label": "Kinds in the color column",
+              "default": []
+            },
+            {
+              "name": "colors",
+              "type": "text-list",
+              "label": "Colors of the kinds",
+              "default": []
+            },
+            {
+              "name": "bristles",
+              "type": "text",
+              "label": "Length of the bristles",
+              "default": ""
+            },
+            {
+              "name": "bristles_side",
+              "type": "choice",
+              "label": "Side of the bristles",
+              "default": "left",
+              "options": {
+                "choices": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            {
+              "name": "bristles_color",
+              "type": "text",
+              "label": "Color of the bristles",
+              "default": "#0072b2"
+            },
+            {
+              "name": "link_by",
+              "type": "text-list",
+              "label": "Columns that link other views",
+              "default": []
+            },
+            {
+              "name": "tilt",
+              "type": "slider",
+              "label": "Tilt of the map",
+              "default": 0,
+              "options": {
+                "min": 0,
+                "max": 75,
+                "step": 5,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "buildings_as",
+              "type": "choice",
+              "label": "Draw the city's buildings as",
+              "default": "buildings",
+              "options": {
+                "choices": [
+                  "buildings",
+                  "polygons"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-streetsout-piecesin",
+        "source": "streets",
+        "sourceHandle": "out",
+        "target": "pieces",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-piecesout-near-piecesin",
+        "source": "pieces",
+        "sourceHandle": "out",
+        "target": "near-pieces",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-reportsout-near-piecesin_1",
+        "source": "reports",
+        "sourceHandle": "out",
+        "target": "near-pieces",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-near-piecesout-report-barsin",
+        "source": "near-pieces",
+        "sourceHandle": "out",
+        "target": "report-bars",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}

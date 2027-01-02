@@ -1,0 +1,20 @@
+{
+  "sha256": {
+    "README.md": "b85161c21cffac70a12801e234a533ffc4e6558de51524e3e5dfaf00b9e6ea1d",
+    "manifest.json": "498a5f15bd1e5cb1992f50075878c2c99a9176385b3a77ff5e51deeeeabcce63",
+    "skills/street-marks/SKILL.md": "9ff8b2b97b9e0f28b64db65f03d933fdaa1bd96e02d93944890b2869ead550ac",
+    "skills/street-marks/evals/evals.json": "f26a9de7a31e93a842a6e7375ecc39ab8ae455f9b490211e403bef3c1ccb59a7",
+    "skills/street-marks/evals/files/sidewalk-reports.json": "73340a7cca77888361578e9de0d5ed919b7922466ade1a0eb14cbc789e586250",
+    "skills/street-marks/evals/truth.json": "e95ad17e051fe829e6a2a5442f4de074220831adc64d8c191a74c1724ae15302",
+    "sources/add-nearby.json": "18794b4cb0ef86de4e6e033348ba07d5e49e3e7cf9c2e540c9bcc38ebbb646d6",
+    "sources/corner-rings.json": "7acf13c7b141a5accf8c342f038fa3bef71cba5efce18fc345bb9b879e9ec4e9",
+    "sources/cut-streets.json": "1cc6b426ea7df53ecbb66555f993632bdfe2d38ecb8e56ce5dc3907bd181f813",
+    "sources/street-bars.json": "834e81dfde1d0c8c8782f6571f77e183ae42cd14f92795a0bed4e2fd25da209e",
+    "sources/street-bristles.json": "f4eba000c974744bd87e0670c7c40ff3fe80421f53836192e1b8c0e725cd0cdc",
+    "sources/street-charts.json": "ebd469b63c9e2a9e98073738ddba1a20943c5861aa091aa832f5d70e27aec962",
+    "sources/street-corners.json": "fc732e2af6ea774f3f821889866184a4c9061d05ad828c295dc0f0820d9af8c1",
+    "sources/street-grid.json": "9de25b9270048aad6a56b5c92f8331e6b76ed000095b17600ed961f279dfa65f",
+    "sources/street-lines.json": "ba80d23ccf1b7c5f827fc0e3b1aff4f96dc6031d6271b6792c393628724c62e0",
+    "sources/street-patterns.json": "adc31cb97480f0972e0e50531bfe2e4ef83974137deb95d4f247e664a1975058"
+  }
+}

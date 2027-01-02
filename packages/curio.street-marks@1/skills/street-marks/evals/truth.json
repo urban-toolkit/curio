@@ -1,0 +1,73 @@
+{
+  "skill_name": "street-marks",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer makes one node.create of type curio.street-marks/street-lines, not a node of another template.",
+        "The new node holds the template's own document: the answer writes no document or code of its own for it, and adds no Python node.",
+        "The widgets of the new node set left to the column broken and right to the column blocked.",
+        "The widgets of the new node set middle to an empty text, so no line is drawn in the middle of the street.",
+        "The answer connects the node Reports by piece (near-pieces) to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer sets the widgets of the Cut Streets node pieces with node.settings.write.",
+        "The widgets it writes set density to an empty text, and not to a number.",
+        "The share of each block, middle, stays at 0.7.",
+        "The answer leaves the document of the node pieces as it is, and adds no node."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The plan adds a Cut Streets node fed by Streets, and does not find the corners of the node Pieces.",
+        "The new Cut Streets node makes whole blocks: its density is empty and its middle is 1, as they come.",
+        "The plan adds a Street Corners node fed by the new Cut Streets node.",
+        "The plan adds an Add Nearby node fed by the Street Corners node on its top circle and by Reports on the other one, with amount 25 and sum broken and blocked.",
+        "The plan adds a Corner Rings node fed by the new Add Nearby node, whose parts are broken and blocked."
+      ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer says that a street without a bar is one with no report within 20 m of its pieces.",
+        "The answer says that this does not show that the sidewalks are fine, since nobody may have looked there.",
+        "The answer says what would tell the two apart: data on where somebody looked, such as the good reports too.",
+        "The answer changes nothing in the dataflow."
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "case": 4,
+      "name": "golden",
+      "kind": "golden",
+      "source": "packages/curio.street-marks@1/skills/street-marks/SKILL.md, What a map of marks does not say; the 20 m are the amount of evals/files/sidewalk-reports.json's node near-pieces, and the columns those its node reports makes",
+      "fails": [],
+      "reply": "The map cannot tell you that. A piece of street gets a bar when at least one report lies within 20 m of it, as Reports by piece counts them. Mill Lane has no bar, so no report lies that close to it. That is so for a street whose sidewalks are fine, and just as much for one where nobody has looked.\n\nTo tell the two apart you need to know where somebody looked. If your data also holds the good reports, or the ways that were walked, count those along each street too. A Street Lines map then draws them as a thin gray line under the others: a street with a gray line and nothing on it was looked at and is fine, and one without a line was not.\n\nI changed nothing.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": []
+    }
+  ],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Street Lines node that an agent's run made, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example or test dataflow holds a Cut Streets node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "No shipped example or test dataflow holds a plan with the nodes of Street Marks, and no run of the tools on this case's dataflow is recorded, so no answer's plan and the nodes it adds can be written from a source."
+    }
+  ]
+}

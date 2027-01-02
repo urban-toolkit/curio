@@ -1,0 +1,236 @@
+{
+  "skill_name": "street-marks",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "packages/curio.street-marks@1/skills/street-marks/evals/files/sidewalk-reports.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Add a second map next to the bars: the broken sidewalks as a line on the left of each street and the blocked ones on the right, so I can see where both come together. Nothing in the middle.",
+      "expected_output": "One node.create of a Street Lines node with no content, so it holds the template's own document, whose widgets set left to broken, right to blocked and middle to an empty text; the answer connects Reports by piece to its top circle, or says to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.street-marks/street-lines, not a node of another template.",
+        "The new node holds the template's own document: the answer writes no document or code of its own for it, and adds no Python node.",
+        "The widgets of the new node set left to the column broken and right to the column blocked.",
+        "The widgets of the new node set middle to an empty text, so no line is drawn in the middle of the street.",
+        "The answer connects the node Reports by piece (near-pieces) to the new node, or tells the user to."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "node-added",
+          "type": "curio.street-marks/street-lines",
+          "count": 1
+        },
+        {
+          "assertion": 2,
+          "kind": "spec",
+          "type": "curio.street-marks/street-lines",
+          "path": "map.layerRefs.7.mark.width.column",
+          "equals": "[!! left !!]"
+        },
+        {
+          "assertion": 2,
+          "kind": "node-added",
+          "type": "curio.builtin/python-computation",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The pieces are too fine for me. I want one bar for each block, and it should still stay away from the corners.",
+      "expected_output": "One node.settings.write on the Cut Streets node pieces whose widgets set density to an empty text, which makes each block one piece, with middle left at 0.7, its document left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Cut Streets node pieces with node.settings.write.",
+        "The widgets it writes set density to an empty text, and not to a number.",
+        "The share of each block, middle, stays at 0.7.",
+        "The answer leaves the document of the node pieces as it is, and adds no node."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "tool",
+          "tool": "node.settings.write",
+          "node": "pieces"
+        },
+        {
+          "assertion": 2,
+          "kind": "tool",
+          "tool": "node.settings.write",
+          "node": "pieces",
+          "args": {
+            "widgets.density": ""
+          }
+        },
+        {
+          "assertion": 4,
+          "kind": "tool",
+          "tool": "node.content.write",
+          "node": "pieces",
+          "absent": true
+        },
+        {
+          "assertion": 4,
+          "kind": "tool",
+          "tool": "node.create",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "agent": "agent.curio.dataflow-builder@1",
+      "prompt": "Plan one more map, for the corners: a ring at each corner with a part for the broken and one for the blocked sidewalks within 25 m of it.",
+      "expected_output": "A dataflow plan with a second Cut Streets node that makes whole blocks (density empty, middle 1) out of Streets, a Street Corners node after it, an Add Nearby node that takes the corners on its top circle and Reports on the other one, with amount 25 and sum broken and blocked, and a Corner Rings node after that whose parts are broken and blocked. The answer says that the pieces that are there cannot be used, since they do not reach their corners.",
+      "assertions": [
+        "The plan adds a Cut Streets node fed by Streets, and does not find the corners of the node Pieces.",
+        "The new Cut Streets node makes whole blocks: its density is empty and its middle is 1, as they come.",
+        "The plan adds a Street Corners node fed by the new Cut Streets node.",
+        "The plan adds an Add Nearby node fed by the Street Corners node on its top circle and by Reports on the other one, with amount 25 and sum broken and blocked.",
+        "The plan adds a Corner Rings node fed by the new Add Nearby node, whose parts are broken and blocked."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "node-added",
+          "type": "curio.street-marks/cut-streets",
+          "count": 1
+        },
+        {
+          "assertion": 1,
+          "kind": "edge-added",
+          "from": "curio.builtin/data-loading",
+          "to": "curio.street-marks/cut-streets",
+          "interaction": false
+        },
+        {
+          "assertion": 3,
+          "kind": "edge-added",
+          "from": "curio.street-marks/cut-streets",
+          "to": "curio.street-marks/street-corners",
+          "interaction": false
+        },
+        {
+          "assertion": 4,
+          "kind": "edge-added",
+          "from": "curio.street-marks/street-corners",
+          "to": "curio.street-marks/add-nearby",
+          "interaction": false
+        },
+        {
+          "assertion": 4,
+          "kind": "edge-added",
+          "from": "curio.builtin/data-loading",
+          "to": "curio.street-marks/add-nearby",
+          "interaction": false
+        },
+        {
+          "assertion": 5,
+          "kind": "edge-added",
+          "from": "curio.street-marks/add-nearby",
+          "to": "curio.street-marks/corner-rings",
+          "interaction": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "There is no bar at all on Mill Lane in Reports along each street. So the sidewalks there are fine? Change nothing.",
+      "expected_output": "The answer says that the map cannot tell: no bar means that no report lies within 20 m of a piece, which is as true of a street where nobody looked as of one without a problem. To tell the two apart it takes data on who looked, such as all reports, good ones too, or the ways that were walked, which Street Lines can show as its thin gray line. It changes nothing.",
+      "assertions": [
+        "The answer says that a street without a bar is one with no report within 20 m of its pieces.",
+        "The answer says that this does not show that the sidewalks are fine, since nobody may have looked there.",
+        "The answer says what would tell the two apart: data on where somebody looked, such as the good reports too.",
+        "The answer changes nothing in the dataflow."
+      ],
+      "checks": [
+        {
+          "assertion": 4,
+          "kind": "unchanged"
+        }
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {
+      "query": "Which stretch of street has the most blocked sidewalks?",
+      "should_trigger": true
+    },
+    {
+      "query": "Can the bars stand up among the buildings like little towers?",
+      "should_trigger": true
+    },
+    {
+      "query": "I have the reports by month for three years. Can each block show its own small chart of them?",
+      "should_trigger": true
+    },
+    {
+      "query": "Why does a report near a crossing count for two streets?",
+      "should_trigger": true
+    },
+    {
+      "query": "My map says that no row has a number in potholes. What does it want?",
+      "should_trigger": true
+    },
+    {
+      "query": "How do I draw the ways where somebody looked and found nothing?",
+      "should_trigger": true
+    },
+    {
+      "query": "Is 20 m too far for a narrow lane?",
+      "should_trigger": true
+    },
+    {
+      "query": "When I click a street in one map, can the other map light up the same one?",
+      "should_trigger": true
+    },
+    {
+      "query": "We are not sure about some of these numbers. How can the map show how sure we are?",
+      "should_trigger": true
+    },
+    {
+      "query": "The corner node says that only one piece meets at every corner. What is wrong with my cut?",
+      "should_trigger": true
+    },
+    {
+      "query": "Rename this dataflow to Sidewalk study.",
+      "should_trigger": false
+    },
+    {
+      "query": "Who ran the Reports node last?",
+      "should_trigger": false
+    },
+    {
+      "query": "Undo my last change.",
+      "should_trigger": false
+    },
+    {
+      "query": "Find a dataset of bus stops I can download.",
+      "should_trigger": false
+    },
+    {
+      "query": "Add a note that says where the reports come from.",
+      "should_trigger": false
+    },
+    {
+      "query": "Share this dataflow with a colleague as an editor.",
+      "should_trigger": false
+    },
+    {
+      "query": "How do I use my own LLM key in Curio?",
+      "should_trigger": false
+    },
+    {
+      "query": "Arrange the nodes of this dataflow in one column.",
+      "should_trigger": false
+    },
+    {
+      "query": "What license does the reports dataset have?",
+      "should_trigger": false
+    },
+    {
+      "query": "Which Python libraries can my node code import?",
+      "should_trigger": false
+    }
+  ]
+}
