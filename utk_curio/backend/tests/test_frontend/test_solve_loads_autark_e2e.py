@@ -2,16 +2,16 @@
 
 ``test_agents/test_solve_loads_autark_data.py`` holds Solve to what a load
 answers, with a stand-in for the sandbox. Here the sandbox loads the extract of
-Lower Manhattan that comes with the examples, in one Solve of a plan:
+Lower Manhattan that comes with the examples:
 
-- a box the extract holds is loaded, and the Python step below it runs on the
+- a plan's Solve loads a box of it, and runs the Python step below on the
   tables that load gave;
-- an area the extract has no boundary of fails its node, with autk-db's own
-  words in the try and in the request that asks for a correction, and nothing
-  is written.
+- Solve this node is told in autk-db's own words that the extract has no
+  boundary of the area a first document names, and keeps the second, whose box
+  loads.
 
-No browser and no model: the plan and its Solve are asked over the API, and the
-scripted provider answers every call.
+No browser and no model: the plan and both Solves are asked over the API, and
+the scripted provider answers every call.
 
 Run::
 
@@ -30,20 +30,19 @@ from .utils import api_json, captured_agent_prompts, script_agent_replies, stub_
 pytestmark = pytest.mark.accounts
 
 DFB_COORD = "agent.curio.dataflow-builder@1"
+NB_COORD = "agent.curio.node-builder@1"
 AUTARK = "curio.builtin/autk-grammar"
 EXTRACT = "docs/examples/data/lower_mnt.osm.pbf"
+GOAL = f"load the streets and buildings of a few blocks of {EXTRACT}"
 
 PLAN = {
     "goal": "count the streets and the buildings of a few blocks",
     "nodes": [
-        {"ref": "box", "nodeType": AUTARK, "title": "Box",
-         "intent": f"load the streets and buildings in a box of {EXTRACT}"},
-        {"ref": "area", "nodeType": AUTARK, "title": "Area",
-         "intent": f"load the streets and buildings of a named area of {EXTRACT}"},
+        {"ref": "blocks", "nodeType": AUTARK, "title": "Blocks", "intent": GOAL},
         {"ref": "count", "nodeType": "curio.builtin/python-computation", "title": "Count",
          "intent": "count the features of each layer"},
     ],
-    "edges": [{"from": "box", "to": "count"}],
+    "edges": [{"from": "blocks", "to": "count"}],
 }
 
 
@@ -54,6 +53,9 @@ def _load(area: dict) -> str:
     }]})
 
 
+BOX = _load({"bbox": [-74.0125, 40.7032, -74.005, 40.7085]})
+NAMED = _load({"geocodeArea": "Lower Manhattan, New York", "areas": ["Lower Manhattan"]})
+NO_AREA = "No area boundary found in PBF"
 #: The step fails, naming what it was handed, when a table is missing or empty.
 COUNT = """import pandas as pd
 
@@ -62,52 +64,75 @@ if not (counts.get("table_osm_roads") and counts.get("table_osm_buildings")):
     raise ValueError(f"the step was handed {counts}")
 return pd.DataFrame({"layer": list(counts), "features": list(counts.values())})
 """
-#: What the builder writes for each node, by a part of the node's intent.
-WRITTEN = {
-    "in a box": _load({"bbox": [-74.0125, 40.7032, -74.005, 40.7085]}),
-    "of a named area": _load({"geocodeArea": "Lower Manhattan, New York", "areas": ["Lower Manhattan"]}),
-    "features of each layer": COUNT,
-}
-NO_AREA = "No area boundary found in PBF"
 
-#: How long the agent's turn, and the whole Solve, may take.
+#: How long an agent's turn, and a Solve of two loads, may take.
 TURN_S = 180.0
-SOLVE_S = 420.0
+SOLVE_S = 300.0
 
 
-def test_a_solve_loads_what_the_extract_holds_and_says_why_another_load_failed(current_server: str):
+def _dataflow(backend: str, username: str, nodes: list) -> tuple[str, str]:
+    """A dataflow of *nodes* whose agents answer as scripted: its owner's
+    token, and its id."""
     login = stub_db_user(
-        current_server, username="solve_loads_autark", name="Solve loads Autark", project_name="Blocks",
-        project_spec={"dataflow": {"name": "Blocks", "task": "", "nodes": [], "edges": [], "packages": []}},
+        backend, username=username, name="Solve loads Autark", project_name="Blocks",
+        project_spec={"dataflow": {"name": "Blocks", "task": "", "nodes": nodes, "edges": [], "packages": []}},
     )
-    token, project_id = login["token"], login["project"]["id"]
+    use_scripted_llm(backend, login["token"])
+    return login["token"], login["project"]["id"]
+
+
+def _attached(base: str, token: str, coord: str, target: dict) -> str:
+    api_json(f"{base}/install", token, method="POST", payload={"coord": coord})
+    return api_json(f"{base}/attachments", token, method="POST",
+                    payload={"coord": coord, "target": target})["attachmentId"]
+
+
+def _nodes(backend: str, token: str, project_id: str) -> list[dict]:
+    return api_json(f"{backend}/api/projects/{project_id}", token)["spec"]["dataflow"]["nodes"]
+
+
+def test_a_plans_solve_loads_the_extract_and_runs_the_step_below_on_it(current_server: str):
+    token, project_id = _dataflow(current_server, "solve_loads_autark_plan", [])
     base = f"{current_server}/api/agents/projects/{project_id}"
-    use_scripted_llm(current_server, token)
-    api_json(f"{base}/install", token, method="POST", payload={"coord": DFB_COORD})
-    builder = api_json(f"{base}/attachments", token, method="POST",
-                       payload={"coord": DFB_COORD, "target": {"kind": "canvas"}})["attachmentId"]
-    plan = "Two loads and a count.\n```curio.v1\n" + json.dumps({"dataflowPlan": PLAN}) + "\n```"
+    builder = _attached(base, token, DFB_COORD, {"kind": "canvas"})
+    plan = "A load and a count.\n```curio.v1\n" + json.dumps({"dataflowPlan": PLAN}) + "\n```"
     # The plan, the Builder's answer once the plan's result came back, then
     # the conversation's title.
-    script_agent_replies(current_server, plan, PLAN_LANDED, "The blocks, counted", by_intent=WRITTEN,
-                         dataflow=project_id)
+    script_agent_replies(current_server, plan, PLAN_LANDED, "The blocks, counted", dataflow=project_id,
+                         by_intent={"a few blocks": BOX, "features of each layer": COUNT})
     api_json(f"{base}/attachments/{builder}/run", token, method="POST", timeout=TURN_S,
              payload={"message": f"Count the streets and buildings of a few blocks of {EXTRACT}."})
 
     solved = api_json(f"{base}/attachments/{builder}/solve", token, method="POST", payload={}, timeout=SOLVE_S)
-    nodes = {node["title"]: node for node in
-             api_json(f"{current_server}/api/projects/{project_id}", token)["spec"]["dataflow"]["nodes"]}
+    nodes = {node["title"]: node for node in _nodes(current_server, token, project_id)}
     of = {title: solved["results"][node["id"]] for title, node in nodes.items()}
+    assert {title: one["status"] for title, one in of.items()} == {"Blocks": "solved", "Count": "solved"}, of
+    # One try each: the load ran, and the step ran on the tables it gave.
+    tries = {title: [(a["verdict"], a["outputDataType"]) for a in one["attempts"]] for title, one in of.items()}
+    assert tries == {"Blocks": [("pass", "list")], "Count": [("pass", "dataframe")]}, of
+    assert json.loads(nodes["Blocks"]["content"]) == json.loads(BOX)
 
-    assert {title: one["status"] for title, one in of.items()} == {
-        "Box": "solved", "Area": "failed", "Count": "solved"}, of
-    # The load ran, and the step below it ran on its tables, or it would have failed.
-    assert [(a["verdict"], a["outputDataType"]) for a in of["Box"]["attempts"]] == [("pass", "list")], of["Box"]
-    assert [(a["verdict"], a["outputDataType"]) for a in of["Count"]["attempts"]] == [("pass", "dataframe")], of["Count"]
-    assert json.loads(nodes["Box"]["content"]) == json.loads(WRITTEN["in a box"])
-    # The other's first try holds why it failed, and so does the request for the next one.
-    first = of["Area"]["attempts"][0]
-    assert first["kind"] == "execution-error" and NO_AREA in first["stderrTail"], of["Area"]
-    asked = [json.dumps(messages) for messages in captured_agent_prompts(current_server, dataflow=project_id)]
-    assert any(NO_AREA in text and "of a named area" in text for text in asked), "no correction was asked with the reason"
-    assert not nodes["Area"]["content"], nodes["Area"]["content"]
+
+def test_solve_this_node_is_told_why_a_load_failed_and_keeps_the_one_that_loads(current_server: str):
+    token, project_id = _dataflow(current_server, "solve_loads_autark_node", [{
+        "id": "blocks", "type": AUTARK, "x": 120, "y": 120, "content": "", "in": "DEFAULT", "out": "DEFAULT",
+        "goal": f"Blocks: {GOAL}", "metadata": {"keywords": []},
+    }])
+    base = f"{current_server}/api/agents/projects/{project_id}"
+    builder = _attached(base, token, NB_COORD, {"kind": "node", "targetId": "blocks"})
+    script_agent_replies(current_server, NAMED, BOX, dataflow=project_id)
+
+    said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
+                    payload={"nodeId": "blocks"}, timeout=SOLVE_S, raw=True).decode("utf-8")
+    event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
+    done = json.loads(data)
+    assert event == "event: done" and (done["verdict"], done["rounds"]) == ("pass", 2), done
+    first, second = done["attempts"]
+    assert first["kind"] == "execution-error" and NO_AREA in first["stderrTail"], first
+    assert (second["verdict"], second["outputDataType"]) == ("pass", "list"), second
+    # The request for the second document says why the first failed.
+    asked = [text for text in map(json.dumps, captured_agent_prompts(current_server, dataflow=project_id))
+             if "[delegated task" in text]
+    assert [NO_AREA in text for text in asked] == [False, True], len(asked)
+    (node,) = _nodes(current_server, token, project_id)
+    assert json.loads(node["content"]) == json.loads(BOX)
