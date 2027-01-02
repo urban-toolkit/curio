@@ -2013,7 +2013,7 @@ after {rounds} attempts
 
 ## delegate.draft-unusable
 
-the authoring delegate produced no usable package draft{spent}. The last error was: {last_error}. Fix THAT and keep the same package id, or tell the user plainly that authoring failed. Do NOT re-delegate under a different package name, and if a package that already does this job is listed as installed, use it instead of authoring one
+the authoring delegate produced no usable package draft{spent}. The last error was: {last_error}. Fix THAT and keep the same package id, or tell the user plainly that authoring failed. Do NOT re-delegate under a different package name, and if a package that already does this job is listed as installed, use it instead of authoring one, unless the user asked for a package of their own
 
 ## delegate.recommend-evidence
 
@@ -2021,7 +2021,7 @@ Packages that exist for this user: the only packages you may recommend. installe
 
 ## delegate.reuse-evidence
 
-Packages that already exist for this user. If one of these already satisfies the requested need, and packageIntent does not say that the user asked for a package of their own, author nothing and say which: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
+Packages that already exist for this user. If one of these already satisfies the requested need, and the caller does not say that the user asked for a package of their own, author nothing and say which: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
 
 ## delegate.no-delegates
 

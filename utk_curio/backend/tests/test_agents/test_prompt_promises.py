@@ -636,7 +636,8 @@ def test_the_dataset_finder_leaves_a_rows_requirement_empty_when_the_row_needs_n
 
 
 #: How a text tells an agent to reuse what exists in the place of a new package.
-_SAYS_TO_REUSE = re.compile(r"already does the job|\bauthors? nothing\b|\blast resort\b|reuse territory", re.IGNORECASE)
+_SAYS_TO_REUSE = re.compile(r"already does (?:the job|this)|\bauthors? nothing\b|\blast resort\b|reuse territory",
+                            re.IGNORECASE)
 #: The one exception, as each of them says it.
 _ASKED_FOR = re.compile(r"\bask(?:s|ed) for a package of their own\b")
 

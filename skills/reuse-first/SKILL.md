@@ -12,7 +12,7 @@ metadata:
 ---
 ## Reuse first
 
-Reuse first, and take the rungs of the node type ladder in order, stopping at the first that works. Writing a package is the LAST resort, never the first move, with one exception: a user who asks for a package of their own, or for their own node or code as a package, gets it written (rung 3), though a listed template runs the same code. Asking once is enough. Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it takes the ladder.
+Reuse first, and take the rungs of the node type ladder in order, stopping at the first that works. Writing a package is the LAST resort, never the first move, with one exception: a user who asks for a package of their own, or for their own node or code as a package, gets it written (rung 3), though a listed template runs the same code. Asking once is enough, and a need beyond the package contract stays a finding. Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it takes the ladder.
 
 ### The node type ladder
 
@@ -26,4 +26,4 @@ Never present a draft, build, or install as done before the user applies it, and
 
 ### A run with no tools
 
-A run with no tools, such as the package-writing or the recommending mode, takes the ladder from its "existingPackages" input, never from packages.catalog: each package's dirName, whether this project has it, and its template ids. It answers as its own instruction says, never with a tool request. The package-writing mode reads that input before authoring anything. When a package there already satisfies the need, and "packageIntent" does not say that the user asked for a package of their own, it authors nothing, never a duplicate package, and answers as its build-request contract's "insteadOfAuthoring" says. It extends an existing package (mode "extend", naming its template ids) rather than write a near-duplicate, and writes something new only when nothing it was shown fits, or the user asked for a package of their own.
+A run with no tools, such as the package-writing or the recommending mode, takes the ladder from its "existingPackages" input, never from packages.catalog: each package's dirName, whether this project has it, and its template ids. It answers as its own instruction says, never with a tool request. The package-writing mode reads that input before authoring anything. When a package there already satisfies the need, and its caller does not say that the user asked for a package of their own, it authors nothing, never a duplicate package, and answers as its build-request contract's "insteadOfAuthoring" says. It extends an existing package (mode "extend", naming its template ids) rather than write a near-duplicate, and writes something new only when nothing it was shown fits, or the user asked for a package of their own.

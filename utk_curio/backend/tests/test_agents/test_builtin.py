@@ -1114,6 +1114,7 @@ class TestNodeBuilderPackages:
         rule = _section(text, "## Reuse first").split("\n### ", 1)[0]
         assert ("with one exception: a user who asks for a package of their own, or for their own node or code as a "
                 "package, gets it written (rung 3), though a listed template runs the same code") in rule
+        assert "a need beyond the package contract stays a finding" in rule
         assert ("Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it "
                 "takes the ladder.") in rule
         two, three = _section(text, "### The node type ladder").split("\n2. ", 1)[1].split("\n3. ", 1)
@@ -1124,16 +1125,18 @@ class TestNodeBuilderPackages:
         assert "the inputs hold their code whole" in three
         opening = builtin.read_prompt_text(self.COORD, "instruction").split("\n## ", 1)[0]
         assert ("A user who asks for a package of their own, or for their own node or code as a package, gets one "
-                "written.") in opening
+                "written, by the reuse-first skill.") in opening
         for capability in ("package.build", "package.extend", "node.kind.author"):
+            # A caller may say it in any input it hands over, so none is named.
             held = _holds(self.COORD, capability)
-            assert 'and "packageIntent" does not say that the user asked for a package of their own' in held, capability
-            assert ('unless "packageIntent" says that the user asked for a package of their own: that one you write, '
-                    "though a template already runs the same code") in held, capability
+            assert "and its caller does not say that the user asked for a package of their own" in held, capability
+            assert ("unless the caller says that the user asked for a package of their own: that one you write, though "
+                    "a template already runs the same code") in held, capability
         contract = _build_request_contract()
-        assert ("and inputs.packageIntent does not say that the user asked for a package of their own, author NOTHING"
+        assert ("and the caller does not say that the user asked for a package of their own, author NOTHING"
                 ) in contract["insteadOfAuthoring"]
-        assert "the justification then says they asked, and names the template that comes closest" in contract["rules"][0]
+        assert ("unless the caller says that the user asked for a package of their own: the justification then says "
+                "they asked, and names the template that comes closest") in contract["rules"][0]
 
     def test_the_writing_mode_justifies_each_node_type_it_adds(self):
         # The delegate writes the draft, so it is taught the justification
