@@ -309,19 +309,23 @@ def test_file_route_never_serves_the_shared_data_folder_or_the_folders_beside_it
     assert not _served(app, url_rel), f"/file/{url_rel} with CURIO_SHARED_DATA={shared}"
 
 
-def test_file_route_never_serves_the_monitor_folder_or_the_llm_endpoint_file(app, monkeypatch, tmp_path):
-    """The monitor's folder (``--monitor-dir``) and the file of this Curio's
-    LLM endpoints (``--llm-endpoint-file``) are Curio's own, whatever their
-    names in the launch folder."""
+def test_file_route_never_serves_the_monitor_folder_or_the_backends_own_files(app, monkeypatch, tmp_path):
+    """The monitor's folder (``--monitor-dir``), the file of this Curio's LLM
+    endpoints (``--llm-endpoint-file``) and that of the servers it asks for runs
+    (``--run-servers-file``) are Curio's own, whatever their names in the launch
+    folder."""
     from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE
+    from utk_curio.common.run_servers import SERVERS_FILE_VARIABLE
 
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
     histories = _probe(os.path.join(str(tmp_path), "histories", "usage.json"))
     endpoints = _probe(os.path.join(str(tmp_path), "config", "endpoints.ini"))
     monkeypatch.setenv("CURIO_MONITOR_DIR", os.path.dirname(histories))
     monkeypatch.setenv(ENDPOINT_FILE_VARIABLE, endpoints)
+    monkeypatch.setenv(SERVERS_FILE_VARIABLE, _probe(os.path.join(str(tmp_path), "config", "servers.ini")))
     assert not _served(app, "histories/usage.json")
     assert not _served(app, "config/endpoints.ini")
+    assert not _served(app, "config/servers.ini")
 
 
 def test_file_route_never_serves_a_hidden_file_through_a_link(app, monkeypatch, tmp_path):

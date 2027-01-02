@@ -32,8 +32,9 @@ def _never_served() -> list[Path]:
     Catalog, the shared data folder, read from the launch folder as the
     servers read it, with the two folders beside it that node code writes and
     reads its libraries from, the monitor's folder (``--monitor-dir``), the
-    file of this Curio's LLM endpoints (``--llm-endpoint-file``), the folders
-    of the Discovery Catalog, the packages, the models' weights
+    file of this Curio's LLM endpoints (``--llm-endpoint-file``), that of the
+    servers it asks for runs (``--run-servers-file``), the folders of the
+    Discovery Catalog, the packages, the models' weights
     (``--model-weights-dir``) and the bucket mounts (``--bucket-mounts-dir``),
     and the SQLite database's files."""
     from flask import current_app, has_app_context
@@ -46,6 +47,7 @@ def _never_served() -> list[Path]:
     from utk_curio.backend.app.packages.infrastructure import backend_runtime
     from utk_curio.backend.app.packages.repositories import catalog_dir
     from utk_curio.common.llm_endpoint import ENDPOINT_FILE_VARIABLE
+    from utk_curio.common.run_servers import SERVERS_FILE_VARIABLE
     from utk_curio.sandbox.isolation import exec_folders
 
     shared = backend_runtime.shared_data_dir()
@@ -61,7 +63,7 @@ def _never_served() -> list[Path]:
     for named in (catalog_dir.model_weights_dir(), mounts[0] if mounts else None):
         if named is not None:
             places.append(named)
-    for variable in ("CURIO_STATE_DIR", ENDPOINT_FILE_VARIABLE):
+    for variable in ("CURIO_STATE_DIR", ENDPOINT_FILE_VARIABLE, SERVERS_FILE_VARIABLE):
         value = os.environ.get(variable)
         if value:
             places.append(Path(value))

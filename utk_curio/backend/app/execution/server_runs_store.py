@@ -1,0 +1,110 @@
+"""What Curio keeps of the runs that servers computed for it, in
+``<state>/server-runs/`` (``common/server_runs.root``), once for all accounts.
+
+``files/<2f>/<sha256>`` is a file of a run, which the sandbox links into each
+run of a node that reads it (``common/server_runs.file_at``). Each run that
+reads a file sets its time, and the sweep of the runs' outputs removes those no
+run read for ``runs/kept.py``'s ``KEPT_DAYS``, then, past :data:`MOST_HELD` in
+all, those unread the longest.
+
+``asked/<output>.json`` is a note of what a run asked a server about: the setup
+it read from its input, the stored output of that name, with the package whose
+node asked. Only a lookup of what the server has now reads it
+(``run_servers.seen``), so as not to read the output again. The sweep removes a
+note once no output has its name.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import stat
+import time
+from collections.abc import Callable, Collection, Iterator
+from pathlib import Path
+
+from utk_curio.backend.app.common import linked_files, owner_only_file
+from utk_curio.backend.app.datasets.domain.output_names import is_output_name
+from utk_curio.common import server_runs
+
+#: The most bytes of files the sweep leaves here.
+MOST_HELD = 10 * 1024 ** 3
+
+#: How long what was just used stays, whatever else is true of it: a run that
+#: found a file here has yet to link it, and another may still write one.
+LATE_S = 60 * 60
+
+
+def use(sha256: str, size: int) -> bool:
+    """Whether the file *sha256*, of *size* bytes, is here for the run that asks,
+    which reads it now."""
+    path = server_runs.file_at(sha256)
+    try:
+        if path.stat().st_size != size:
+            return False
+        os.utime(path)
+        return True
+    except OSError:
+        return False
+
+
+def keep(sha256: str, data: bytes) -> None:
+    """Put a file here. Raises the system's ``OSError``."""
+    path = server_runs.file_at(sha256)
+    linked_files.write_whole(server_runs.root(), path.parent, path.name, data)
+
+
+def note(name: str, asked: dict) -> None:
+    """Write down what a run *asked* about by its input, the output *name*."""
+    if is_output_name(name) and noted(name) != asked:
+        owner_only_file.ensure_private_dir(server_runs.root())
+        owner_only_file.ensure_private_dir(_note_of(name).parent)
+        owner_only_file.write_json(_note_of(name), asked)
+
+
+def noted(name: str | None) -> dict | None:
+    """What a run asked about by its input *name*, or None when none did."""
+    if not is_output_name(name):
+        return None
+    try:
+        return json.loads(_note_of(name).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def sweep(outputs: Callable[[], Collection[str]]) -> int:
+    """Remove the files and the notes whose time is over; how many went. The
+    names of the *outputs* there are, are asked only when there is a note."""
+    from utk_curio.backend.app.runs.kept import KEPT_DAYS
+
+    now, removed = time.time(), 0
+    files = sorted((status.st_mtime, status.st_size, path) for path, status in _listed("files/*/*"))
+    held = sum(size for _, size, _ in files)
+    for used, size, path in files:
+        over = held > MOST_HELD or path.name.endswith(linked_files.PART)
+        if now - used > (LATE_S if over else KEPT_DAYS * 24 * 60 * 60) and _removed(path):
+            held, removed = held - size, removed + 1
+    notes = [path for path, status in _listed("asked/*") if now - status.st_mtime > LATE_S]
+    there = outputs() if notes else ()
+    return removed + sum(_removed(path) for path in notes if path.stem not in there)
+
+
+def _note_of(name: str) -> Path:
+    return server_runs.root() / "asked" / f"{name}.json"
+
+
+def _listed(pattern: str) -> Iterator[tuple[Path, os.stat_result]]:
+    for path in server_runs.root().glob(pattern):
+        with contextlib.suppress(OSError):  # gone since it was listed
+            status = path.lstat()
+            if stat.S_ISREG(status.st_mode):
+                yield path, status
+
+
+def _removed(path: Path) -> bool:
+    try:
+        path.unlink()
+        return True
+    except OSError:  # gone already, or it stays until the next sweep
+        return False

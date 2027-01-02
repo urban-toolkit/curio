@@ -471,6 +471,19 @@ def main():
             "be able to read it."
         ),
     )
+    # The same for the servers this Curio asks for runs: their keys are in one
+    # file that the backend alone reads.
+    parser.add_argument(
+        "--run-servers-file", default=None, metavar="PATH",
+        help=(
+            "File of the servers this Curio may ask for runs of a model that take "
+            "hours, one [section] each, named by the server's address, with its "
+            "key, its certificate and, optionally, its port (see DEPLOYMENT.md, "
+            "Servers for long runs). Only the backend reads it. Without it, Curio "
+            "asks no server. Under --deploy, the execution user must not be able "
+            "to read it."
+        ),
+    )
     parser.add_argument(
         "--agent-search-url", default=None, metavar="TEMPLATE",
         help=(
@@ -656,6 +669,7 @@ def main():
         collab_namespace=args.collab_namespace,
         log_to_stdout=args.log_to_stdout,
         llm_endpoint_file=args.llm_endpoint_file,
+        run_servers_file=args.run_servers_file,
     )
 
     # Handle standalone rebuild or db init without starting servers. Neither
