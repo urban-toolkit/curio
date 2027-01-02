@@ -528,7 +528,7 @@ class TestTheChildCanReachItsScratchDirectory(unittest.TestCase):
         Models ship as model packages, so their weights are under
         ``packages/*/models``; there is no ``models/`` folder to close."""
         for relative in (".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched",
-                         ".curio/source-tiles"):
+                         ".curio/source-tiles", ".curio/server-runs"):
             with self.subTest(relative=relative):
                 self.assertIn(relative, hardening.HARDLINK_SOURCES)
                 self.assertIn(relative, {path for path, _why in hardening.SENSITIVE_PATHS})
