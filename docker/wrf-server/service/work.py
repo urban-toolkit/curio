@@ -79,15 +79,14 @@ def lines_of(text, most=MOST_SAID):
 def tail(path, most=65536):
     """The end of a text that the queue's container writes, or nothing when a link or something else stands in its place."""
     try:
-        file = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as text:
+            about = os.fstat(text.fileno())
+            if not stat.S_ISREG(about.st_mode):
+                return ""
+            text.seek(max(0, about.st_size - most))
+            return text.read(most).decode(errors="replace")
     except OSError:
         return ""
-    with open(file, "rb") as text:
-        about = os.fstat(file)
-        if not stat.S_ISREG(about.st_mode):
-            return ""
-        text.seek(max(0, about.st_size - most))
-        return text.read(most).decode(errors="replace")
 
 
 def step_of(log):

@@ -555,6 +555,14 @@ def test_no_link_that_the_model_s_container_leaves_is_followed(place):
     assert said == "It has no log yet." and sorted(os.listdir(place.path / "secrets")) == ["keys"]
 
 
+def test_a_folder_in_the_place_of_a_log_leaves_no_file_open(place):
+    run = started(place)
+    (place.folder(run) / "job-1.log").mkdir()
+    before = len(os.listdir("/proc/self/fd"))
+    assert [place.work.log(place.store.numbered(1)) for _ in range(5)] == [""] * 5
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
 def test_a_link_in_the_place_of_a_settings_file_is_replaced_and_not_written_through(place):
     run = place.ask(ensemble("root"))["root"]
     place.folder(run).mkdir()
