@@ -264,6 +264,8 @@ class VerifiedRounds:
         # The whole output of the round's run, which only the skipped edits
         # check reads: never part of a verdict, an attempt or an event.
         self.round_stdout: str | None = None
+        # The stored output of each node the round's run ran or reused.
+        self.round_outputs: dict = {}
         self._seed_from_recorded_failure()
         self._seed_from_carry_forward()
         # dev/128: what this node's inputs ARE, a fact of the graph, computed
@@ -1165,6 +1167,7 @@ class VerifiedRounds:
                 None, candidate, self.secrets, self.collections, self.media_dir)
             self.reuse_retried = True
         self.round_stdout = self.verdict_result.pop("stdout", None)
+        self.round_outputs = self.verdict_result.pop("outputs", None) or {}
         return None
 
     def _skipped_edits_check(self):
@@ -1362,22 +1365,19 @@ class VerifiedRounds:
         check is silent whenever it cannot attribute the emptiness."""
         if self.verdict_result.get("verdict") != "pass" or self.result_summary_fn is None:
             return None
-        artifact = ((self.verdict_result.get("evidence") or {}).get("output") or {}).get("path")
-        summary = None
-        if artifact:
-            try:
-                summary = self.result_summary_fn(artifact)
-            except Exception:  # noqa: BLE001 — a shape we cannot read is not a failure
-                summary = None
+        summary = self._summary_of((self.verdict_result.get("evidence") or {}).get("output"))
         upstream_rows = (self.extra_inputs or {}).get("upstreamOutputs")
         # dev/137 (dev/133's own F1): a result can be non-empty and still
         # contain nothing. A `how="left"` join on keys that cannot match
         # keeps its rows and fills the other side with nulls — the row
         # count passes, the field check passes (the column exists), and
         # every plot below is empty. An all-null column this node CREATED
-        # is the same verdict as no rows at all.
+        # is the same verdict as no rows at all. A node with no input is
+        # judged by its code too: a column it only read came so with its data.
+        loads = not upstream_rows and self.arg_contract.get("kind") == input_contract.KIND_NONE
+        code = node_run_code({**self.node, "content": self.candidate}) if loads else None
         null_created = (
-            result_shape.created_null_columns(summary, upstream_rows)
+            result_shape.created_null_columns(summary, upstream_rows, code=code)
             if not result_shape.is_empty(summary) else []
         )
         if null_created:
@@ -1385,7 +1385,7 @@ class VerifiedRounds:
             # own first rows is the data's, not the code's: example 01's
             # loader returns the labels' empty ``description`` whole.
             null_created = result_shape.created_null_columns(
-                summary, upstream_rows, sources=self._datasets_read(),
+                summary, upstream_rows, sources=[*self._inputs_read(), *self._datasets_read()], code=code,
             )
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
@@ -1410,6 +1410,23 @@ class VerifiedRounds:
             self._carry()
             return CONTINUE
         return None
+
+    def _summary_of(self, output: dict | None) -> dict | None:
+        """What the stored *output* of a node holds, None when nothing says."""
+        try:
+            return self.result_summary_fn(output["path"]) if (output or {}).get("path") else None
+        except Exception:  # noqa: BLE001 - a shape we cannot read is not a failure
+            return None
+
+    def _inputs_read(self) -> list[dict]:
+        """What each input of the node holds, read from the outputs the
+        round's own run made, when the loop was handed no rows of them, as
+        Solve this node hands it none."""
+        if (self.extra_inputs or {}).get("upstreamOutputs"):
+            return []
+        slots = self.arg_contract.get("slots") or [self.arg_contract]
+        read = [self._summary_of(self.round_outputs.get(slot.get("upstreamNodeId"))) for slot in slots]
+        return [summary for summary in read if summary]
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first

@@ -31,6 +31,8 @@ network. Total — an unknown shape is never a failure.
 
 from __future__ import annotations
 
+import ast
+
 from utk_curio.backend.app.agents.domain.contracts import (
     EMPTY_RENDER_CAUSES,
     EMPTY_RENDER_KIND,
@@ -120,6 +122,16 @@ def column_names(summary: dict | None) -> list[str]:
     return names
 
 
+def _sampled_rows(summary: dict | None) -> list[dict]:
+    """The sample rows of a summary. Several inputs are a LIST of frames, and a
+    column is all-null when it is all-null in every part that has it, so the
+    samples are gathered across the parts."""
+    if not isinstance(summary, dict):
+        return []
+    parts = [part for part in summary.get("parts") or [] if isinstance(part, dict)]
+    return [row for one in [summary, *parts] for row in one.get("sampleRows") or [] if isinstance(row, dict)]
+
+
 def null_columns(summary: dict | None) -> list[str]:
     """Columns whose every SAMPLED value is null (memo dev/137).
 
@@ -133,20 +145,7 @@ def null_columns(summary: dict | None) -> list[str]:
     what the evidence supports, and that is what the refusal says. A summary
     with no sample rows yields nothing — an unverifiable claim is never made.
     """
-    if not isinstance(summary, dict):
-        return []
-    # Several inputs are a LIST of frames; a column is all-null when it is all-null
-    # in every part that has it, so the samples are gathered across them.
-    samples: list[dict] = [
-        row for row in (summary.get("sampleRows") or []) if isinstance(row, dict)
-    ]
-    for part in summary.get("parts") or []:
-        if isinstance(part, dict):
-            samples.extend(
-                row for row in (part.get("sampleRows") or []) if isinstance(row, dict)
-            )
-    if not samples:
-        return []
+    samples = _sampled_rows(summary)
     empty: list[str] = []
     for name in column_names(summary):
         seen = [row[name] for row in samples if name in row]
@@ -155,8 +154,100 @@ def null_columns(summary: dict | None) -> list[str]:
     return empty
 
 
+#: The calls that can blank a column they do not name: those that bring tables
+#: together, and those that rewrite the whole table they are called on.
+_BRINGS_TOGETHER = frozenset({
+    "merge", "merge_asof", "merge_ordered", "join", "sjoin", "sjoin_nearest", "spatial_join", "overlay", "concat",
+    "combine_first", "reindex",
+})
+_REWRITES = frozenset({"apply", "applymap", "map", "mask", "where"})
+#: The calls whose keywords name the columns they make, and those that make a
+#: table of the columns they list.
+_NAMES_COLUMNS = frozenset({"assign", "agg", "aggregate", "dict"})
+_MAKES_TABLE = frozenset({"DataFrame", "GeoDataFrame", "from_records", "from_features"})
+
+
+def _texts_in(*nodes: ast.AST) -> set[str]:
+    """The texts written out in *nodes*."""
+    return {
+        part.value for node in nodes for part in ast.walk(node)
+        if isinstance(part, ast.Constant) and isinstance(part.value, str)
+    }
+
+
+def _is_such_a_query(node: ast.AST) -> bool:
+    """Whether *node* is the text of a query that joins tables, or names what
+    it computes."""
+    text = " ".join(str(node.value).lower().split()) if isinstance(node, ast.Constant) else ""
+    query = text.partition("select ")[2]
+    return " join " in query or " as " in query
+
+
+def _written_by_call(call: ast.Call, *, in_a_column: bool) -> set[str] | None:
+    """The columns *call* names as it makes them, None when it may blank one
+    it does not name. A text's own ``join``, and a path's, bring no tables
+    together, and what is computed for one column rewrites that one alone
+    (*in_a_column*)."""
+    called = getattr(call.func, "attr", getattr(call.func, "id", ""))
+    owner = getattr(call.func, "value", None)
+    joins_texts = called == "join" and (
+        isinstance(owner, ast.Constant) or getattr(owner, "attr", getattr(owner, "id", "")) == "path")
+    if called in _BRINGS_TOGETHER and not joins_texts:
+        return None
+    if called in _REWRITES and isinstance(owner, ast.Name) and not in_a_column:
+        return None
+    if called == "insert":
+        return _texts_in(*call.args)
+    if called in _NAMES_COLUMNS:
+        return {keyword.arg for keyword in call.keywords if keyword.arg}
+    listed = [keyword.value for keyword in call.keywords if called in _MAKES_TABLE and keyword.arg == "columns"]
+    return _texts_in(*listed) or (None if listed else set())
+
+
+def columns_written(code: object) -> set[str] | None:
+    """The columns Python node *code* writes values under: those it assigns to
+    (``df["x"] = ...``, ``df.x = ...``), and those a dict or a call that makes
+    columns names.
+    None when it may blank one it does not name: it computes a column's name,
+    brings tables together, rewrites a whole one, or is no Python this can
+    read. A column it only looks at, drops, selects or renames is none of
+    them."""
+    from utk_curio.backend.app.execution.code_references import REFERENCE_RE
+
+    try:
+        nodes = list(ast.walk(ast.parse(REFERENCE_RE.sub("None", code)))) if isinstance(code, str) else None
+    except (SyntaxError, ValueError):
+        nodes = None
+    if nodes is None:
+        return None
+    in_columns = {
+        id(part) for node in nodes
+        if isinstance(node, ast.Assign) and all(isinstance(to, ast.Subscript) for to in node.targets)
+        for part in ast.walk(node.value)
+    }
+    names: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+            written = _texts_in(node.slice) or None
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+            written = {node.attr}
+        elif isinstance(node, ast.Dict):
+            keys = [key for key in node.keys if key is not None]
+            written = _texts_in(*keys) if all(isinstance(key, ast.Constant) for key in keys) else None
+        elif isinstance(node, ast.Call):
+            written = _written_by_call(node, in_a_column=id(node) in in_columns)
+        elif isinstance(node, ast.DictComp) or _is_such_a_query(node):
+            written = None
+        else:
+            continue
+        if written is None:
+            return None
+        names |= written
+    return names
+
+
 def created_null_columns(
-    summary: dict | None, upstream_outputs: list | None, *, sources: list | None = None,
+    summary: dict | None, upstream_outputs: list | None, *, sources: list | None = None, code: object = None,
 ) -> list[str]:
     """The all-null columns THIS node emptied — never one that arrived empty.
 
@@ -174,10 +265,20 @@ def created_null_columns(
     column a dataset fills, or does not have, and the code leaves null, is the
     code's. With no input described and no dataset read, every all-null column
     counts: a loader that read nothing useful is the loader's problem.
+
+    *code* is that of a node that loads its data, whose columns are what it
+    read and what it made. One it neither writes values under nor may have
+    blanked unnamed (:func:`columns_written`) came so with what it read,
+    which no first rows need say: one file of a bundle, such as the Chicago
+    Loop's trees with no species, a collection's photos with no sound, a path
+    or a URL. Such a node's rows that are null in every column hold nothing,
+    whatever it read.
     """
     nulls = null_columns(summary)
     if not nulls:
         return []
+    if code is not None and all(value is None for row in _sampled_rows(summary) for value in row.values()):
+        return nulls
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     arrived_empty: set = set()
     for schema in [*inputs, *(sources or [])]:
@@ -186,7 +287,8 @@ def created_null_columns(
         for name in nulls:
             if name in present and name in upstream_nulls:
                 arrived_empty.add(name)
-    return [name for name in nulls if name not in arrived_empty]
+    written = None if code is None else columns_written(code)
+    return [name for name in nulls if name not in arrived_empty and (written is None or name in written)]
 
 
 def null_refusal_text(

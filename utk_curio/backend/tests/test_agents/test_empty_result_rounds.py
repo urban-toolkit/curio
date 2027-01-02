@@ -484,3 +484,120 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         )
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass"
+
+
+#: The Chicago Loop's layers, four files in one dataset, its trees among them.
+LOOP = "data.curio.chicago-loop-layers"
+LOOP_FILES = REPO / "datasets" / f"{LOOP}@1" / "data"
+
+
+class TestABlankColumnALoaderOnlyReadCameWithItsData:
+    """Solve refused the loader of the Chicago Loop's trees ten times: their
+    ``genus``, ``species`` and ``leaf_type`` are empty in the source, which is
+    one file of several, whose first rows no check reads. A loader answers for
+    the columns its code writes, or may have emptied, and for rows that hold
+    nothing at all."""
+
+    def _trees(self) -> list[dict]:
+        rows = _first_rows_of(LOOP_FILES / "trees.parquet")
+        # The premise: the source itself holds the three empty there.
+        assert all(row[name] is None for row in rows for name in ("genus", "species", "leaf_type")), rows
+        assert all(row["osm_id"] for row in rows), rows
+        return rows
+
+    def _round(self, app, code: str, rows: list[dict]):
+        return _a_loader_round(
+            app, code, dataset_id=LOOP, path=LOOP_FILES / "bundle.json", fmt="bundle", output=_described(rows),
+        )
+
+    def test_the_chicago_loops_trees_pass(self, app, tmp_curio):
+        loader = f'trees = curio_load_data("{LOOP}", part="trees.parquet")\n\nreturn trees'
+        events, outcome, inputs = self._round(app, loader, self._trees())
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass" and outcome["candidate"] == loader
+
+    def test_a_column_the_loader_itself_leaves_empty_is_refused_alone(self, app, tmp_curio):
+        loader = (f'trees = curio_load_data("{LOOP}", part="trees.parquet")\n'
+                  'trees["height"] = None\n\nreturn trees')
+        events, outcome, inputs = self._round(app, loader, [dict(row, height=None) for row in self._trees()])
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of height is NULL" in first["detail"], first["detail"]
+
+    def test_a_loaders_left_join_that_matched_nothing_is_refused(self, app, tmp_curio):
+        loader = (f'tracts = curio_load_data("{LOOP}", part="tracts.geojson")\n'
+                  f'trees = curio_load_data("{LOOP}", part="trees.parquet").drop(columns="geometry")\n'
+                  'return tracts.merge(trees, left_on="FIPS", right_on="osm_id", how="left")')
+        joined = [
+            {"FIPS": f"1703108390{n}", "osm_id": None, "genus": None, "species": None, "leaf_type": None}
+            for n in range(3)
+        ]
+        events, outcome, inputs = self._round(app, loader, joined)
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of osm_id, genus, species, leaf_type is NULL" in first["detail"], first["detail"]
+
+    def test_rows_that_are_empty_in_every_column_are_refused_whatever_their_source_holds(
+        self, app, tmp_curio, tmp_path,
+    ):
+        data = tmp_path / "blank.csv"
+        data.write_text("name,count\n,\n,\n,\nLoop,1\n", encoding="utf-8")
+        loader = 'import pandas as pd\nreturn pd.read_csv(curio_data_path("imported.xblank"))'
+        output = {
+            "kind": "table", "rowCount": 4,
+            "columns": [{"name": "name", "dtype": "unknown"}, {"name": "count", "dtype": "unknown"}],
+            "sampleRows": [{"name": None, "count": None}] * 3,
+        }
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xblank", path=data, fmt="csv", output=output,
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of name, count is NULL" in first["detail"], first["detail"]
+
+
+class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
+    """Solve this node hands its rounds no rows of the node's inputs, so each
+    column that arrived empty counted against the node. Its own run made the
+    inputs, which say what they hold."""
+
+    LOADER = {"id": "up", "type": CA, "goal": "load the trees", "content": "return load_the_trees()"}
+    SPECIES = [{"name": "osm_id", "dtype": "int"}, {"name": "species", "dtype": "str"}]
+
+    def _solve_this_node(self, app, code: str, *, species_above):
+        """One round of a node below a loader, from the code it holds; the
+        loader's output holds *species_above* in every row, the node's none."""
+        node = {"id": "n1", "type": CA, "goal": "trees of the Loop", "content": code}
+        spec = {"dataflow": {
+            "nodes": [dict(self.LOADER), node], "name": "wf", "task": "trees",
+            "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
+        }}
+
+        class _Exec2(_Exec):
+            def __call__(self, endpoint, payload):
+                self.calls.append(payload)
+                above = "load_the_trees" in payload["code"]
+                return {"stdout": [], "stderr": "",
+                        "output": {"path": "art-up" if above else "art-n1", "dataType": "dataframe"}}
+
+        def _summary(artifact_id: str):
+            species = species_above if artifact_id == "art-up" else None
+            return {"kind": "table", "rowCount": 2, "columns": self.SPECIES,
+                    "sampleRows": [{"osm_id": 1, "species": species}, {"osm_id": 2, "species": species}]}
+
+        return _rounds(
+            app, node, replies=[], exec_fn=_Exec2(), start_from_current=True, spec=spec, result_summary_fn=_summary,
+        )
+
+    def test_a_column_that_arrived_blank_passes(self, app, tmp_curio):
+        code = "return input_0[input_0.osm_id > 0]"
+        events, outcome, inputs = self._solve_this_node(app, code, species_above=None)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass" and outcome["candidate"] == code
+
+    def test_a_left_join_that_blanks_a_column_its_input_fills_is_refused(self, app, tmp_curio):
+        code = 'return input_0[["osm_id"]].merge(input_0, left_on="osm_id", right_on="species", how="left")'
+        events, outcome, inputs = self._solve_this_node(app, code, species_above="Acer rubrum")
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of species is NULL" in first["detail"], first["detail"]

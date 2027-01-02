@@ -137,7 +137,8 @@ def validate_candidate(
     the request: validation runs on a thread of its own, where the account's
     collections and added models cannot be found without it. With
     *keep_stdout*, a pass also holds ``stdout``, the target's whole output,
-    for a check that reads what the run printed.
+    for a check that reads what the run printed, and ``outputs``, the stored
+    output of each node of the slice, for one that reads the target's inputs.
 
     *collections* and *media_dir* are the collections the run reads and
     where it writes what it derives, as the caller looked them up: a Solve
@@ -263,4 +264,5 @@ def validate_candidate(
     passed = {"verdict": "pass", "evidence": evidence}
     if keep_stdout:
         passed["stdout"] = report.get("targetStdout") or ""
+        passed["outputs"] = {nid: rec["output"] for nid, rec in report["nodes"].items() if rec.get("output")}
     return passed
