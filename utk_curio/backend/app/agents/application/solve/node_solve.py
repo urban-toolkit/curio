@@ -286,7 +286,8 @@ def _solved_node(
     # A chart's or a map's document its grammar validated: its trail says so,
     # and when no round failed it has no attempts to fix.
     validated = labels.document_validated(verdict, outcome["evidence"])
-    nothing_failed = validated and all(a.get("verdict") == "not-executable" for a in attempts)
+    nothing_failed = (validated or outcome["evidence"].get("browserInput")) and all(
+        a.get("verdict") == "not-executable" for a in attempts)
     trail_lines = _trail_lines(attempts, validated=validated)
     text, card_kind, parts = _conclude(
         user_key, project_id, attachment_id, session_id, spec, node, label, had_content,
@@ -578,6 +579,28 @@ def _change_over_content(user_key, project_id, attachment_id, session_id, node_i
     return True
 
 
+def _code_not_run(user_key, project_id, attachment_id, session_id, spec, node_id, label, had_content,
+                  grounding_base, outcome: dict, done: dict, parts: list, *, asker, room_asker, peer) -> str:
+    """What the per-node Solve says of code that reads what only a browser
+    makes, which it could not run: the node's own stays, and a builder's is
+    written as a document that validated is, for a run of the dataflow to
+    show."""
+    why = f"{outcome['evidence']['detail']}."
+    if outcome["attempts"][0].get("source") == "current content" and outcome["rounds"] == 1:
+        done["unchanged"] = True
+        return f"Changed nothing in {label!r}: {why}"
+    if had_content:
+        landed = _change_over_content(user_key, project_id, attachment_id, session_id, node_id, outcome, done,
+                                      grounding_base, parts, executed=False, asker=asker, room_asker=room_asker)
+    else:
+        landed, _held_by = _write_empty_node_held(
+            user_key, project_id, spec, node_id, outcome["candidate"], peer=peer, widgets=outcome.get("widgets") or (),
+            actor=agents_spec_reads._agent_actor(user_key, spec, attachment_id, "solve", asker))
+        done["written"] = landed
+    return f"Wrote {label!r}: {why}" if landed else (
+        f"Wrote nothing in {label!r}: someone is editing it, or it changed meanwhile.")
+
+
 def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label, had_content,
               grounding_base, outcome: dict, done: dict, asker=None, room_asker=None,
               peer=None) -> tuple[str, str, list]:
@@ -673,6 +696,11 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
             text = f"Validated {label!r}: the corrected {document} document is valid and was written to the node. {unrun}"
         else:
             text = f"Validated {label!r}, but the document could not be written: nothing was changed."
+        card_kind = "result"
+    elif verdict == "not-executable" and outcome["evidence"].get("browserInput"):
+        text = _code_not_run(
+            user_key, project_id, attachment_id, session_id, spec, node_id, label, had_content, grounding_base,
+            outcome, done, parts, asker=asker, room_asker=room_asker, peer=peer)
         card_kind = "result"
     elif verdict == "not-executable":
         # dev/129: a document that nothing could check says so, and is not

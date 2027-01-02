@@ -1237,6 +1237,8 @@ class VerifiedRounds:
         row only: an unknown kind is not passive."""
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
             return None
+        if self.verdict_result["evidence"].get("browserInput"):
+            return (yield from self._failure_of_its_last_run())
         grammar_id = workflow_spec.grammar_id_of(self.node_type, self.loop_templates)
         arriving = self._tables_arriving()
         # #662: checked as it runs, its references resolved the way the canvas
@@ -1283,6 +1285,20 @@ class VerifiedRounds:
             )
             evidence["documentPassive"] = bool(document.get("passive"))
         return None
+
+    def _failure_of_its_last_run(self):
+        """Code that reads what only a browser makes runs nowhere here, and has
+        no verdict. But the node's own, which a run of the dataflow failed on,
+        failed: the round says with what, and the next corrects it."""
+        failed = self.use_current and (self.recorded_failure or agents_rounds.recorded_failure(
+            self.user_key, self.project_id, self.node_id, self.candidate, asker=self.acting_user))
+        if not failed or not failed.get("stderr"):
+            return None
+        said = kept_text.kept(failed["stderr"], self.secrets, agents_budgets.ERROR_CHARS, end=True, anew=True)
+        yield from self._record_failed_round(
+            "execution-error", said, trace=failure_text.summary(said, limit=200), keys=self.secrets)
+        self._carry()
+        return CONTINUE
 
     def _holds_autark(self, node_type) -> bool:
         return document_validation.holds_autark(

@@ -549,6 +549,7 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
                 else f"Validated {label}: its {what} {'ran' if what == 'code' else did} after {rounds} and is written "
                      "into the node."
                 if done["verdict"] == "pass"
+                else f"Wrote {label!r}: {done['evidence'].get('detail')}." if done["evidence"].get("browserInput")
                 else f"Validated content for {label!r}: {done['verdict'].upper()} after {rounds}, written into the node.",
                 content=[_trace_card(done, rounds_used, rounds_trace), part],
             )],
@@ -645,7 +646,7 @@ def check_of(done: dict) -> str | None:
     verdict and evidence; None for code that did not pass."""
     if done.get("verdict") == "pass":
         return CHECK_RAN
-    if done.get("verdict") == "not-executable":
+    if done.get("verdict") == "not-executable" and not (done.get("evidence") or {}).get("browserInput"):
         return CHECK_VALID if labels.document_validated("not-executable", done.get("evidence") or {}) else CHECK_WRITTEN
     return None
 

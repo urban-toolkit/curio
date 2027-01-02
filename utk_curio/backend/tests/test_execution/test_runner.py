@@ -624,6 +624,10 @@ CITY = json.dumps({"data": [{
     "queryArea": {"bbox": [-74.0125, 40.7032, -74.005, 40.7085]}, "autoLoadLayers": {"layers": ["roads"]},
 }]})
 CITY_MAP = json.dumps({**json.loads(CITY), "map": {"layerRefs": [{"dataRef": "table_osm_roads"}]}})
+#: One that computes on the GPU over the rows of its input.
+GPU_PASS = json.dumps({"compute": [{
+    "dataRef": "input_0", "attributes": {"trees": "trees"}, "outputColumnName": "twice",
+    "wgslFunction": "return trees * 2.0;"}]})
 #: One that bins the rows of its input, which its data section reads.
 BINS_ITS_INPUT = json.dumps({"data": [{
     "type": "heatmap", "outputTableName": "bins", "joinDataRef": "input_0", "near": {"distance": 100},
@@ -697,12 +701,27 @@ class TestAnAutarkNodeThatLoadsData:
         assert report["ok"] is True, report
         assert rec.calls[1][1]["code"] == compile_data_spec(BINS_ITS_INPUT.replace("input_0", named))
 
-    def test_a_map_above_a_node_still_hands_on_its_input_and_loads_nothing(self, tmp_curio):
-        """A guard: only a document that does nothing but load is what its
-        node puts out. What a map or a GPU pass makes, only a browser does."""
+    @pytest.mark.parametrize("content", [CITY_MAP, GPU_PASS], ids=["loads-and-draws", "computes"])
+    def test_nothing_runs_below_what_only_a_browser_makes(self, tmp_curio, content):
+        """The node below ran on the map's own input, in the place of what the
+        map hands on: a right step could fail, and a wrong one pass. Once that
+        is at hand, it runs on it."""
+        rec, flow = _RecordingExec(), self._flow(content, above=[_node("labels")])
+        report = runner.run_through_node(KEY, PID, flow, "count", exec_fn=rec)
+        assert (report["ok"], report["notExecutable"], report["browserInput"], rec.calls) == (False, True, True, []), report
+        assert report["error"] == "only a browser makes what it reads, so its code was not run; Run the dataflow to see it"
+        drawn = {"path": "art-drawn", "dataType": "list"}
+        report = runner.run_through_node(
+            KEY, PID, flow, "count", exec_fn=rec, prior_outputs={"labels": drawn, "city": drawn})
+        assert report["ok"] is True and [payload["file_path"] for _, payload in rec.calls] == ["art-drawn"], rec.calls
+
+    def test_a_map_above_a_node_that_only_draws_hands_on_its_input(self, tmp_curio):
+        """A guard: as a chart does."""
         rec = _RecordingExec()
-        runner.run_through_node(KEY, PID, self._flow(CITY_MAP), "count", exec_fn=rec)
-        assert [endpoint for endpoint, _ in rec.calls] == ["/exec"], rec.calls
+        draws = json.dumps({"map": {"layerRefs": [{"dataRef": "input_0"}]}})
+        report = runner.run_through_node(KEY, PID, self._flow(draws, above=[_node("labels")]), "count", exec_fn=rec)
+        assert report["ok"] is True, report
+        assert [(endpoint, payload["file_path"]) for endpoint, payload in rec.calls] == [("/exec", ""), ("/exec", "art-1")]
 
     def test_the_target_loads_its_own_data_alone_when_asked(self, tmp_curio):
         """What feeds a map whose data section reads none of it is not run,

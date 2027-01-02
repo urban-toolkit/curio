@@ -56,7 +56,7 @@ CATEGORIES = (
 #: dev/118 F6 warned about.
 _NOT_MEASURED_STATUSES = (
     "pending", "not-executable", "skipped", "not-attempted",
-    "document-valid", "no-content",
+    "document-valid", "no-content", "not-run",
 )
 
 
