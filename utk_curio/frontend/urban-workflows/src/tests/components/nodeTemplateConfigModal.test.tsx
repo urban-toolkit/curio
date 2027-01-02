@@ -420,9 +420,10 @@ describe("NodeTemplateConfigModal - summary", () => {
   });
 
   test.each([
-    ["a node that loads data", { loadsDataset: true }, "acme.demo/kind"],
-    ["a note", {}, "curio.builtin/note"],
-  ])("%s has no such field: it says something else zoomed out", (_which, over, nodeType) => {
+    ["a node that loads data, which says what it loads", { loadsDataset: true }, "acme.demo/kind"],
+    ["a chart or a map, which shows its output", { category: "vis_grammar" }, "acme.demo/kind"],
+    ["a note, which says its own words", {}, "curio.builtin/note"],
+  ])("no such field for %s zoomed out", (_which, over, nodeType) => {
     mockTryGetNodeDescriptor.mockReturnValue(descriptor(over));
     renderModal({ nodeType });
     expect(screen.getByLabelText("Description")).toBeInTheDocument();

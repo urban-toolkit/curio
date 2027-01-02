@@ -4,6 +4,7 @@ import type { Editor, Engine } from "../../../services/packages";
 import type { CanvasTemplateConfig } from "../../../utils/canvasTemplateConfig";
 import { canvasTemplateConfigFromDescriptor, MAX_SUMMARY } from "../../../utils/canvasTemplateConfig";
 import { isNoteType } from "../../../utils/nodeTitle";
+import { NODE_CATEGORY_KEY } from "../../../constants/nodeCategoryPalette";
 import { tryGetNodeDescriptor } from "../../../registry/nodeRegistry";
 import { NodeTemplateId } from "../../../registry/types";
 import { TemplatePortEditor } from "./TemplatePortEditor";
@@ -80,6 +81,9 @@ export function NodeTemplateConfigModal({
   if (!show || !desc || !config) return null;
 
   const isReadOnly = desc.package?.readOnly === true;
+  // Zoomed out, a node that loads data says what it loads, a note its own
+  // words, and a chart or a map shows its output: none of them says a summary.
+  const saysSomethingElse = desc.loadsDataset || isNoteType(nodeType) || NODE_CATEGORY_KEY[desc.category] === "vis";
 
   return (
     <ModalShell preservePackagePaletteOpen onClose={onClose} size="large" layer="overlay" titleId="node-settings-title">
@@ -121,8 +125,7 @@ export function NodeTemplateConfigModal({
           />
         </div>
 
-        {/* Zoomed out, a node that loads data says what it loads, and a note its own words. */}
-        {desc.loadsDataset || isNoteType(nodeType) ? null : (
+        {saysSomethingElse ? null : (
           <div className={styles.field}>
             <label className={styles.fieldLabel} htmlFor="kind-config-summary">
               Summary
