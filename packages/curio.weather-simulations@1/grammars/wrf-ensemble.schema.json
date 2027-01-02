@@ -5,6 +5,13 @@
   "required": ["period", "domains", "boundaryData", "physics", "runs"],
   "additionalProperties": false,
   "properties": {
+    "server": {
+      "type": "string",
+      "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)?$",
+      "maxLength": 253,
+      "description": "The server for these runs, by its name alone, as wrf.example.org",
+      "$comment": "A WRF Runs node below sends the runs there. Empty or left out, a person takes the files to a cluster"
+    },
     "period": { "$ref": "#/$defs/period" },
     "domains": {
       "type": "object",
