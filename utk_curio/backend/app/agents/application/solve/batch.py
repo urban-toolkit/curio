@@ -419,7 +419,8 @@ class SolveBatch:
         # the pass that DID try left the user with a bare "pending". So the
         # record is merged: a result carrying attempts always wins; one without
         # them keeps the earlier trail and updates only the reason.
-        previous = dict(self.results.get(node_id) or {})
+        held = self.results.get(node_id)
+        previous = dict(held or {})
         if previous.get("status") == "solved" and status != "verified":
             # dev/131: a session NEVER un-solves a node. A later pass exists to
             # pick up work that became possible, not to downgrade a node whose
@@ -428,7 +429,8 @@ class SolveBatch:
             return None
         event = self._record_outcome_inner(node_id, status, text, child)
         fresh = self.results.get(node_id)
-        if isinstance(fresh, dict):
+        # A node a Stop kept from this pass's rounds keeps the record it had.
+        if isinstance(fresh, dict) and fresh is not held:
             self._merge_trail(node_id, fresh, previous, event)
         return event
 
@@ -672,9 +674,11 @@ class SolveBatch:
             )
             self.results[node_id] = {"status": "pending", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "pending", "reason": reason, **trail}
+        loaded = ", its data loaded" if evidence.get("dataLoaded") else ""
         verification = (
             {"status": "document-valid",
-             "reason": f"{evidence['documentValidated']} document validated, not executed"}
+             "reason": f"{evidence['documentValidated']} document validated{loaded}, not executed: "
+                       "only a browser runs it"}
             if evidence.get("documentValidated") else
             {"status": "not-executable", "reason": kept_text.kept(evidence.get("detail"), None, 300)}
         )
@@ -1266,12 +1270,18 @@ class SolveBatch:
     def _append_transcript_card(self, solved: int, cancelled: bool) -> None:
         lines, attempt_parts = self._transcript_lines(cancelled)
         config = self.config
+        # A document only a browser runs is solved as far as the server can
+        # say: the sentence that counts it says so.
+        unrun = sum((each.get("verification") or {}).get("status") == "document-valid" for each in self.results.values())
+        one = unrun == 1
         sessions.append_turns(
             self.user_key, self.project_id, self.session_id, self.attachment_id,
             [
                 sessions.make_turn(
                     "agent",
                     f"Solved {solved} of {len(self.targets)} plan nodes."
+                    + (f" {unrun} of them {'holds' if one else 'hold'} a document only a browser runs: run the "
+                       f"dataflow to see {'it' if one else 'them'}." if unrun else "")
                     + (f" Cancelled: {len(self.unstarted)} not attempted." if cancelled else ""),
                     # The sentence says how the batch ended, and each node's row
                     # on the plan's card says its own: the card's lines are a

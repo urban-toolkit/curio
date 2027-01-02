@@ -23,14 +23,15 @@ const validatedRound = (validation: Validation, attempt: Attempt): boolean =>
   documentValidated(validation) && attempt.verdict === "not-executable";
 
 /** The check of the code that landed, in one line: "Ran in the sandbox: a
- * GeoDataFrame", "Valid: checked against its grammar", or why it failed. */
+ * GeoDataFrame", "Valid: it follows its grammar, and only a browser runs it",
+ * or why it failed. */
 function checkWords(validation: Validation): string {
   const rounds = validation.rounds > 1 && !validation.attempts?.length ? ` (${validation.rounds} rounds)` : "";
   if (validation.verdict === "pass") {
     const type = validation.evidence?.outputDataType;
     return `Ran in the sandbox${type ? `: ${outputWords(type)}` : ""}${rounds}`;
   }
-  if (documentValidated(validation)) return `Valid: checked against its grammar${rounds}`;
+  if (documentValidated(validation)) return `Valid: it follows its grammar, and only a browser runs it${rounds}`;
   if (validation.evidence?.kind === "upstream-blocker") {
     return `Upstream node ${validation.evidence?.blockerLabel ?? "?"} failed before this node ran${rounds}`;
   }

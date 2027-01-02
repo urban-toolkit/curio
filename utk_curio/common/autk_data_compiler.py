@@ -28,11 +28,14 @@ COMPILE_TIMEOUT = 60
 class AutkCompileError(RuntimeError):
     """Node could not do what it was asked: the data section could not be
     compiled, or the names not followed. ``payload`` carries the message
-    the run shows on the node, as a sandbox failure's does."""
+    the run shows on the node, as a sandbox failure's does. ``refused``:
+    whether the compiler ran and refused what it was given, where any other
+    failure is this server's own."""
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, *, refused: bool = False):
         super().__init__(message)
         self.payload = {"message": message}
+        self.refused = refused
 
 
 def frontend_dir() -> Path:
@@ -44,6 +47,12 @@ def compiler_path(root: Path | str | None = None) -> Path:
     """Where the built frontend under *root* (default: :func:`frontend_dir`)
     keeps the compiler."""
     return Path(root or frontend_dir()) / "dist" / COMPILER_NAME
+
+
+def is_here() -> bool:
+    """Whether this server can compile: the built frontend's compiler and a
+    Node to run it are here."""
+    return compiler_path().is_file() and shutil.which("node") is not None
 
 
 def compile_data_spec(spec_text: str) -> str:
@@ -100,5 +109,6 @@ def _in_node(args: list, asked: str, *, needs: str, slow: str, failed: str) -> s
         # Node prints the stack, then its version: the error's own line says why.
         lines = [line.strip() for line in (done.stderr or "").splitlines() if line.strip()]
         reason = next((line for line in lines if "Error" in line.split(":", 1)[0]), None)
-        raise AutkCompileError(f"{failed}: {reason or (lines[-1] if lines else 'no output')}")
+        raise AutkCompileError(
+            f"{failed}: {reason or (lines[-1] if lines else 'no output')}", refused=done.returncode == 1)
     return done.stdout

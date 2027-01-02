@@ -117,6 +117,13 @@ class Fixture:
         return execution
 
     @property
+    def draws_nothing(self) -> dict:
+        """The example's views that have nothing to draw on purpose, and say
+        so: their ids (``nodes``), whether the prompt asks to see that
+        (``asked``) and why (``reason``). Empty when every view draws."""
+        return dict(self.execution.get("drawsNothing") or {})
+
+    @property
     def split(self) -> str:
         return str(self.data.get("split") or "validation")
 

@@ -272,6 +272,60 @@ def test_a_dispatch_of_the_visual_set_measures_the_skills_that_hold_it(tree):
     assert not any("set" in found for found in before.values())
 
 
+def test_a_dispatch_of_whole_builds_asks_for_requests_and_measures_no_skill(tree):
+    """``builds`` and ``builds-capture`` ask for every request that needs
+    neither a GPU nor the open web, ``builds:<names>`` for those it names, and
+    each says which requests it leaves out and why."""
+    prompts = tree / "docs" / "examples" / "prompts"
+    (prompts / "dataflows").mkdir(parents=True)
+    for file, needs in (("01-one", []), ("02-two", ["gpu"]), ("dataflows/three", ["package-enlist:templates"]),
+                        ("dataflows/four", ["external-network", "gpu"])):
+        (prompts / f"{file}.prompt.json").write_text(json.dumps(
+            {"fixtureId": file.rpartition("/")[2], "capability": {"tier": "T0", "needs": needs}}), encoding="utf-8")
+    left_out = {"02-two": "gpu", "four": "gpu, external-network"}
+    for value, asked, more in (("builds", ["01-one", "three"], {}), ("builds-capture", ["01-one", "three"], {"capture": True}),
+                               ("builds: three, three", ["three"], {})):
+        found, read = _event(tree, "workflow_dispatch", value=value)
+        assert (found["builds"], found["measures"], found["uncovered"]) == (asked, {}, left_out) and not read, value
+        assert {key: found[key] for key in ("set", "capture") if key in found} == {"set": "builds", **more}
+        assert found["measure"] == value.partition(":")[0]
+    for value, why in (("builds:01-one,five", "five is no request"), ("builds:four", "four needs gpu and external-network"),
+                       ("builds:", "asks for no builds"), ("builds-all", "asks for no builds")):
+        with pytest.raises(ValueError, match=why):
+            _event(tree, "workflow_dispatch", value=value)
+
+
+def test_the_builds_covered_are_the_requests_the_driver_takes_and_the_smoke_is_five_of_them():
+    """The script reads the requests without the backend, the driver
+    (``live.LiveRun.skip_reasons``) by each request's written skips: both
+    leave out the fourth tier alone."""
+    from utk_curio.backend.app.agents.evaluation import fixtures, live
+
+    every = fixtures.load_fixtures()
+    run = live.LiveRun(client=None, templates={}, report=live.RunReport(run_id="r"))
+    covered = scope.from_input("builds", root=REPO_ROOT)["builds"]
+    assert covered == [one.fixture_id for one in every if not run.skip_reasons(one)]
+    assert covered == [one.fixture_id for one in every if one.tier != "T3"]
+    smoke = scope.from_input("builds-smoke", root=REPO_ROOT)["builds"]
+    assert len(set(smoke)) == 5 and set(smoke) < set(covered)
+
+
+@pytest.mark.parametrize("value, asks", [
+    ("builds", True), ("builds-smoke", True), ("builds:widget", True),
+    ("builds-capture", False), (" builds-capture ", False), ("visual", False), ("full", False),
+])
+def test_only_whole_builds_that_a_model_makes_have_the_workflow_hand_out_the_endpoint(tmp_path, monkeypatch, value, asks):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("SKILL_EVALS", value)
+    assert scope.main(["--github"]) == 0
+    written = output.read_text(encoding="utf-8").splitlines()
+    assert written[0].startswith("skill_evals={") and "error" not in json.loads(written[0].split("=", 1)[1])
+    assert written[1:] == (["asks=models"] if asks else [])
+
+
 def test_a_change_to_the_visual_set_alone_measures_nothing_under_auto(tree):
     evals = tree / "skills" / "trees" / "evals"
     (evals / "visual.json").write_text(json.dumps(

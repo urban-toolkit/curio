@@ -67,6 +67,11 @@ services:
     # seed step, so the boundary suite can show a node cannot read it.
     volumes:
       - ../ci-planted.env:/app/.env
+    # The file of a deployment's LLM endpoints as deploy.yml hands it over,
+    # planted by the same step and named to nobody here: the suite shows that
+    # a node cannot read it.
+    secrets:
+      - curio_llm_endpoint
     environment:
       - CURIO_SANDBOX_TOKEN=${CURIO_SANDBOX_TOKEN:?CURIO_SANDBOX_TOKEN must be set for the CI overlay}
       - CURIO_SKIP_DEP_INSTALL=1
@@ -111,3 +116,6 @@ services:
       # asserted at the cap the deploy ships.
       - --exec-memory-mb
       - "24576"
+secrets:
+  curio_llm_endpoint:
+    file: ../ci-planted-llm-endpoint

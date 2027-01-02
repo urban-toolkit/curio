@@ -63,9 +63,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
+from utk_curio.backend.app.execution import autk_spec_kind
 
 log = logging.getLogger(__name__)
 
@@ -359,9 +361,45 @@ def _vega_message(exc: Exception) -> str:
 _MAX_SCHEMA_ERRORS = 5
 
 
+#: A table a document names by its place among the node's inputs, ``input_1``,
+#: or in one of them, ``input_1_2``, rather than by a name of its own.
+_BY_NUMBER_RE = re.compile(r"input_\d+(?:_\d+)?")
+#: The most tables of a workspace a refusal names.
+_MOST_TABLES_NAMED = 6
+
+
+def _draws_no_table_there(payload: dict, arriving: set | None) -> str | None:
+    """What a document is told when its maps and plots draw none of the tables
+    that are there to draw, which its node's page says once it is drawn (the
+    first rule of ``utils/renderOutcome.ts``): none of those its input gives
+    by name, *arriving*, and none of its own. None where what arrives is not
+    known or nothing is there at all, and for a document that draws an input
+    by its number. A table of another workspace is another table."""
+    drawn = autk_spec_kind.tables_drawn(payload)
+    if arriving is None or not drawn:
+        return None
+    there = arriving | autk_spec_kind.tables_made(payload, arriving)
+    if not there or any(table in there or _BY_NUMBER_RE.fullmatch(table[1]) for table in drawn):
+        return None
+
+    def named(tables) -> str:
+        places: dict = {}
+        for workspace, name in tables:
+            places.setdefault(workspace, []).append(name)
+        return "; ".join(
+            f"in {f'the workspace {workspace!r}' if workspace else 'the default workspace'}: "
+            + ", ".join(names[:_MOST_TABLES_NAMED])
+            for workspace, names in places.items())
+
+    return agent_text.message(
+        "document.autk-tables-not-there", asked=named(drawn),
+        there=named(sorted(there, key=lambda table: (table[0] or "", table[1]))),
+    )
+
+
 def validate_autk_grammar(
     content: str, *, columns: list | None = None, geometry_columns: list | None = None,
-    inputs: list | None = None,
+    inputs: list | None = None, arriving: set | None = None,
 ) -> dict:
     """An Autark document, against the grammar's own JSON Schema. A map reads
     each table with its geometry, so *geometry_columns* change nothing here.
@@ -391,7 +429,10 @@ def validate_autk_grammar(
     no key a node refuses. And one it takes must load, compute or draw
     something, and each map must list a layer or have a basemap
     (``_draws_nothing``), which something must place, else it is refused in
-    the words the node's run says (``contracts.autk_origin_refusal``).
+    the words the node's run says (``contracts.autk_origin_refusal``). Last, a
+    document whose maps and plots draw none of the tables that are there is
+    refused, where the tables its input gives, *arriving*, are known
+    (``_draws_no_table_there``).
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -437,7 +478,8 @@ def validate_autk_grammar(
         # only the grammar's own, which holds that key.
         messages = said(contracts.autk_schema_curio_runs(schema)) or messages
         return {"status": STATUS_INVALID, "detail": _detail("; ".join(messages[:_MAX_SCHEMA_ERRORS]))}
-    undrawn = _draws_nothing(payload, schema) or contracts.autk_origin_refusal(payload)
+    undrawn = (_draws_nothing(payload, schema) or contracts.autk_origin_refusal(payload)
+               or _draws_no_table_there(payload, arriving))
     if undrawn:
         return {"status": STATUS_INVALID, "detail": _detail(undrawn)}
     return {"status": STATUS_VALID}
@@ -682,6 +724,11 @@ def grammar_of(node_type: object, grammar_id: object = None) -> str | None:
     return _SUFFIX_GRAMMARS.get(canonical_suffix(node_type))
 
 
+def holds_autark(node_type: object, grammar_id: object = None) -> bool:
+    """Whether a node of this kind holds an Autark document (:func:`grammar_of`)."""
+    return grammar_of(node_type, grammar_id) == "autk-grammar"
+
+
 def validate(
     node_type: object,
     content: object,
@@ -691,6 +738,7 @@ def validate(
     columns: list | None = None,
     geometry_columns: list | None = None,
     inputs: list | None = None,
+    arriving: set | None = None,
 ) -> dict:
     """Validate a non-executable node's content. See the module docstring.
 
@@ -698,7 +746,9 @@ def validate(
     and *geometry_columns* those of them only a GeoDataFrame's geometry fills
     (``upstream_schema.geometry_columns_of``). *inputs* are the names an Autark
     document reads those inputs by (``input_contract.input_names``), or None
-    where the caller does not know them.
+    where the caller does not know them, and *arriving* the tables they give
+    an Autark document by name (``autk_spec_kind.tables_arriving``), or None
+    alike.
 
     ``content_kind`` is the roster's for this template; a kind of ``none``
     authors nothing (it renders or forwards its input), so a marker in its
@@ -761,7 +811,8 @@ def validate(
         # The chip's own refusal, not the schema's reading of it as text.
         return {"status": STATUS_INVALID, "detail": _detail(" ".join(refused_chips))}
     try:
-        return validator(text, columns=columns, geometry_columns=geometry_columns, inputs=inputs)
+        known = {} if arriving is None or grammar != "autk-grammar" else {"arriving": arriving}
+        return validator(text, columns=columns, geometry_columns=geometry_columns, inputs=inputs, **known)
     except Exception as exc:  # noqa: BLE001
         log.warning("Document validation failed for %s", grammar or suffix, exc_info=True)
         return {"status": STATUS_UNCHECKED,

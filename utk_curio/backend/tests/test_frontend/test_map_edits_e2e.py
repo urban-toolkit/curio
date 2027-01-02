@@ -494,7 +494,7 @@ def _wait_for_redraw(page, map_id: str, what: str) -> None:
 # Looks at the map of node *id* from now on, several times a second: when, in
 # ms, and how much of it is drawn, from 0 to 1, by the canvas that shows the
 # most, each read in the frame that renders it, as the captures read it
-# (``images.py``). ``window.__curioMapLooks.end()`` ends the looks and returns
+# (``_support/map_canvases.py``). ``window.__curioMapLooks.end()`` ends the looks and returns
 # them, and with them how many canvases of the node each frame showed.
 _LOOK_AT_THE_MAP_JS = """(id) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);

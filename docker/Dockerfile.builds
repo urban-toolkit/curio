@@ -1,0 +1,31 @@
+# The image the Skill evaluations workflow's job `builds` runs Curio from
+# (.github/workflows/skill-evals.yml): main's newest CI image, for its Python,
+# its Node packages and its built page, with this checkout's own code over it.
+#
+#   docker build -f docker/Dockerfile.builds --build-arg MAIN=<that image> -t <name> .
+ARG MAIN
+FROM ${MAIN}
+
+# A folder main has and this checkout does not goes: each catalog lists every
+# folder it finds.
+RUN rm -rf agents skills packages datasets discovery docs scripts
+COPY curio.py pyproject.toml MANIFEST.in setup.py ./
+COPY scripts/ scripts/
+COPY agents/ agents/
+COPY skills/ skills/
+COPY packages/ packages/
+COPY datasets/ datasets/
+COPY discovery/ discovery/
+COPY docs/examples/ docs/examples/
+COPY docs/schemas/ docs/schemas/
+COPY docs/bring-your-own-model/ docs/bring-your-own-model/
+COPY vendor/ vendor/
+COPY utk_curio/ utk_curio/
+
+# The dataflows Curio ships are the answers to what the models are asked here.
+# Curio's servers, which run as root, read them, and node code, which agents
+# write and which runs as each account's own system account, does not: nor what
+# is asked, what builds the dataflows, or the tests. It reads docs/examples/data.
+RUN rm -rf docs/examples/dataflows/expected_outputs \
+    && chmod -R go= docs/examples/prompts docs/examples/dataflows scripts utk_curio/backend/tests \
+    && find docs/examples -maxdepth 1 -type f -exec chmod go= {} +

@@ -17,10 +17,15 @@
  *
  * The workflow's second job runs the visual set, no agent of which searches the
  * web, so it starts no search. It repeats the first job's own steps by their
- * YAML anchors, and the scope a run is started with picks one of the two.
+ * YAML anchors, and so does its third, which has models build whole dataflows
+ * on a Curio in its container. The scope a run is started with picks one of
+ * the three. Agents write code that runs in the third, so the models' key is
+ * held by two of its steps alone, and by none when no model is asked.
  */
-import { services } from "./_support/composeFile";
-import { read } from "./_support/workflowPaths";
+import * as fs from "fs";
+import * as path from "path";
+import { scalars, services } from "./_support/composeFile";
+import { copiedIntoTheImage, read, REPO_ROOT } from "./_support/workflowPaths";
 
 const WORKFLOW = ".github/workflows/skill-evals.yml";
 const DEPLOY = ".github/workflows/deploy.yml";
@@ -248,13 +253,15 @@ describe("The skill evaluations' web search", () => {
         expect(jobLines("evaluate").join("\n")).not.toContain("TMPDIR");
     });
 
-    test("a run's scope picks one of the two jobs, whose artifacts and pages have names of their own", () => {
-        const gates = ["evaluate", "visual"].map((name) => jobLines(name).find((line) => /^ {4}if: /.test(line))?.trim());
+    test("a run's scope picks one of the three jobs, whose artifacts and pages have names of their own", () => {
+        const gates = ["evaluate", "visual", "builds"].map((name) => jobLines(name).find((line) => /^ {4}if: /.test(line))?.trim());
         const scopes = `contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope)`;
-        expect(gates).toEqual([`if: \${{ !${scopes} }}`, `if: \${{ ${scopes} }}`]);
+        const builds = "startsWith(inputs.scope, 'builds')";
+        expect(gates).toEqual([`if: \${{ !${scopes} && !${builds} }}`, `if: \${{ ${scopes} }}`, `if: \${{ ${builds} }}`]);
         const names = (job: string) => jobLines(job).filter((line) => /^ {6}(ARTIFACTS|PAGE): /.test(line)).map((line) => line.trim());
         expect(names("evaluate")).toEqual(["ARTIFACTS: skill-evals", "PAGE: curio-skill-evals-report.html"]);
         expect(names("visual")).toEqual(["ARTIFACTS: skill-evals-visual", "PAGE: curio-skill-evals-visual-report.html"]);
+        expect(names("builds")).toEqual(["ARTIFACTS: skill-evals-builds", "PAGE: curio-builds-report.html"]);
     });
 
     test("the service stops at the job's end whatever happened, before the stack's teardown", () => {
@@ -278,5 +285,114 @@ describe("The skill evaluations' web search", () => {
         const reclaim = build.slice(build.indexOf("- &reclaim"), build.indexOf("- name: ", build.indexOf("- &reclaim") + 1));
         expect(loop).toEqual(removalLoop(reclaim));
         expect(all[0]).toContain(`grep '^curio-ci'`);
+    });
+});
+
+describe("The whole builds' job", () => {
+    const STACK = "docker/docker-compose.ci-builds.yml";
+    const IMAGE = "docker/Dockerfile.builds";
+    /** What a step is gated on that hands out the models' endpoint: a scope that asks a model. */
+    const ASKS = "steps.scope.outputs.asks == 'models'";
+    const all = () => steps("builds");
+    const place = (needle: string): number => {
+        const places = all().flatMap((step, at) => (step.includes(needle) ? [at] : []));
+        expect([needle, places.length]).toEqual([needle, 1]);
+        return places[0];
+    };
+
+    test("a step holds the key only to probe the models or to scan what is kept, and none does when no model is asked", () => {
+        const holding = all().filter((step) => step.includes("secrets.CURIO_EVAL_API_KEY"));
+        expect(holding).toEqual([all()[place("ci_skill_evals.py endpoint")], all()[place("ci_skill_evals.py builds-report")]]);
+        const [probe, scan] = holding;
+        expect(gate(probe)).toBe(ASKS);
+        expect(stepEnv(probe, "CURIO_EVAL_API_KEY")).toBe("${{ secrets.CURIO_EVAL_API_KEY }}");
+        for (const name of ["CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY"]) {
+            expect(stepEnv(scan, name)).toBe(`\${{ ${ASKS} && secrets.${name} || '' }}`);
+        }
+        // No job or step above them does, and the builds themselves hold neither.
+        const job = jobLines("builds");
+        expect(job.slice(0, job.indexOf("    steps:")).join("\n")).not.toContain("secrets.");
+        expect(all()[place("ci_skill_evals.py build ")]).not.toContain("secrets.");
+        // The one other step that reads the URL prints only what GitHub masks.
+        expect(stepWith("python3 scripts/ci_skill_evals.py mask")).toBeGreaterThan(0);
+    });
+
+    test("Curio is told of the endpoint's file only once the models answered, and a stand-in lies there when none is asked", () => {
+        const told = 'echo "CURIO_BUILDS_MODELS=--llm-endpoint-file /run/secrets/curio_llm_endpoint" >> "$GITHUB_ENV"';
+        expect(all()[place(told)]).toContain("ci_skill_evals.py endpoint");
+        expect(text.match(/CURIO_BUILDS_MODELS/g)).toHaveLength(1);
+        const standIn = all()[place("planted in the place of the models' endpoint")];
+        expect(gate(standIn)).toBe(`${MEASURES} && steps.scope.outputs.asks != 'models'`);
+        expect(standIn).toMatch(/umask 077\n +echo "planted/);
+        const stack = services(STACK).get("curio") ?? [];
+        expect(stack).toContain("    command: ${CURIO_BUILDS_MODELS:-}");
+        expect(scalars(stack, "entrypoint")).not.toContain("--llm-endpoint-file");
+        expect(scalars(stack, "secrets")).toEqual(["curio_llm_endpoint"]);
+        expect(read(STACK)).toMatch(/^secrets:\n {2}curio_llm_endpoint:\n {4}file: \$\{CURIO_LLM_ENDPOINT_FILE:\?/m);
+        // Out of the checkout, and gone at the end whatever happened.
+        expect(all()[place('echo "CURIO_LLM_ENDPOINT_FILE=$RUNNER_TEMP/curio-llm-endpoint" >> "$GITHUB_ENV"')]).toBeDefined();
+        expect(gate(all()[place('run: rm -f "$RUNNER_TEMP/curio-llm-endpoint"')])).toBe("always()");
+    });
+
+    test("nothing is built before a node was seen refused the file, and nothing is uploaded before it was scanned", () => {
+        const order = [
+            'uses: ./.github/actions/start-stack', "utk_curio/sandbox/tests/live/test_exec_user_llm_endpoint.py",
+            "utk_curio/tools/skill_eval_tab.py --page", "ci_skill_evals.py build ", "ci_skill_evals.py builds-report",
+            "- *page", "- *results", "name: ${{ env.ARTIFACTS }}-logs", "- *tables", "uses: ./.github/actions/stop-stack",
+        ].map(place);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        expect(order[order.length - 1]).toBe(all().length - 1);
+        for (const at of [order[4], order[7]]) expect(gate(all()[at])).toBe(`always() && ${MEASURES}`);
+        expect(gate(all()[order[order.length - 1]])).toBe("always()");
+        // The steps that start Chrome keep its files in the folder the runner empties.
+        for (const at of [order[2], order[3]]) expect(stepEnv(all()[at], "TMPDIR")).toBe("${{ runner.temp }}");
+    });
+
+    test("the files its first proof names are ones the image closes, and the live suite's own stack plants the endpoint's too", () => {
+        const closed = stepEnv(all()[place("test_exec_user_llm_endpoint.py")], "CURIO_LIVE_CLOSED");
+        const files = (closed ?? "").replace(/^"|"$/g, "").split(":");
+        expect(files.length).toBeGreaterThan(3);
+        for (const file of files) {
+            expect(file).toMatch(/^\/app\//);
+            expect([file, fs.existsSync(path.join(REPO_ROOT, file.slice("/app/".length)))]).toEqual([file, true]);
+        }
+        expect(read(IMAGE)).toContain("chmod -R go= docs/examples/prompts docs/examples/dataflows scripts utk_curio/backend/tests");
+        expect(read(IMAGE)).toContain("find docs/examples -maxdepth 1 -type f -exec chmod go= {} +");
+        expect(read("docker/docker-compose.ci-exec-user.yml")).toContain("    secrets:\n      - curio_llm_endpoint\n");
+        expect(read(BUILD)).toMatch(/install -m 600 \/dev\/null ci-planted-llm-endpoint\n/);
+    });
+
+    test("its image holds all of the checkout the CI image does, and starts as a hosted one with no example in it", () => {
+        const sources = [...read(IMAGE).matchAll(/^COPY (.+) \S+$/gm)].flatMap((match) => match[1].split(" "));
+        // What the CI image copies to install the Python and Node packages with, which stay main's.
+        const packages = ["package.json", "package-lock.json", "requirements.txt", "scripts/ci-requirements.txt"];
+        const wanted = copiedIntoTheImage().filter((source) => !packages.includes(source) && !source.startsWith("utk_curio/frontend/"));
+        expect(wanted.filter((source) => !sources.includes(source))).toEqual([]);
+        const stack = services(STACK).get("curio") ?? [];
+        const start = scalars(stack, "entrypoint");
+        expect(start.slice(0, 5)).toEqual(["python", "curio.py", "start", "all", "--deploy"]);
+        expect(start).not.toContain("--with-examples");
+        expect(start).not.toContain("--testing");
+        expect(start[start.indexOf("--solve-max-attempts") + 1]).toBe("10");
+        expect(stack).toContain("      - CURIO_ISOLATION=fork");
+        // The sandbox's token is one the start makes, which no file and no log holds.
+        expect(`${read(STACK)}${jobLines("builds").join("\n")}`).not.toContain("CURIO_SANDBOX_TOKEN");
+    });
+
+    test("its ports, its project and its runs' place in the queue are no other job's", () => {
+        const own = jobLines("builds").join("\n");
+        const ports = ["CURIO_E2E_BACKEND_PORT", "CURIO_E2E_FRONTEND_PORT"].map((name) => new RegExp(`^ {6}${name}: "(\\d+)"$`, "m").exec(own)?.[1]);
+        const others = `${read(BUILD)}\n${read(DEPLOY)}\n${fs.readdirSync(path.join(REPO_ROOT, "docker"))
+            .filter((name) => name.endsWith(".yml") && !STACK.endsWith(name)).map((name) => read(`docker/${name}`)).join("\n")}`;
+        for (const port of ports) {
+            expect(port).toMatch(/^\d{4}$/);
+            expect(others).not.toMatch(new RegExp(`\\b${port}\\b`));
+        }
+        // Published on the runner's loopback alone, and the sandbox's not at all.
+        const published = (services(STACK).get("curio") ?? []).filter((line) => /:\d+"$/.test(line)).map((line) => line.trim());
+        expect(published.map((line) => line.replace(/\{.*\}/, "{}"))).toEqual(['- "127.0.0.1:${}:5002"', '- "127.0.0.1:${}:8080"']);
+        expect(text.match(/PROJECT: curio-ci-evals-builds$/gm)).toHaveLength(1);
+        expect(text.match(/group: skill-evals-builds$/gm)).toHaveLength(1);
+        expect(own).not.toMatch(/searxng|CURIO_SEARCH_URL/);
     });
 });

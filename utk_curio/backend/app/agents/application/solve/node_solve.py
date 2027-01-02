@@ -598,8 +598,9 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         and attempts[0].get("source") == "current content"
     )
     parts: list = []
+    what, did = labels.what_ran(outcome.get("evidence"))
     if verdict == "pass" and unchanged:
-        text = f"Verified {label!r}: its current code ran successfully; no change needed."
+        text = f"Verified {label!r}: its current {what} {did}; no change needed."
         done["unchanged"] = True
         card_kind = "result"
     elif verdict == "pass" and not had_content:
@@ -612,24 +613,24 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         )
         done["written"] = written
         text = (
-            f"Solved {label!r}: the code ran successfully after {rounds} round"
+            f"Solved {label!r}: the {what} {did} after {rounds} round"
             f"{'s' if rounds != 1 else ''} and was written to the node."
             if written else
-            f"Solved {label!r}: the code ran successfully, but {held_by} is editing the node, so nothing was written."
+            f"Solved {label!r}: the {what} {did}, but {held_by} is editing the node, so nothing was written."
             if held_by else
-            f"Solved {label!r}: the code ran successfully, but the node changed meanwhile, so nothing was written: "
-            "it gained content or a widget the code declares, or was removed."
+            f"Solved {label!r}: the {what} {did}, but the node changed meanwhile, so nothing was written: "
+            f"it gained content or a widget the {what} declares, or was removed."
         )
         card_kind = "result"
     elif verdict == "pass":
         if _change_over_content(user_key, project_id, attachment_id, session_id, node_id, outcome, done,
                                 grounding_base, parts, executed=True, asker=asker, room_asker=room_asker):
             text = (
-                f"Solved {label!r}: the corrected code ran successfully after {rounds} "
+                f"Solved {label!r}: the corrected {what} {did} after {rounds} "
                 f"round{'s' if rounds != 1 else ''} and was written to the node."
             )
         else:
-            text = f"Solved {label!r}, but the code could not be written: nothing was changed."
+            text = f"Solved {label!r}, but the {what} could not be written: nothing was changed."
         card_kind = "result"
     elif verdict == "infrastructure":
         text = (
@@ -643,7 +644,8 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         # written into an empty node, and over the node's content as the
         # agent's change. The node's own document, valid as it is, stays.
         document = outcome["evidence"]["documentValidated"]
-        unrun = "The sandbox cannot run this kind, so it was not executed: Run the dataflow to see it render."
+        unrun = ("Its data loaded. " if outcome["evidence"].get("dataLoaded") else "") + (
+            "The sandbox cannot run this kind, so it was not executed: Run the dataflow to see it render.")
         kept = rounds == 1 and attempts and attempts[0].get("source") == "current content"
         if kept:
             # The node's own document, valid as it is, stays: it counts as

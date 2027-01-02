@@ -444,6 +444,29 @@ def _first_attempt_literals(
     return literal or _node_own_source(node, ctx, since=since), _dataflow_grounded_literal(node, ctx)
 
 
+def planned_sources(user_key: str, project_id: str, spec: dict, nodes: list) -> list[tuple[dict, str | None]]:
+    """Each data-loading node of *nodes*, which a plan just added to *spec*,
+    with what settles its source before its first attempt, as a Solve, which
+    reads no chat, finds it (:func:`_first_attempt_literals`); None when
+    nothing does, so its Dataset Finder is asked for one."""
+    templates = agents_roster._roster_templates(user_key, project_id)
+    loaders = {str(node["id"]): node for node in nodes if source_grounding.loads_dataset(node.get("type"), templates)}
+    if not loaders:
+        return []
+    base = _solve_grounding_base(user_key, project_id, spec, loaders, list(loaders))
+    task = str((spec.get("dataflow") or {}).get("task") or "")
+    found = []
+    for node in loaders.values():
+        goal = str(node.get("goal") or "")
+        ctx = _grounding_context(
+            user_key, project_id, {}, node_type=node.get("type"), base=base, extra_texts=(goal, task),
+            is_data_loading=True, request_texts=(goal,), names_of=_names_unless_picked(spec, node, user_key=user_key),
+        )
+        own, other = _first_attempt_literals(spec, node, ctx, user_key=user_key, extra_texts=(task,))
+        found.append((node, own or other))
+    return found
+
+
 def _what_it_loads(ctx) -> frozenset:
     """The datasets #1673's rule reads of the node of the grounding context
     *ctx*: those it names itself (``GroundingContext.named_itself``); for a
@@ -1714,6 +1737,11 @@ def _grounding_context(
     (a delegate's intent) nor ``base`` (a Solve's task and goals), which a
     model often writes. *current* is the content the node holds now.
 
+    Whether a loader's rows may be made up is asked of what is said of that
+    loader: in a Solve, its own goal (*extra_texts* or *request_texts*) and
+    what is said of every node (``base``'s ``asks``), so a goal that asks for
+    made-up rows answers for no other loader of the same Solve.
+
     #411: the datasets the content must read are ``_requested_dataset_ids``
     plus ``requested_ids`` (the catalog rows the user confirmed for a Solve
     node), and it reads every one of those rows
@@ -1752,6 +1780,7 @@ def _grounding_context(
         )
         reachable = _reachable_modules(user_key, node_type, project_id, keys)
     texts.extend(t for t in extra_texts if isinstance(t, str) and t.strip())
+    asks = [*base_of["asks"], *extra_texts, *request_texts] if "asks" in base_of else texts
     budget = _run_egress_budget(loop_ctx)
     pages = _run_page_budget(loop_ctx)
     cache: dict = loop_ctx.setdefault("_probe_cache", {})
@@ -1800,7 +1829,7 @@ def _grounding_context(
         dataflow_paths=_dataflow_paths(user_key, project_id),
         missing_paths=loop_ctx.setdefault("_missing_paths", set()),
         verified_urls=verified,
-        synthetic_requested=source_grounding.synthetic_requested(texts, params),
+        synthetic_requested=source_grounding.synthetic_requested(asks, params),
         is_data_loading=is_data_loading,
         probe=_probe,
         hints=hints,
@@ -2280,12 +2309,14 @@ def _solve_grounding_base(
     for the Solve, with the storage key they are under (``"keys"``,
     :func:`_keys_of`). ``"read_catalog"`` reads the Data Catalog again, as
     the same account, for a gate that meets an id the first read did not
-    find (:func:`_catalog_reader`)."""
+    find (:func:`_catalog_reader`). ``"asks"`` are the texts that may ask for
+    made-up rows for each node alike: the mission, and the goal of a base
+    made for one node alone."""
     dataflow = (spec or {}).get("dataflow") or {}
-    texts = [str(dataflow.get("task") or ""), str(dataflow.get("name") or "")]
-    for node_id in targets:
-        node = nodes_by_id.get(node_id) or {}
-        texts.append(str(node.get("goal") or ""))
+    asks = [str(dataflow.get("task") or ""), str(dataflow.get("name") or "")]
+    goals = [str((nodes_by_id.get(node_id) or {}).get("goal") or "") for node_id in targets]
+    if len(goals) == 1:
+        asks += goals
     items = _catalog_listing_items(project_id)
     by_path, by_id = _catalog_grounding_refs(project_id, items or [])
     keys = _keys_of(None, user_key)
@@ -2296,7 +2327,8 @@ def _solve_grounding_base(
         # what it holds (``GroundingContext.catalog_read``).
         "catalog_read": items is not None,
         "read_catalog": _catalog_reader(project_id),
-        "texts": [t for t in texts if t.strip()],
+        "texts": [t for t in dict.fromkeys([*asks, *goals]) if t.strip()],
+        "asks": asks,
         "verified": {},
         "keys": keys,
         "secrets": _connection_key_refs(keys),

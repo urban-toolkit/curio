@@ -777,6 +777,6 @@ def test_the_tag_watchers_record_holds_a_change_its_timer_has_not_read_yet(page)
         )
     finally:
         # The clock fakes animation frames too, and a failure's screenshot
-        # waits for two of them (utils/images.py): a paused clock never gives
+        # waits for two of them (_support/map_canvases.py): a paused clock never gives
         # them, and the job would hang to its time limit.
         page.clock.resume()

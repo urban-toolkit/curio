@@ -33,6 +33,11 @@ JOINED_EMPTY = {"kind": "geotable", "rowCount": 0, "columns": [
 ], "sampleRows": []}
 
 
+def _three(row: dict) -> dict:
+    """What is said of a table of three rows, each like *row*."""
+    return {"kind": "table", "rowCount": 3, "columns": [{"name": name} for name in row], "sampleRows": [row] * 3}
+
+
 class TestRowCountAndEmptiness:
     def test_a_table_with_no_rows_is_empty(self):
         assert rs.is_empty({"kind": "table", "rowCount": 0}) is True
@@ -227,6 +232,97 @@ class TestNullColumnsAreEmptinessToo:
         assert rs.created_null_columns(self.JOINED, None, sources=[unread, None]) == [
             "population", "median_income",
         ]
+
+    @pytest.mark.parametrize("code", [
+        'return curio_load_data("data.a", part="trees.parquet")',
+        'return curio_load_collection("photos.a")',
+        'import geopandas as gpd\nreturn gpd.read_parquet("a.parquet", columns=["population", "median_income"])',
+        'df = curio_load_data("data.a")\nblank = [c for c in ["population"] if df[c].isna().all()]\nreturn df.drop(columns=blank)',
+        'df = curio_load_data("data.a")\ndf["community"] = df["community"].map(str)\nreturn df[df["area_numbe"] > 1]',
+        'import os\nreturn curio_load_data(", ".join(["data.a"]), part=os.path.join("a", "b"))',
+        'import duckdb\nreturn duckdb.sql("SELECT * FROM t").df()',
+    ])
+    def test_a_null_column_a_loaders_code_only_read_came_so_with_its_data(self, code):
+        assert rs.created_null_columns(self.JOINED, None, code=code) == []
+
+    @pytest.mark.parametrize("code, its_doing", [
+        ('df = curio_load_data("data.a")\ndf["population"] = df["tract"].map({})\nreturn df', ["population"]),
+        ('df = curio_load_data("data.a")\ndf.population = None\nreturn df', ["population"]),
+        ('return curio_load_data("data.a").assign(median_income=None)', ["median_income"]),
+        ('import pandas as pd\nreturn pd.DataFrame([{"community": "Loop", "population": None}])', ["population"]),
+        ('import pandas as pd\nreturn pd.DataFrame(rows, columns=["community", "median_income"])', ["median_income"]),
+        ('import pandas as pd\nreturn pd.read_csv("a.csv", names=["community", "population"])', ["population"]),
+        ('df = curio_load_data("data.a")\ndf.loc[df["median_income"] == "x", "population"] = None\nreturn df', ["population"]),
+    ])
+    def test_a_null_column_a_loaders_code_writes_is_its_doing(self, code, its_doing):
+        assert rs.created_null_columns(self.JOINED, None, code=code) == its_doing
+
+    @pytest.mark.parametrize("code", [
+        'return curio_load_data("data.a").merge(curio_load_data("data.b"), on="tract", how="left")',
+        'import geopandas as gpd\nreturn gpd.sjoin(curio_load_data("data.a"), curio_load_data("data.b"), how="left")',
+        'import duckdb\nreturn duckdb.sql("SELECT a.*, b.*\\nFROM a LEFT JOIN b USING (tract)").df()',
+        'import pandas as pd\ndf = curio_load_data("data.a")\nreturn df.apply(pd.to_numeric, errors="coerce")',
+        'df = curio_load_data("data.a")\nfor name in df.columns:\n    df[name] = None\nreturn df',
+        'import pandas as pd\nreturn pd.DataFrame([{name: row.get(name) for name in wanted} for row in rows])',
+        'df = curio_load_data("data.a")\nfor name in wanted:\n    df[f"{name}_rate"] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf[name + "_rate"] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf.loc[df["community"] == "Loop", name] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf.insert(0, name, None)\nreturn df',
+        'return curio_load_data("data.a").assign(**blank)',
+        'import duckdb\nreturn duckdb.sql(f"SELECT {wanted} FROM a LEFT JOIN b USING (tract)").df()',
+        'const rows = [];\nreturn rows;',
+    ])
+    def test_a_loaders_code_that_may_have_emptied_any_column_answers_for_each(self, code):
+        """It brings tables together, rewrites a whole one, computes a
+        column's name or is no Python: nothing says that its data came so."""
+        assert rs.created_null_columns(self.JOINED, None, code=code) == ["population", "median_income"]
+
+    def test_a_loaders_rows_that_are_null_in_every_column_hold_nothing(self):
+        blank = {"kind": "table", "rowCount": 3, "columns": [{"name": "a"}, {"name": "b"}],
+                 "sampleRows": [{"a": None, "b": None}] * 3}
+        code = 'return curio_load_data("data.a")'
+        assert rs.created_null_columns(blank, None, sources=[blank], code=code) == ["a", "b"]
+        # The geometry of a geotable is data, whatever its other columns hold.
+        shapes = dict(blank, kind="geotable", sampleRows=[{"a": None, "b": None, "geometry": "<Point>"}] * 3)
+        assert rs.created_null_columns(shapes, None, code=code) == []
+
+    @pytest.mark.parametrize("made, its_doing", [
+        ({"sky_pct": 31.5, "overlay_url": "a.png", "segment_error": None}, []),
+        ({"sky_pct": None, "overlay_url": None, "segment_error": "could not be read"}, ["sky_pct", "overlay_url"]),
+        ({"mean": None}, ["mean"]),
+    ], ids=["no-photo-failed", "every-photo-failed", "no-zone-reached"])
+    def test_a_blank_column_a_function_made_is_right_when_most_it_made_hold_data(self, made, its_doing):
+        code = "return segment_images(input_0, model, curio_derived_file)"
+        photos = {"path": "a.jpg", "audio_url": None}
+        assert rs.created_null_columns(_three({**photos, **made}), [{"schema": _three(photos)}], code=code) == its_doing
+
+    def test_a_function_answers_by_its_own_columns_not_by_those_the_code_adds(self):
+        """Zones no raster reached, which the code ranks and names beside."""
+        tracts = {"tract": 1, "population": 10}
+        code = 'zones = zonal_mean(input_0, input_1)\nzones["rank"] = 1\nzones["band"] = "low"\nreturn zones'
+        zones = _three({**tracts, "mean": None, "rank": 1, "band": "low"})
+        inputs = [{"schema": _three(tracts)}, {"schema": {"kind": "raster"}}]
+        assert rs.created_null_columns(zones, inputs, code=code) == ["mean"]
+
+    @pytest.mark.parametrize("above, its_doing", [(41.9, ["gps_lat"]), (None, [])], ids=["filled-above", "blank-above"])
+    def test_rows_that_are_null_in_every_column_hold_nothing_below_a_table_too(self, above, its_doing):
+        """A filter may keep rows that are blank in the one column it returns.
+        The node is not blamed for what was so above it."""
+        code = 'return input_0[input_0["kind"] == "video"][["gps_lat"]]'
+        survey = [{"schema": _three({"kind": "image", "gps_lat": above})}]
+        assert rs.created_null_columns(_three({"gps_lat": None}), survey, code=code) == its_doing
+
+    @pytest.mark.parametrize("code, tables, its_doing", [
+        ("return sample_video_frames(input_0, curio_derived_file)", 1, []),
+        ('return input_0[input_0["kind"] == "video"]', 1, []),
+        ("return matched(input_0, input_1)", 2, ["gps_lat"]),
+    ], ids=["a-function", "a-filter", "two-tables"])
+    def test_the_rows_a_step_kept_of_its_one_table_may_hold_a_column_blank(self, code, tables, its_doing):
+        """The photos of a survey say where they were taken, and its one video
+        does not. Two tables a function may have joined, and matched none."""
+        survey = [{"schema": _three({"kind": "image", "gps_lat": 41.9})}] * tables
+        frames = _three({"kind": "frame", "gps_lat": None, "t_s": 0.25})
+        assert rs.created_null_columns(frames, survey, code=code) == its_doing
 
     def test_no_sample_rows_means_no_claim(self):
         assert rs.null_columns(dict(self.JOINED, sampleRows=[])) == []
