@@ -161,8 +161,8 @@ Three widgets are on every map:
 
 To link two views, draw an edge between the dots on top of them
 ([Linking charts](../../docs/USAGE.md#linking-charts)). When a map has several
-marks for a street, a double-click picks those drawn last, and all marks of that
-street light up.
+marks for a street, a double-click picks the one drawn last, and every mark of
+that street lights up in the views linked to it.
 
 **Where nothing is drawn.** A line, a bristle, a bar, a circle or a part of a ring
 has no size where the value is 0, nor where there is none. Those are not the same:

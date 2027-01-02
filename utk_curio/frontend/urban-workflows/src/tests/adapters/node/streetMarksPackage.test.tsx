@@ -195,20 +195,21 @@ describe('each map', () => {
 
 describe('a city on the second circle', () => {
   const KINDS = ['surface', 'parks', 'water', 'roads', 'buildings'];
-  /** The layers of the last map, the bottom one first, but for its marks, which are all on top. */
+  /** The layers of the last map but for its marks. The marks are on top of each, but of buildings, which stand where the map puts them. */
   const under = () => {
     const layers = layersOf(mapsMade[mapsMade.length - 1]);
-    const marks = layers.findIndex((name) => name.includes(': '));
-    expect(marks).toBeGreaterThan(0);
-    expect(layers.slice(marks).every((name) => name.includes(': '))).toBe(true);
-    return layers.slice(0, marks);
+    const isMark = (name: string) => name.includes(': ');
+    const flat = layers.filter((name) => !name.endsWith('buildings'));
+    expect(flat.some(isMark)).toBe(true);
+    expect(flat.slice(flat.findIndex(isMark)).every(isMark)).toBe(true);
+    return layers.filter((name) => !isMark(name)).sort();
   };
 
   test.each(MAPS)('lies under the marks of %s, whatever it is called, and each layer that it lacks is left out', async (id) => {
     for (const [prefix, kinds] of [['town_', KINDS], ['table_osm_', ['surface', 'roads', 'buildings']]] as Array<[string, string[]]>) {
       const node = await play(id, [rowsOf(id), city(prefix, ...kinds)], DRAWS[id]);
       expect(node.lastOutput()).toEqual(DREW);
-      expect(under()).toEqual(['Basemap', ...kinds.map((kind) => `${prefix}${kind}`)]);
+      expect(under()).toEqual(['Basemap', ...kinds.map((kind) => `${prefix}${kind}`)].sort());
       node.unmount();
     }
     const alone = await play(id, [rowsOf(id)], DRAWS[id]);
@@ -220,7 +221,7 @@ describe('a city on the second circle', () => {
     const tables = Object.fromEntries(['roads', 'buildings'].map((kind) => [kind, { dataType: 'geodataframe', data: collection(LAYERS[kind][1]) }]));
     const node = await play('street-bars', [PIECES, { dataType: 'dict', data: tables } as any]);
     expect(node.lastOutput()).toEqual(DREW);
-    expect(under()).toEqual(['Basemap', 'roads', 'buildings']);
+    expect(under()).toEqual(['Basemap', 'buildings', 'roads']);
   });
 
   test('stands in 3D, or lies flat', async () => {

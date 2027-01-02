@@ -9,8 +9,8 @@ browser over map tiles this test answers itself.
   for each block or corner. A grid and a chart draw none until they have a
   column. Then a person types a column into one of the five.
 - With columns, in a city, each map draws the city's layers under its marks. A
-  double-click on a bar lights its block in every layer of the map linked to
-  it.
+  double-click on a bar lights it, and its block in every layer of the map
+  linked to it.
 - On a dashboard, a visitor with no account tilts a map whose circle for a city
   is empty. The page draws it again, and the server computes nothing.
 
@@ -222,7 +222,7 @@ def test_with_columns_in_a_city_each_map_draws_and_a_double_click_on_a_bar_light
         page.mouse.dblclick(*assert_in_view(page, *at_fraction(canvas, _on_canvas(page, BARS, 100, -28)), "the bar of Ash's west"))
         west = [["Ash", 5]]
         _wait_for(page, lambda: _lit(page, LINES), dict.fromkeys(IN_THE_CITY[LINES], west), "a double-click on a bar lights the lines of its block")
-        assert _lit(page, BARS) == dict.fromkeys(IN_THE_CITY[BARS], west), "the bar picked is not lit on its own map"
+        assert _lit(page, BARS) == {"Bristles: length level, color #0072b2": [], "Bars: height calls, color level": west}, "the bar picked is not lit alone on its own map"
 
 
 def test_a_visitor_of_a_dashboard_tilts_a_map_with_no_city_and_nothing_is_computed_again(app_frontend, current_server, page, browser, monkeypatch):
@@ -245,10 +245,11 @@ def test_a_visitor_of_a_dashboard_tilts_a_map_with_no_city_and_nothing_is_comput
             assert tiles, "the visitor's map asked for no tile of the street map" + visitor.story()
             assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
 
-            tilt = node_locator(visitor.page, BARS).get_by_role("slider", name="Tilt of the map")
+            controls = node_locator(visitor.page, BARS).locator("[data-widget-controls]")
+            tilt = controls.get_by_role("slider", name="Tilt of the map")
             visitor.waits_for("the map's tilt on its tile", lambda: expect(tilt).to_be_enabled(timeout=10000))
             # The names of columns stay the owner's.
-            expect(node_locator(visitor.page, BARS).get_by_label("Height of the bars", exact=True)).to_be_disabled()
+            expect(controls.get_by_label("Height of the bars", exact=True)).to_be_disabled()
             tilt.press("End")
             tilt.blur()
             visitor.waits_for("the tilted map", lambda: _wait_for(visitor.page, lambda: _tilt(visitor.page, BARS), 75, "the map leans as far as its slider goes"))
