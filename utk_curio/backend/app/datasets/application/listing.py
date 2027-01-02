@@ -371,14 +371,15 @@ class CatalogListing:
         if group_osm:
             items = collapse_layer_groups(items)
 
-        # Each word of the search is in one of these, in any order. White space
-        # alone holds no word, so it is no search, rather than one that
-        # matches nothing (#231).
+        # Each word of the search is in one of these, in any order: of a file's
+        # path, its own name alone, since its folders hold every dataset's. An
+        # id finds its dataset typed whole. White space alone holds no word,
+        # so it is no search, rather than one that matches nothing (#231).
         items = [
             item for item in items
-            if text_match.matches(
+            if (q or "").strip() == item.get("id") or text_match.matches(
                 q, item.get("title"), (item.get("fromDataflow") or {}).get("name"), item.get("description"),
-                item.get("sourceLabel"), item.get("path"), *(item.get("tags") or []),
+                item.get("sourceLabel"), Path(str(item.get("path") or "")).name, *(item.get("tags") or []),
             )
         ]
 

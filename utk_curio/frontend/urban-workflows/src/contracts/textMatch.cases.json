@@ -1,5 +1,5 @@
 {
-  "description": "Searches, and whether each finds a row of these texts: every word of the search is in them, in any order, whole or inside a longer word, with case and accents left out, and a plural finds its singular. src/tests/contracts/textMatchCases.test.ts runs every case through the page's rule (contracts/textMatch.ts matchesWords), and backend/tests/test_discovery/test_text_match.py through the server's (app/common/text_match.py matches).",
+  "description": "Searches, and whether each finds a row of these texts: every word of the search is in them, in any order, whole or inside a longer word, with case, accents and the punctuation at its ends left out, and a plural finds its singular, and a singular in y its plural, from the start of a word. src/tests/contracts/textMatchCases.test.ts runs every case through the page's rule (contracts/textMatch.ts matchesWords), and backend/tests/test_discovery/test_text_match.py through the server's (app/common/text_match.py matches).",
   "cases": [
     {"name": "no words find every row", "query": "", "texts": ["Spatial Join"], "found": true},
     {"name": "spaces alone are no words", "query": "  \t ", "texts": ["Spatial Join"], "found": true},
@@ -28,6 +28,22 @@
     {"name": "a singular finds its plural", "query": "neighborhood", "texts": ["98 neighborhoods"], "found": true},
     {"name": "es comes off after a few letters alone", "query": "redes", "texts": ["red line"], "found": false},
     {"name": "a word of three letters is no plural", "query": "bus", "texts": ["bu"], "found": false},
-    {"name": "a word of four letters has no singular in y", "query": "ties", "texts": ["city"], "found": false}
+    {"name": "a word of four letters has no singular in y", "query": "ties", "texts": ["city"], "found": false},
+    {"name": "a comma after a word", "query": "Chicago, neighborhoods", "texts": ["Chicago Neighborhoods"], "found": true},
+    {"name": "quotes and brackets around a word", "query": "\"(Chicago)\"", "texts": ["Chicago Neighborhoods"], "found": true},
+    {"name": "a mark alone is no word", "query": "parks & trees", "texts": ["Parks and trees"], "found": true},
+    {"name": "marks alone find every row", "query": " - ?", "texts": ["Spatial Join"], "found": true},
+    {"name": "a mark inside a word is part of it", "query": "node.explain,", "texts": ["node explain"], "found": false},
+    {"name": "a sign that is no punctuation is part of its word", "query": "c++", "texts": ["c"], "found": false},
+    {"name": "a singular made from a plural is not met inside a word", "query": "trees", "texts": ["Chicago streets"], "found": false},
+    {"name": "nor after a digit", "query": "trees", "texts": ["3tree"], "found": false},
+    {"name": "nor after a letter of another alphabet", "query": "trees", "texts": ["\u0436tree"], "found": false},
+    {"name": "it is met after an underscore", "query": "trees", "texts": ["street_tree"], "found": true},
+    {"name": "and where it begins a longer word", "query": "trees", "texts": ["a treetop walk"], "found": true},
+    {"name": "a plural as it is typed is found inside a longer word", "query": "scapes", "texts": ["streetscapes"], "found": true},
+    {"name": "a singular in y finds its plural", "query": "boundary", "texts": ["Ward Boundaries"], "found": true},
+    {"name": "a plural made from a singular in y is not met inside a word", "query": "city", "texts": ["Node capacities"], "found": false},
+    {"name": "a singular in y as it is typed is found inside a longer word", "query": "city", "texts": ["Node capacity"], "found": true},
+    {"name": "a word of two letters in y has no plural", "query": "by", "texts": ["bies"], "found": false}
   ]
 }
