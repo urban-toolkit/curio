@@ -6,7 +6,7 @@
     "sources/wrf-runs.py": "39d9567ffe39ba3eb1b5c3457af2d07a201750f73fbe0f460efddaf85028cc96",
     "sources/wrf-settings.json": "1de29e2e669fbda52d25afcf517094c4a3489c99860ea05afdd65fe5f9b32bb7",
     "sources/wrf_runs/__init__.py": "845f358b4f0f2b1294cacab237897b3a7c4f3f1e1c630c3c5f9fb50ea8d650bc",
-    "sources/wrf_runs/hours.py": "1565eb4a71f9e0b5f71e583dc7049c273bee4804a30f1e28bb76b6dbf2d0f1c1",
+    "sources/wrf_runs/hours.py": "d5a891dc042db0c79a8f246c0b5fa5c74f7f7bedbb31391a50ccc02aace2282f",
     "sources/wrf_runs/runs.py": "c59a0ab7f656f38a8003d67e233343de38361d58fa513a8b1f5f5497f4847fc3",
     "sources/wrf_settings/SOURCE.json": "add2a3dbec2dc4e6cae02bb36040d982785b10d717be17ee88809f46ea619fb1",
     "sources/wrf_settings/__init__.py": "d22086cd09038b9aeea54622575060209667516752bc0cc0ae387ed9d3d01be7",

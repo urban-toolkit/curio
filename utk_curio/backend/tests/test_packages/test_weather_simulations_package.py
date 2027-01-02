@@ -1809,6 +1809,22 @@ def test_a_file_that_the_answer_names_and_the_folder_lacks_is_told(answer, wrf_r
     assert wrf_runs(folder, domain="1")["fields"][1]["rain"].count == 2
 
 
+def test_a_file_that_is_no_geotiff_hands_on_nothing_of_another_file(answer, wrf_runs, tmp_path):
+    """A server can send a list of other files under the name of an hour, which GDAL reads as their picture."""
+    import rasterio
+    import rasterio.shutil
+
+    folder = answer(_storm(), {"root": {"state": "done", "finished": 1, "rain": 7}})
+    [sent] = [folder / file["name"] for file in _files(folder, "root") if "/d02/" in file["name"]]
+    of_a_person = sent.rename(tmp_path / "of_a_person.tif")
+    rasterio.shutil.copy(str(of_a_person), str(sent), driver="VRT")
+    with rasterio.open(sent) as read:
+        assert (read.driver, read.descriptions[0], read.read(1).max()) == ("VRT", "rain", 7)
+
+    with pytest.raises(rasterio.errors.RasterioIOError):
+        wrf_runs(folder)
+
+
 # ---------------------------------------------------------------------------
 # What WRF Runs hands on
 # ---------------------------------------------------------------------------

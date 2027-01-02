@@ -34,7 +34,8 @@ def by_variable(hours: dict[datetime, Path], run: str, clock: timezone, outline,
     paths, made, steps = {}, {}, {}
     with rasterio.Env(GDAL_CACHEMAX=KEPT), contextlib.ExitStack() as files:
         for band, path in enumerate(hours.values(), start=1):
-            with rasterio.open(path) as hour:
+            # Opened as what it is to be: a file of another kind under this name could hand on what it points at.
+            with rasterio.open(path, driver="GTiff") as hour:
                 cells = _cells(hour, outline)
                 for index, name in enumerate(hour.descriptions, start=1):
                     if name not in made:
