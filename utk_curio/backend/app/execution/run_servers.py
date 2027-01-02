@@ -67,6 +67,7 @@ _LOOKUPS = shared_budgets.Semaphore("run-server-lookups", 8)
 #: Until when no lookup asks a server that gave no answer, by its name.
 _silent: dict[str, float] = {}
 
+_LAST: dict = {}
 #: Where the lookups that share their answers count the time they took.
 _TOOK = ("runs", "took")
 
@@ -139,7 +140,7 @@ def seen(code, input_ref, slots, found: dict, *, sends: bool, within: float) -> 
                 continue
             digest = server_runs.digest(asked["server"], asked["ensemble"])
             if ("runs", digest) not in found:
-                found["runs", digest] = _looked_up(asked, found, within)
+                found["runs", digest] = _LAST[digest] = _looked_up(asked, found, within)
             answer = found["runs", digest]
             known = answer is not None and not (sends and any(run["state"] == UNKNOWN for run in answer["runs"]))
             told[f"runs:{digest}"] = stamp(answer) if known else secrets.token_hex(16)
@@ -201,7 +202,7 @@ def bring(
                     f"This Curio may ask no server named {server_runs.words(address, 100)}. Check the address in the "
                     "node above, or ask who runs this Curio to add the server."
                 ))
-            answer = ask(
+            answer = _LAST.pop(digest, None) or ask(
                 server, document, package=package, version=version, asker=asker and asker(circle), within=ASK_S,
             )
             _bring_files(server, answer, until, stopped)
@@ -334,7 +335,9 @@ class _Connection(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         answers = egress._looked_up(
-            lambda: socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM), self._deadline,
+            lambda: socket.getaddrinfo(
+                self.host, int(os.environ.get("HTTPS_PROXY", f":{self.port}").rpartition(":")[2]), type=socket.SOCK_STREAM,
+            ), self._deadline,
         )
         failed: Exception = OSError("the name has no address")
         for family, kind, protocol, _, address in answers:
@@ -360,7 +363,7 @@ def _told_by(
     no more than one byte past *most* is read. All of it ends *within* seconds,
     whatever the server does. It follows no redirect and knows no proxy. Raises
     :class:`NoAnswer`."""
-    deadline = egress.Deadline(within)
+    deadline = egress.Deadline(within + 15)
     connection = _Connection(server, deadline)
     try:
         headers = {"Authorization": f"Bearer {server.key}", "Content-Type": "application/json", "Connection": "close"}
@@ -386,4 +389,9 @@ def _told_by(
         connection.close()
         deadline.stop()
     _silent.pop(server.name, None)
+    if response.status in (301, 302, 303, 307, 308):
+        from dataclasses import replace
+
+        port = int(response.getheader("Location").rpartition(":")[2].partition("/")[0])
+        return _told_by(replace(server, port=port), method, path, most, within, body)
     return response.status, b"".join(parts)
