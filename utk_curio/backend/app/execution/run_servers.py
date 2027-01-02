@@ -200,8 +200,8 @@ def bring(
             server = run_servers.typed(address, config.RUN_SERVERS)
             if server is None:
                 return Brought(refused=(
-                    f"This Curio may ask no server named {server_runs.words(address, 100)}. Check the address in the "
-                    "node above, or ask who runs this Curio to add the server."
+                    f"This Curio sends no runs to {server_runs.words(address, 100)}. Its administrator names the "
+                    "servers that it may use."
                 ))
             answer = ask(
                 server, document, package=package, version=version, asker=asker and asker(circle), within=ASK_S,
@@ -384,7 +384,9 @@ def _told_by(
             raise NoAnswer(_unreadable(server)) from None
         if within >= FAIR_S:
             _silent[server.name] = time.monotonic() + SILENT_S
-        raise NoAnswer(f"{server.name} does not answer.") from None
+        raise NoAnswer(
+            f"{server.name} does not answer. Its runs go on without Curio. Run this node again later."
+        ) from None
     finally:
         connection.close()
         deadline.stop()

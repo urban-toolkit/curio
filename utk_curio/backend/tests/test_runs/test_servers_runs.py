@@ -36,6 +36,7 @@ from utk_curio.backend.app.execution.node_exec import SAVE_FIRST, SIGN_IN, WATCH
 from utk_curio.backend.tests._support.curio_account import signed_in_as_curio
 from utk_curio.backend.tests._support.run_server import RunServer, asked_by_this_curio, silent
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+from utk_curio.backend.tests.test_execution.test_run_servers import NO_ANSWER
 from utk_curio.backend.tests.test_execution.test_runner import (  # noqa: F401 - in_process_sandbox is a fixture
     KEY,
     PID,
@@ -253,11 +254,11 @@ def _refuses_the_setup(server):
 
 
 @pytest.mark.parametrize("does, address, said", [
-    (_is_silent, "localhost", "localhost does not answer."),
+    (_is_silent, "localhost", NO_ANSWER),
     (_refuses_the_setup, "localhost", "These runs would leave 3.1 GB of files. Ask for fewer."),
     (lambda _server: None, "", "The node above names no server. Write the server's address there, in the field Server."),
-    (lambda _server: None, "other.example.test", "This Curio may ask no server named other.example.test. Check the "
-     "address in the node above, or ask who runs this Curio to add the server."),
+    (lambda _server: None, "other.example.test",
+     "This Curio sends no runs to other.example.test. Its administrator names the servers that it may use."),
 ], ids=["silent", "refuses", "no-server", "another-server"])
 def test_a_node_that_gets_no_answer_stops_in_words_before_its_code(
     client, people, computed, server, does, address, said,  # noqa: F811
@@ -695,7 +696,7 @@ def test_a_visitor_whose_step_waits_for_a_server_holds_no_place_of_the_other_vis
     server.over.set()
     [loads] = [step for kind, step in _shown(client, waits, coming)
                if kind == "step_finished" and step["nodeId"] == "loads"]
-    assert (loads["status"], loads["stderrTail"]) == ("error", "localhost does not answer.")
+    assert (loads["status"], loads["stderrTail"]) == ("error", NO_ANSWER)
 
 
 def test_a_visitors_result_is_stored_by_the_answer_brought_ahead_of_its_turn(

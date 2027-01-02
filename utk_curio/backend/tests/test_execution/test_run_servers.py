@@ -47,7 +47,7 @@ MODEL = {"package": "example.model", "version": "2.0.0"}
 ANA = run_servers.asked_by(SimpleNamespace(username="ana"), "a dataflow", "a node")
 
 UNREADABLE = "localhost gave an answer that Curio cannot read."
-NO_ANSWER = "localhost does not answer."
+NO_ANSWER = "localhost does not answer. Its runs go on without Curio. Run this node again later."
 
 
 @pytest.fixture(autouse=True)
@@ -197,8 +197,8 @@ def test_an_address_no_server_has_is_never_looked_up_or_called(server, monkeypat
     refused = _bring({"server": address, "ensemble": DOCUMENT}).refused
 
     assert refused == (
-        f"This Curio may ask no server named {address.replace(chr(0), '')}. Check the address in the node above, or "
-        "ask who runs this Curio to add the server."
+        f"This Curio sends no runs to {address.replace(chr(0), '')}. "
+        "Its administrator names the servers that it may use."
     )
     # Nor as a dataflow opens, which asks by what that run wrote down.
     assert store.noted(OUTPUT)["server"] == address
