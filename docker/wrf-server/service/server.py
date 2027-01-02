@@ -86,26 +86,26 @@ class Desk:
             theirs = one_line(request["version"], 40)
             words = "" if theirs == self.version else (f"\n{self.address} has version {self.version} of Weather Simulations, and this Curio has {theirs}. "
                                                        "Its owner updates it.")
-            return 422, {"refused": lines_of(str(refused)) + words}
+            return 422, {"refused": lines_of(str(refused), 4000) + words}
         except TimeoutError:
             return 503, {"refused": f"{self.address} is busy. Run this node again in a moment."}
-        new = set()
+        new, left_out = set(), {}
         if request["send"]:
-            new = self.store.ask(curio, request["asker"], made, self.work.free() < FOR_NEW_RUNS)
+            new, left_out = self.store.ask(curio, request["asker"], made, self.work.free() < FOR_NEW_RUNS)
             self.work.rounds[self.work.look].set()
             print(f"{request['asker']['name']}, {curio}, asks for runs: {len(made['lines'])}, of which new: {len(new)}", flush=True)
         here = self.store.found(made["runs"])
-        return 200, {"protocol": PROTOCOL, "version": self.version, "runs": [self._run(line, made, here, new) for line in made["lines"]]}
+        return 200, {"protocol": PROTOCOL, "version": self.version, "runs": [self._run(line, made, here, new, left_out) for line in made["lines"]]}
 
-    def _run(self, line, made, here, new):
+    def _run(self, line, made, here, new, left_out):
         """One line of a document, as an answer has it."""
         said = {"name": line["name"], "from": line["from"], "id": line["id"], "state": "unknown", "new": line["id"] in new, "step": None,
                 "hours": made["runs"][line["id"]]["about"]["hours"], "done": 0, "left_s": None, "says": None, "files": []}
         run = here.get(line["id"])
         if run is None:
-            return {**said, "says": self.store.why_not(line["id"])}
+            return {**said, "says": left_out.get(line["id"])}
         says = self._turn(run, made) if run["state"] == WAITS else run["says"] if run["state"] in (FAILED, STOPPED) else None
-        return {**said, "state": run["state"], "step": run["step"], "done": hours_done(run), "left_s": run["left_s"], "says": says and one_line(says),
+        return {**said, "state": run["state"], "step": run["step"], "done": hours_done(run), "left_s": run["left_s"], "says": says,
                 "files": run["small"]}
 
     def _turn(self, run, made):

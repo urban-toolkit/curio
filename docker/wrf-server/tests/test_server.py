@@ -220,7 +220,12 @@ def test_what_a_log_says_comes_as_plain_text_cut_short(place, port):
     place.work.look()
     says = port.ask(ensemble("root"))[1]["runs"][0]["says"]
 
-    assert len(says) <= 2000 and says.isprintable() and says.startswith("wrf: failed with code 1. Its last lines: <script>alert(1)</script>") and says.endswith("line of the model")
+    assert len(says) <= 2000 and says.replace("\n", "").isprintable() and says.endswith("line of the model\nline of the model")
+    assert says.splitlines()[:2] == ["wrf: failed with code 1. Its last lines:", "..."]
+    place.start(run)
+    place.ends(run, "FAILED", "wrf: failed with code 1. Its last lines:\n<script>alert(1)</script>\r\n\x1b]0;title\x07\x00\x9b2J")
+    place.work.look()
+    assert port.ask(ensemble("root"))[1]["runs"][0]["says"] == "wrf: failed with code 1. Its last lines:\n<script>alert(1)</script>\n]0;title 2J"
 
 
 def test_an_answer_that_would_be_too_long_is_none(place, port, monkeypatch):

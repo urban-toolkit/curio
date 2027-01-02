@@ -101,9 +101,8 @@ def test_of_21_runs_of_a_person_20_are_taken_and_the_last_says_why_it_is_not(pla
 
     assert [run["state"] for run in said.values()] == [ON_HOLD] * 20 + ["unknown"]
     assert said["r20"]["says"] == f"You have 20 runs waiting on {NAME}. Ask its owner to start or drop some." and not said["r20"]["new"]
-    assert place.ask(document, send=False)["r20"]["says"] == said["r20"]["says"]  # so the node is not out of date as its dataflow opens
+    assert place.ask(document, send=False)["r20"]["says"] is None  # it is said to nobody else
     assert place.ask(ensemble(other("r20", 20)), person="ben")["r20"]["state"] == ON_HOLD
-    assert place.ask(document, send=False)["r20"]["says"] is None
 
 
 def test_a_setting_that_15_runs_share_can_change(place):
@@ -250,7 +249,8 @@ def test_a_run_that_was_not_released_is_on_hold_again_after_a_minute(place):
 
 
 @pytest.mark.parametrize("state, log, words", [
-    ("FAILED", "wrf: failed with code 139. Its last lines:\n \x1b[31mSIGSEGV\x1b[0m: <b>Segmentation fault</b>\n", "wrf: failed with code 139. Its last lines: [31mSIGSEGV [0m: <b>Segmentation fault</b>"),
+    ("FAILED", "wrf: failed with code 139. Its last lines:\n \x1b[31mSIGSEGV\x1b[0m: <b>Segmentation fault</b>\n\n",
+     "wrf: failed with code 139. Its last lines:\n[31mSIGSEGV [0m: <b>Segmentation fault</b>"),
     ("TIMEOUT", "", "It took longer than the two days that a run may take."),
     ("NODE_FAIL", "", f"{NAME} lost this run as its queue was started anew. Its owner can start it again."),
 ])

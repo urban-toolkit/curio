@@ -44,7 +44,8 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-[[ $NAME =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || stop "--name takes the name of this machine, in lower case and without a port."
+PART='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+[[ $NAME =~ ^$PART(\.$PART)*$ ]] || stop "--name takes the name of this machine, in lower case and without a port."
 [[ $ALLOW =~ ^[0-9./,]+$ ]] || stop "--allow takes the addresses that may ask, with a comma between two."
 [[ $PORT =~ ^[0-9]{1,5}$ ]] || stop "--port takes a number."
 if [ -n "$WAS" ] && [ "$WAS" != "$NAME" ] && [ -e "$PLACE/secrets/server.key" ]; then

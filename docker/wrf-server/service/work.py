@@ -64,9 +64,13 @@ def one_line(text, most=MOST_SAID):
     return text if len(text) <= most else f"{text[:most // 4]} ... {text[len(text) - (most - most // 4 - 5):]}"
 
 
-def lines_of(text, most=4000):
-    """*text* for people, line by line."""
-    return "\n".join(one_line(line) for line in text[:most].splitlines())
+def lines_of(text, most=MOST_SAID):
+    """*text* for people line by line, without control characters. Of a text that is too long its first line and its end stay."""
+    text = "\n".join(filter(None, (one_line(line, most) for line in text.splitlines())))
+    if len(text) <= most:
+        return text
+    first = text.partition("\n")[0][:most // 4]
+    return f"{first}\n...\n{text[len(text) - (most - len(first) - 5):]}"
 
 
 def tail(path, most=65536):
@@ -90,9 +94,9 @@ def step_of(log):
 
 
 def last_words(log):
-    """What the script of a run said last, with what it quotes of a program that failed."""
+    """What the script of a run said last: what failed in the first line, and then what it quotes of the program."""
     said = [match.end() for match in STAMP.finditer(log)]
-    return one_line(log[said[-1]:] if said else log[-MOST_SAID:])
+    return lines_of(log[said[-1]:] if said else log[-MOST_SAID:])
 
 
 def in_gb(forecast, folder):

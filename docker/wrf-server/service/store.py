@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS pointers (
   curio TEXT NOT NULL, person TEXT NOT NULL, dataflow TEXT NOT NULL, node TEXT NOT NULL, name TEXT NOT NULL,
   id TEXT NOT NULL, asked REAL NOT NULL,
-  why_not TEXT,                              -- why the run was not taken
   PRIMARY KEY (curio, person, dataflow, node, name)
 );
 CREATE INDEX IF NOT EXISTS pointers_by_id ON pointers (id);
@@ -80,12 +79,12 @@ class Store:
 
     def ask(self, curio, asker, made, disk_is_low):
         """Points a node at the runs of its document (``document.made_of``), and puts on hold those that are not here, as far
-        as there is room. Returns the ids of the ones that are new."""
+        as there is room. Returns the ids of the ones that are new, and why each of the others was not taken, by its id."""
         who, now = (curio, asker["name"]), self.clock()
-        node, new = (*who, asker["dataflow"], asker["node"]), set()
+        node, new, left_out = (*who, asker["dataflow"], asker["node"]), set(), {}
         with self.change() as db:
             db.execute("DELETE FROM pointers WHERE curio = ? AND person = ? AND dataflow = ? AND node = ?", node)
-            db.executemany("INSERT INTO pointers VALUES (?, ?, ?, ?, ?, ?, ?, NULL)", [(*node, line["name"], line["id"], now) for line in made["lines"]])
+            db.executemany("INSERT INTO pointers VALUES (?, ?, ?, ?, ?, ?, ?)", [(*node, line["name"], line["id"], now) for line in made["lines"]])
             db.execute("DELETE FROM pointers WHERE curio = ? AND person = ? AND rowid NOT IN "
                        "(SELECT rowid FROM pointers WHERE curio = ? AND person = ? ORDER BY asked DESC LIMIT ?)", (*who, *who, MOST_POINTERS))
             _let_go(db)
@@ -94,11 +93,11 @@ class Store:
                     continue
                 why_not = self._why_not(db, who, disk_is_low)
                 if why_not:
-                    db.execute("UPDATE pointers SET why_not = ? WHERE curio = ? AND person = ? AND dataflow = ? AND node = ? AND id = ?", (why_not, *node, line["id"]))
+                    left_out[line["id"]] = why_not
                 else:
                     _put_on_hold(db, line, made["runs"][line["id"]], who, now)
                     new.add(line["id"])
-        return new
+        return new, left_out
 
     def _why_not(self, db, who, disk_is_low):
         """Why a run that is new is not taken, or None."""
@@ -122,11 +121,6 @@ class Store:
                 if row["id"] in runs:
                     runs[row["id"]]["small"].append({"name": row["name"], "sha256": row["sha256"], "size": row["size"]})
         return runs
-
-    def why_not(self, run):
-        """Why the run was not taken when it was asked for last, or None."""
-        found = self.rows("SELECT why_not FROM pointers WHERE id = ? ORDER BY asked DESC LIMIT 1", (run,))
-        return found[0]["why_not"] if found else None
 
     def file(self, digest):
         """A small file that has this digest: the id of its run, its name and its size, or None."""
