@@ -593,6 +593,27 @@ def test_a_name_that_holds_a_saved_key_is_told_without_it(app, user_and_token, t
     assert said["status"] == document_validation.STATUS_INVALID and value not in said["detail"], said
 
 
+def test_a_map_with_nothing_on_a_circle_that_may_stay_empty_hands_its_tables_on(app, tmp_curio, stored, monkeypatch):
+    """The layers it asks of that circle (the roster's ``mayStayEmpty``) are no
+    mistake in its document, which says what the next map is fed."""
+    from utk_curio.backend.app.packages import service
+
+    rows = service.available_templates
+    monkeypatch.setattr(service, "available_templates", lambda *who, **how: [
+        {**row, "mayStayEmpty": [1]} if row["id"] == AUTK else row for row in rows(*who, **how)])
+    spec, made = _flow_of([{"tables": [{"name": "pieces"}]}])
+    flow = spec["dataflow"]
+    [load] = [node["id"] for node in flow["nodes"] if node["id"] != "map"]
+    flow["nodes"].append({"id": "marks", "type": AUTK, "goal": "", "content": _map("pieces", "[!! input_1:*roads !!]")})
+    flow["edges"] = [
+        {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": "out", "targetHandle": "in"}
+        for source, target in ((load, "marks"), ("marks", "map"))]
+
+    arriving = _arriving(app, spec, made=made)
+
+    assert arriving is not None and arriving.tables == [(None, "pieces")]
+
+
 def test_tables_known_by_the_documents_are_not_asked_of_node(app, tmp_curio, stored, monkeypatch):
     """A guard: below loads alone, their documents say every table."""
     monkeypatch.setattr(autk_data_compiler, "tables_fed", lambda *_fed: pytest.fail("Node was asked"))

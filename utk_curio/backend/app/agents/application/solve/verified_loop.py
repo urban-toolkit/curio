@@ -345,6 +345,7 @@ class VerifiedRounds:
                 "contentKind": row.get("contentKind") or "none",
                 **({"grammar": row["grammar"]} if row.get("grammar") else {}),
                 **({"runs": row["runs"]} if row.get("runs") else {}),
+                **({"mayStayEmpty": row["mayStayEmpty"]} if row.get("mayStayEmpty") else {}),
             } for tid, row in available.items()}
             if available else None
         )
