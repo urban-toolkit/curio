@@ -101,6 +101,11 @@ class TestTheDataflowBuilderIsToldWhatToWrite:
         assert "never synthetic" in told and "however few their rows" in told, told
         assert not sg.synthetic_requested([FACTS])
 
+    @pytest.mark.parametrize("told", ["never synthetic", "real data, not synthetic", "no synthetic rows"])
+    def test_a_goal_that_repeats_it_of_its_facts_asks_for_none(self, told):
+        """A guard: a planner may write of real rows what it is told of them."""
+        assert not sg.synthetic_requested([f"{FACTS}: {told}"])
+
     def test_the_tools_that_take_a_nodes_goal_say_so_too(self):
         from utk_curio.backend.app.agents.application import tools
 
