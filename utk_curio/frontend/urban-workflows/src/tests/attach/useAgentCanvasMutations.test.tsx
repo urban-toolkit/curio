@@ -252,7 +252,8 @@ describe("a landed change: the doc brings it to a canvas it binds; a canvas no d
       notifyAgentChangesLanded(values, true);
     });
     expect(mockRequestAutoRun).toHaveBeenCalledTimes(1);
-    expect(mockRequestAutoRun).toHaveBeenCalledWith(["chart"]);
+    // By an agent, whose run sends nothing to a server of runs.
+    expect(mockRequestAutoRun).toHaveBeenCalledWith(["chart"], { byAgent: true });
     // The values came through the doc: nothing is written again here.
     expect(mockApplyNodeSettings).not.toHaveBeenCalled();
   });

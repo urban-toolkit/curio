@@ -63,6 +63,8 @@ interface FollowedRun {
     targets: readonly string[] | null;
     /** Its played node computes again though nothing changed (Shift+click). */
     fresh: boolean;
+    /** False for a run that has no server take new runs (useAutoRun). */
+    send: boolean;
     /**
      * Each node's run key when the server had this tab's last change and the
      * run started, or, for a run this tab did not start, when it began to
@@ -84,7 +86,7 @@ interface FollowedRun {
 
 type PlayNodes = (
     nodeIds: string[],
-    hooks?: Pick<RunAllState, "onNodeDone" | "onFinish">,
+    hooks?: Pick<RunAllState, "onNodeDone" | "onFinish" | "send">,
     fresh?: readonly string[],
 ) => boolean;
 
@@ -243,9 +245,11 @@ export function useServerRun({
 
     const attach = (
         record: Run,
-        { startedHere, played = null, fresh = false, runKeys = runKeysOf(reactFlow.getNodes()), codes = null }: {
-            startedHere: boolean; played?: FollowedRun["played"]; fresh?: boolean; runKeys?: FollowedRun["runKeys"];
-            codes?: FollowedRun["codes"];
+        {
+            startedHere, played = null, fresh = false, send = true, runKeys = runKeysOf(reactFlow.getNodes()), codes = null,
+        }: {
+            startedHere: boolean; played?: FollowedRun["played"]; fresh?: boolean; send?: boolean;
+            runKeys?: FollowedRun["runKeys"]; codes?: FollowedRun["codes"];
         },
     ) => {
         const run: FollowedRun = {
@@ -259,6 +263,7 @@ export function useServerRun({
             played,
             targets: record.targetNodeIds?.length ? record.targetNodeIds : null,
             fresh,
+            send,
             runKeys,
             edges: reactFlow.getEdges(),
             codes,
@@ -278,6 +283,7 @@ export function useServerRun({
         played: FollowedRun["played"] = null,
         targets: FollowedRun["targets"] = null,
         fresh = false,
+        send = true,
     ): boolean => {
         const walk = browserWalk(steps, reactFlow.getEdges(), played?.nodeId ?? targets, undrawnMaps(reactFlow.getNodes()));
         if (!walk.length) return false;
@@ -296,6 +302,7 @@ export function useServerRun({
                     ? { status: "error", message: outcome.skipReason ?? outcome.message ?? String(shown ?? "") }
                     : { status: "ok" });
             },
+            ...(send ? {} : { send }),
         }, fresh && played ? [played.nodeId] : []);
     };
 
@@ -337,7 +344,9 @@ export function useServerRun({
         followedRef.current = null;
         // In the same tick the flag goes down, so the Run All button never reads
         // "Run all nodes" between the server's part and the browser's.
-        const browserPart = run.startedHere && finishInBrowser(run.runId, run.steps, run.played, run.targets, run.fresh);
+        const browserPart = run.startedHere && finishInBrowser(
+            run.runId, run.steps, run.played, run.targets, run.fresh, run.send,
+        );
         if (!run.startedHere && status === "needs_canvas") offerFinish(run.runId);
         setServerRunActive(false);
         if (!browserPart) void flushInstallSyncRef.current();
@@ -363,9 +372,13 @@ export function useServerRun({
      * Run the whole dataflow, or *target* and the ancestors it needs: one node
      * (a play), or several (an automatic run, #845), once the server has this
      * tab's last change. With *fresh*, a play's node computes again though
-     * nothing changed.
+     * nothing changed. With *send* false, no server takes new runs for it, in
+     * the run's part in the browser either.
      */
-    const startRun = async (target?: string | readonly string[], { fresh = false }: { fresh?: boolean } = {}) => {
+    const startRun = async (
+        target?: string | readonly string[],
+        { fresh = false, send = true }: { fresh?: boolean; send?: boolean } = {},
+    ) => {
         const targetNodeId = typeof target === "string" ? target : undefined;
         const targets = typeof target === "string" || !target?.length ? undefined : [...target];
         if (followedRef.current || startingRef.current || runAllStateRef.current != null) {
@@ -426,6 +439,7 @@ export function useServerRun({
                 ...(targetNodeId ? { target: targetNodeId, reuse } : {}),
                 ...(targets ? { targets, reuse } : {}),
                 ...(fresh ? { fresh } : {}),
+                ...(send ? {} : { send: false as const }),
             }, async (endingId) => {
                 // Refused naming the run this tab just saw end: the server is
                 // still writing its end. Start again once it has.
@@ -470,6 +484,7 @@ export function useServerRun({
             startedHere: true,
             played: targetNodeId ? { nodeId: targetNodeId, before: shownBefore } : null,
             fresh,
+            send,
             runKeys,
             codes,
         });

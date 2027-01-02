@@ -37,7 +37,8 @@ function harness(initial: Partial<Props> = {}) {
   const hook = renderHook((props: Props) => useAutoRun({ ...props, reactFlow, start }), {
     initialProps: { enabled: true, runActive: false, ...initial },
   });
-  const change = (ids: string[]) => act(() => hook.result.current.requestAutoRun(ids));
+  const change = (ids: string[], options?: { byAgent?: boolean }) =>
+    act(() => hook.result.current.requestAutoRun(ids, options));
   const wait = (ms: number) => act(() => { jest.advanceTimersByTime(ms); });
   const deleteNode = (id: string) => { nodes = nodes.filter((n) => n.id !== id); };
   return { hook, start, change, wait, deleteNode };
@@ -118,6 +119,34 @@ describe("auto-run", () => {
     hook.rerender({ enabled: true, runActive: false });
     wait(5000);
     expect(start).not.toHaveBeenCalled();
+  });
+
+  test("a run that an agent's change is among sends no runs to a server, whatever a person changes beside it", () => {
+    const { start, change, wait } = harness();
+    change(["apart"], { byAgent: true });
+    wait(100);
+    change(["w"]);
+    wait(AUTO_RUN_SETTLE_MS);
+    expect(start.mock.calls).toEqual([[["w", "below", "further", "apart"], { send: false }]]);
+
+    // The next one, of a person's change alone, may.
+    change(["apart"]);
+    wait(AUTO_RUN_SETTLE_MS);
+    expect(start.mock.calls.slice(1)).toEqual([[["apart"]]]);
+  });
+
+  test("so does one that waited for a run to end, and not one after Stop dropped it", () => {
+    const { hook, start, change, wait } = harness({ runActive: true });
+    change(["w"], { byAgent: true });
+    wait(AUTO_RUN_SETTLE_MS + 100);
+    hook.rerender({ enabled: true, runActive: false });
+    expect(start.mock.calls).toEqual([[["w", "below", "further"], { send: false }]]);
+
+    change(["w"], { byAgent: true });
+    act(() => hook.result.current.dropWaiting());
+    change(["apart"]);
+    wait(AUTO_RUN_SETTLE_MS);
+    expect(start.mock.calls.slice(1)).toEqual([[["apart"]]]);
   });
 
   test("a node deleted before the run is left out (#845)", () => {

@@ -193,7 +193,8 @@ function writeOwnWidgets(nodeId: string, values: Record<string, unknown>): Recor
  * rest into the node's data through *canvas*'s `updateDataNode`. A widget's
  * new value made there still does what the Widgets tab's does: the node is
  * out of date, the dataflow Unsaved, and an automatic run takes the node,
- * unless its widgets change no output (`widgetsChangeOutput`).
+ * unless its widgets change no output (`widgetsChangeOutput`). The change is an
+ * agent's, so that run has no server take new runs (`useAutoRun`).
  */
 export function writeNodeSettings(canvas: NodeSettingsCanvas, nodeId: string, settings: NodeSettings): void {
   const rest: NodeSettings = {};

@@ -660,6 +660,19 @@ describe("a run started on the canvas", () => {
     expect(deps.playNodes).toHaveBeenCalledWith(["map"], expect.anything(), fresh ? ["map"] : []);
   });
 
+  it.each([[false], [true]])("a run that sends no runs to a server says so, in its part in the browser too (send %s)", async (send) => {
+    const live = stream();
+    api.start.mockResolvedValue(run("r1", [step("map", { role: "browser" })], { trigger: "auto", targetNodeIds: ["map"] }));
+    const { hook, deps } = harness([{ id: "map" }]);
+
+    await act(async () => { await hook.result.current.startRun(["map"], { send }); });
+    live.emit({ kind: "step_finished", nodeId: "map", status: "browser" });
+
+    expect(api.start).toHaveBeenCalledWith("p1", { targets: ["map"], reuse: {}, ...(send ? {} : { send: false }) });
+    const [[played, hooks]] = deps.playNodes.mock.calls;
+    expect([played, hooks.send]).toEqual([["map"], send ? undefined : false]);
+  });
+
   it("a played browser node gets its earlier output back only while it still reads running", async () => {
     // An Autark node reports done in the tick it shows its result, before
     // `data.output` follows, so the node itself decides (UniversalNode).

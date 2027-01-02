@@ -487,9 +487,9 @@ const FlowProvider = ({
         enabled: dashboardOn || (runsOnServer && !!workflowOps.autoRun),
         runActive: isRunActive || serverRun.serverRunActive || dashboardRun.active,
         reactFlow,
-        start: (targets) => {
+        start: (targets, ...options) => {
             if (dashboardOn) void dashboardRun.start();
-            else void serverRun.startRun(targets);
+            else void serverRun.startRun(targets, ...options);
         },
     });
     // The Map Editor node's Commit edits: the nodes it names and every node
@@ -509,7 +509,7 @@ const FlowProvider = ({
         updateDataNode: workflowOps.updateDataNode,
         markNodeStale: workflowOps.markNodeStale,
         markDirty: workflowOps.markDirty,
-        requestAutoRun: autoRunner.requestAutoRun,
+        requestAutoRun: (nodeIds) => autoRunner.requestAutoRun(nodeIds, { byAgent: true }),
     }, nodeId, settings);
     // Stop ends whichever run is going, on the server or in the browser, and
     // the automatic run waiting for it.

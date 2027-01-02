@@ -450,6 +450,7 @@ def start_run(
     trigger: Optional[str] = None,
     rerun_of: Optional[str] = None,
     may_send: bool = False,
+    send: bool = True,
 ) -> DataflowRun:
     """Run *project_id*'s dataflow as its doc holds it, one node of it, or
     several nodes (*target_node_ids*: an automatic run, #845), on a thread of
@@ -458,9 +459,11 @@ def start_run(
     nothing changed of uses its kept
     result; with *fresh*, those the run is asked for compute it again, every
     node when it names none. With *may_send*, as a person's own start says, its
-    steps may have a server take new runs (``node_exec.sends_runs``). Refused for a guest, for anyone else, while
-    *user* runs the dataflow already, and past *user*'s cap, and first of all
-    in a process that does not own the dataflow
+    steps may have a server take new runs (``node_exec.sends_runs``), unless the
+    page takes that away from a run that it starts by itself (*send* false).
+    Refused for a guest, for anyone else, while *user* runs the dataflow
+    already, and past *user*'s cap, and first of all in a process that does not
+    own the dataflow
     (``collaboration/owner_guard.py``): nothing of the run is kept there."""
     from flask import current_app
 
@@ -527,6 +530,7 @@ def start_run(
     events = _run_thread(
         app, run_id, user.id, token, project_id, plan, spec, ukey,
         records_outputs=role == access.OWNER, started_by=run_starter.of(user), fresh=fresh, may_send=may_send,
+        send=send,
     )
     # Made before the run's job starts, so a Stop right after the start finds
     # it: the run's thread takes this flag, and drops it as it ends.
@@ -564,7 +568,7 @@ def _token_taken_out(token: Optional[str]) -> Optional[dict]:
 
 def _run_thread(
     app, run_id, user_id, token, project_id, plan, spec, user_key=None, *, records_outputs=True,
-    started_by=None, fresh=False, may_send=False,
+    started_by=None, fresh=False, may_send=False, send=True,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine, record each event, pass it on.
     Each step runs as *user_id*, with *token*, and is started by *started_by*,
@@ -572,7 +576,7 @@ def _run_thread(
     *user_key* is the store key of the dataflow's owner, whose packages say
     what each node's template declares. With *records_outputs*, the owner's run, an output is recorded
     in the dataflow as ``save_policy`` says; an invited editor's run records
-    none, as their Play does not. *fresh* and *may_send* are
+    none, as their Play does not. *fresh*, *may_send* and *send* are
     :func:`start_run`'s.
 
     The run counts once in the monitor's Usage tab (``monitor/usage.py``'s
@@ -668,6 +672,7 @@ def _run_thread(
             started_by=started_by,
             # A node no installed package provides runs nothing, so sends nothing.
             may_send=may_send and step.role != "missing",
+            send=send,
             cancelled=cancelled,
         )
 

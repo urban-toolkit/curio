@@ -254,6 +254,22 @@ describe("a signed-in owner's dataflow", () => {
     expect(mockStartRun).toHaveBeenCalledWith(['counter']);
   });
 
+  it("an agent's settings change runs its nodes through the same start, which sends no runs to a server", async () => {
+    await renderFlow(userContext(SIGNED_IN, true));
+
+    await act(async () => {
+      api.requestAutoRun(['counter'], { byAgent: true });
+    });
+    await settle();
+    await act(async () => {
+      // As a change that no doc brings is applied, on a node that has no setter of its own here.
+      api.applyNodeSettings('counter', { widgets: { factor: 7 } } as any);
+    });
+    await settle();
+
+    expect(mockStartRun.mock.calls).toEqual([[['counter'], { send: false }], [['counter'], { send: false }]]);
+  });
+
   it('a brush that rewrites a selection tag marks its node stale and runs nothing (#845)', async () => {
     await renderFlow(userContext(SIGNED_IN, true));
 

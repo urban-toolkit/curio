@@ -270,7 +270,7 @@ function NodeEditor({
     writeValuesRef.current = (values) => {
         if (!widgets.some((widget) => Object.prototype.hasOwnProperty.call(values, widget.name))) return;
         updateWidgets(withWidgetValues(widgets, values));
-        requestAutoRun?.([data.nodeId]);
+        requestAutoRun?.([data.nodeId], { byAgent: true });
     };
     useEffect(() => {
         if (!widgetsTab) return undefined;

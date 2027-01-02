@@ -95,7 +95,8 @@ test("an agent's value lands in the node as one set in its Widgets tab: out of d
   expect(byName.threshold.value).toBeUndefined();
   expect(mockMarkNodeStale).toHaveBeenCalledWith('chart');
   expect(mockMarkDirty).toHaveBeenCalled();
-  expect(mockRequestAutoRun).toHaveBeenCalledWith(['chart']);
+  // As an agent's change, whose run sends nothing to a server of runs.
+  expect(mockRequestAutoRun).toHaveBeenCalledWith(['chart'], { byAgent: true });
 });
 
 test('a node without a Widgets tab registers no setter, so its values go into its data', () => {

@@ -279,10 +279,10 @@ export function useAgentCanvasMutations(): void {
   // history (`applyNodeContent` files only that when bound), the view, and,
   // in the tab that asked for it or clicked its Undo (`byThisTab`), the
   // automatic run new widget values ask for, as a value set in this tab asks
-  // for it, the record of the outputs the dashboard's tiles read, after a
-  // change of its pins, and the tags of a view an agent selected in. The doc
-  // leaves the node out of date in every tab; only the asking tab runs it,
-  // once.
+  // for it but as an agent's (`byAgent`), the record of the outputs the
+  // dashboard's tiles read, after a change of its pins, and the tags of a view
+  // an agent selected in. The doc leaves the node out of date in every tab;
+  // only the asking tab runs it, once.
   const landedThroughTheDoc = (mutation: AgentCanvasMutation) => {
     if (mutation.kind === "node-selection-applied") {
       tagsOfAgentSelection(mutation);
@@ -291,7 +291,9 @@ export function useAgentCanvasMutations(): void {
       else applyNodeContent(mutation.nodeId, mutation.content);
     } else if (mutation.kind === "node-settings-applied" && mutation.byThisTab) {
       const node = getNodes().find((n) => n.id === mutation.nodeId);
-      if (node && settingsChangeOutput(node.data?.nodeType, mutation.settings)) requestAutoRun([mutation.nodeId]);
+      if (node && settingsChangeOutput(node.data?.nodeType, mutation.settings)) {
+        requestAutoRun([mutation.nodeId], { byAgent: true });
+      }
     } else if (mutation.kind === "graph-created" && !processedRef.current.has(mutation.planId)) {
       processedRef.current.add(mutation.planId);
       window.setTimeout(() => fitViewWithMenuOffset(reactFlow, { duration: 400 }), 50);

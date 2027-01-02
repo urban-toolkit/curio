@@ -41,6 +41,10 @@ def _paging():
 @runs_bp.route("/api/projects/<project_id>/runs", methods=["POST"])
 @require_auth
 def start_run(project_id: str):
+    """Start a run. ``"send": false`` is a run that has no server take new runs,
+    as the page says of one that it starts by itself after an agent's change."""
+    from utk_curio.backend.app.execution.node_exec import keeps_sending
+
     body = request.get_json(silent=True) or {}
     target = body.get("target")
     targets = body.get("targets")
@@ -60,7 +64,7 @@ def start_run(project_id: str):
         run = service.start_run(
             g.user, get_current_token(), project_id,
             target_node_id=target or None, target_node_ids=targets, reuse=reuse,
-            fresh=body.get("fresh") is True, may_send=True,
+            fresh=body.get("fresh") is True, may_send=True, send=keeps_sending(body),
         )
     except RunError as exc:
         return _error(exc)

@@ -40,10 +40,22 @@ export function markReusable(nodeIds: Iterable<string>): void {
     for (const nodeId of nodeIds) reusable.add(nodeId);
 }
 
-/** The node's part in the run is over, or with no node the run is: its next requests run. */
+// Those of them for which no server takes new runs, in a run that the page
+// started by itself after an agent's change (useAutoRun). Their requests say
+// `send: false`, which takes away what a person's play may do and gives nothing.
+const sendless = new Set<string>();
+
+/** Have no server take new runs for the nodes *nodeIds*, which the run going on starts now. */
+export function markSendless(nodeIds: Iterable<string>): void {
+    for (const nodeId of nodeIds) sendless.add(nodeId);
+}
+
+/** The node's part in the run is over, or with no node the run is: its next requests run, as a person's. */
 export function unmarkReusable(nodeId?: string): void {
-    if (nodeId === undefined) reusable.clear();
-    else reusable.delete(nodeId);
+    for (const marks of [reusable, sendless]) {
+        if (nodeId === undefined) marks.clear();
+        else marks.delete(nodeId);
+    }
 }
 
 /** A run of this tab as it was asked for, and the output it gave. What a
@@ -247,7 +259,9 @@ export function runNodeOnBackend(
         stopAsking();
     };
     countOpenRun(nodeId, 1);
-    const sent = reusable.has(nodeId) ? { ...body, reuseKept: true } : body;
+    const sent = {
+        ...body, ...(reusable.has(nodeId) ? { reuseKept: true } : {}), ...(sendless.has(nodeId) ? { send: false } : {}),
+    };
     fetch(url, {
         method: "POST",
         body: JSON.stringify(progressId ? { ...sent, progressId } : sent),

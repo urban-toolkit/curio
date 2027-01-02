@@ -236,8 +236,9 @@ export interface FlowContextProps {
     /** Auto-run is offered: Run All runs on the server here (#845). */
     autoRunAvailable: boolean;
     /** A widget value changed what *nodeIds* compute: with auto-run on, they and the nodes
-     * below them run once the changes settle (#845). */
-    requestAutoRun: (nodeIds: readonly string[]) => void;
+     * below them run once the changes settle (#845). *byAgent*: an agent's change set it, or its
+     * Undo, and the run has no server take new runs. */
+    requestAutoRun: (nodeIds: readonly string[], options?: { byAgent?: boolean }) => void;
     /** Run *nodeIds* and every node below them now, the nodes an automatic run takes
      * (`autoRunTargets`), whether auto-run is on or not: the Map Editor node's Commit edits. */
     runDownstream?: (nodeIds: readonly string[]) => void;

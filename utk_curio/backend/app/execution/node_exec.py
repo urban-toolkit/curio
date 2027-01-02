@@ -119,6 +119,10 @@ class NodeRun:
     # the server. Set by the place that makes the run, never read from a
     # request's body, and off for whatever an agent or a dashboard's viewer runs.
     may_send: bool = field(default=False, repr=False, compare=False)
+    # Whether the page that asked for the run keeps that right for it (``send``
+    # in its request, :func:`keeps_sending`). One that the page starts by itself
+    # after an agent's change says it does not. It never gives the right.
+    send: bool = field(default=True, repr=False, compare=False)
     # The step a browser ran, an Autark node's on its GPU, when this run stores
     # what it made (``resultOf``). The run reads no input of its own: whose the
     # result is comes from that step's input, and what made it from that step
@@ -159,6 +163,7 @@ class NodeRun:
             started_by=started_by,
             ran_here=parse_ran_here(body.get('ranHere')),
             loads=loads if isinstance(loads, str) else None,
+            send=keeps_sending(body),
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -168,6 +173,13 @@ class NodeRun:
             run, code=step['code'], node_type=step.get('nodeType') or run.node_type,
             input=step.get('input'), input_slots=parse_input_slots(step.get('inputSlots')),
         ))
+
+
+def keeps_sending(body: dict) -> bool:
+    """Whether the request *body* of a run leaves it the right to have a server
+    take new runs: with no ``send``, or with true. Anything else takes the right
+    away, and nothing that a request says gives it (:func:`sends_runs`)."""
+    return body.get("send", True) is True
 
 
 def parse_input_slots(raw) -> tuple[int, ...] | None:
@@ -1603,11 +1615,13 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
 
 
 #: What is said of each run that a server does not have, to who does not send it:
-#: on a canvas that is not saved, to a guest or a dashboard's visitor, and to
-#: somebody with an account who only watches the dataflow.
+#: on a canvas that is not saved, to a guest or a dashboard's visitor, to
+#: somebody with an account who only watches the dataflow, and to who could send
+#: it, in a run that the page started by itself after an agent's change.
 SAVE_FIRST = "Save the dataflow first. Curio sends the runs of a saved dataflow."
 SIGN_IN = "To send runs, sign in with an account of your own."
 WATCHES = "Only the owner and the editors of this dataflow send its runs."
+AGENTS_CHANGE = "An agent's change sends no runs. Press Run All to send them."
 
 
 def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
@@ -1616,7 +1630,8 @@ def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
     that nobody started by hand.
 
     It takes them from the owner of a saved dataflow and the editors she invited,
-    in a run that may (``NodeRun.may_send``). Not from a guest on a Curio with
+    in a run that may (``NodeRun.may_send``) and whose page does not say
+    otherwise (``NodeRun.send``). Not from a guest on a Curio with
     accounts, asked first since each is the owner of their own copy
     (``access.agents_role``) and every visitor is that guest, nor from Curio's
     own account, which runs the dataflows it ships."""
@@ -1630,7 +1645,7 @@ def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
         return False, SAVE_FIRST
     if _reader_on(user, run.dataflow_id, keeps=True) is None:
         return False, WATCHES
-    return True, None
+    return (True, None) if run.send else (False, AGENTS_CHANGE)
 
 
 def bring_its_runs(

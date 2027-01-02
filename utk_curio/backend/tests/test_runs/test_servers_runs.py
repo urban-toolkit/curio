@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.app.execution import run_servers, server_runs_store
-from utk_curio.backend.app.execution.node_exec import SAVE_FIRST, SIGN_IN, WATCHES
+from utk_curio.backend.app.execution.node_exec import AGENTS_CHANGE, SAVE_FIRST, SIGN_IN, WATCHES
 from utk_curio.backend.tests._support.curio_account import signed_in_as_curio
 from utk_curio.backend.tests._support.run_server import RunServer, asked_by_this_curio, silent
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
@@ -388,10 +388,11 @@ def test_on_a_canvas_that_is_not_saved_the_node_says_to_save_it_and_sends_nothin
 
 def test_the_words_for_who_sends_no_runs():
     """As the owner agreed to them."""
-    assert (SAVE_FIRST, SIGN_IN, WATCHES) == (
+    assert (SAVE_FIRST, SIGN_IN, WATCHES, AGENTS_CHANGE) == (
         "Save the dataflow first. Curio sends the runs of a saved dataflow.",
         "To send runs, sign in with an account of your own.",
         "Only the owner and the editors of this dataflow send its runs.",
+        "An agent's change sends no runs. Press Run All to send them.",
     )
 
 
@@ -458,6 +459,24 @@ def _who_says_otherwise(client, people, _guest, _monkeypatch):
     asker = {"name": "alice", "dataflow": "0" * 16, "node": "0" * 16}
     _plays(client, people.tokens["bob"], setup, dataflowId=project_id, asker=asker, its_runs={"handed": {}},
            itsRuns={}, server_runs={}, serverRuns={}, **says)
+
+
+def _a_page_after_an_agents_change(client, people, _guest, _monkeypatch):
+    """The run that the owner's page starts by itself once an agent changed a
+    widget, on the server and, for a node that waits for the browser, as a play."""
+    alice = people.tokens["alice"]
+    project_id = _create(client, alice, *_chain())
+    made = _outputs(_run(client, alice, project_id, targets=["setup", "loads", "count"], send=False))
+    assert _loaded(client, alice, project_id, made) == _told("unknown", None, says=AGENTS_CHANGE)
+    told = _seen_by_a_play(_plays(client, alice, made["setup"], dataflowId=project_id, send=False))
+    assert told == _told("unknown", None, says=AGENTS_CHANGE)
+
+
+def _who_has_the_link_after_an_agents_change(client, people, _guest, _monkeypatch):
+    """Is still told who sends, since Run All would send nothing for them."""
+    project_id, setup = _alices_setup(client, people)
+    told = _seen_by_a_play(_plays(client, people.tokens["bob"], setup, dataflowId=project_id, send=False))
+    assert told == _told("unknown", None, says=WATCHES)
 
 
 def _a_dashboards_visitor(client, people, _guest, _monkeypatch, *, token=None, says=SIGN_IN):
@@ -566,7 +585,8 @@ def _a_run_on_the_server_that_nobody_started(client, people, _guest, _monkeypatc
 
 
 SEND_NOTHING = [
-    _who_has_the_link, _who_says_otherwise, _a_dashboards_visitor, _the_owner_as_her_dashboards_visitor,
+    _who_has_the_link, _who_says_otherwise, _a_page_after_an_agents_change, _who_has_the_link_after_an_agents_change,
+    _a_dashboards_visitor, _the_owner_as_her_dashboards_visitor,
     _a_visitor_where_nobody_signs_in, _curios_own_account, _a_hosted_guest, _a_hosted_guest_on_a_canvas_of_their_own,
     _an_agents_check, _an_agents_try, _an_agents_try_of_a_dashboard, _a_run_on_the_server_that_nobody_started,
 ]
@@ -578,6 +598,28 @@ def test_nobody_else_sends_a_run(client, people, guest, computed, server, monkey
 
     assert server.asked, "the node never asked the server"
     assert _who_sent(server) == [] and server.has(DOCUMENT) == NOBODYS
+
+
+@pytest.mark.parametrize("send", [False, None, 0, "false", "no", []], ids=repr)
+def test_whatever_a_request_says_of_sending_but_true_takes_the_right_away(client, people, computed, server, send):  # noqa: F811
+    from utk_curio.backend.app.execution.node_exec import keeps_sending
+
+    alice = people.tokens["alice"]
+    _run(client, alice, _create(client, alice, *_chain()), send=send)
+    assert _who_sent(server) == [] and server.asked
+
+    assert not keeps_sending({"send": send}) and keeps_sending({"send": True}) and keeps_sending({})
+
+
+def test_a_run_all_sends_what_an_agents_change_did_not(client, people, computed, server):  # noqa: F811
+    alice = people.tokens["alice"]
+    project_id = _create(client, alice, *_chain())
+    _run(client, alice, project_id, send=False)
+    assert _who_sent(server) == []
+
+    now = _outputs(_run(client, alice, project_id))
+
+    assert _who_sent(server) == ["alice"] and _loaded(client, alice, project_id, now) == _told("on hold", new=True)
 
 
 def test_only_the_routes_by_which_a_person_starts_a_run_let_it_send():

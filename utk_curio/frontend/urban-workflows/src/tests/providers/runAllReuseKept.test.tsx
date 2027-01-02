@@ -12,7 +12,7 @@
  * (`runNodeOnBackend`), reading the body the backend is sent.
  */
 import React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, renderHook, act } from '@testing-library/react';
 import { ReactFlow, ReactFlowProvider } from 'reactflow';
 
 class ResizeObserverStub {
@@ -77,6 +77,7 @@ jest.mock('vega', () => ({}), { virtual: true });
 jest.mock('vega-lite', () => ({}), { virtual: true });
 
 import FlowProvider, { useFlowContext } from '../../providers/FlowProvider';
+import { useRunAll } from '../../providers/flow/useRunAll';
 import { runNodeOnBackend } from '../../utils/nodeRunRequest';
 
 type FlowApi = ReturnType<typeof useFlowContext>;
@@ -236,5 +237,31 @@ describe("a run's requests may reuse what was kept, but the node a Shift+click a
     await flush();
 
     expect(await requestOf('A')).not.toHaveProperty('reuseKept');
+  });
+});
+
+describe("the browser's part of a run that has no server take new runs", () => {
+  /** The runner of Run All over A -> B, as a run on the server hands it the nodes that only a browser runs. */
+  const runner = () => renderHook(() => useRunAll({
+    runAllStateRef: React.useRef<any>(null), setIsRunActive: jest.fn(), flushInstallSyncRef: { current: jest.fn() },
+    showToast: jest.fn(), markNodeErroredRef: { current: jest.fn() }, setNodes: jest.fn(),
+    emittedForInputRef: { current: new Map() },
+    reactFlow: {
+      getNodes: () => [makeNode('A'), makeNode('B')], getNode: makeNode,
+      getEdges: () => [{ id: 'A->B', source: 'A', target: 'B', sourceHandle: 'out', targetHandle: 'in' }],
+    } as any,
+  }));
+
+  test.each([[{ send: false }, { send: false }], [{}, {}]])("each node's request says so, and no later one (%j)", async (hooks, says) => {
+    const { result } = runner();
+    await act(async () => { result.current.playNodes(['A', 'B'], hooks); });
+    for (const id of ['A', 'B']) {
+      const { reuseKept, send } = await requestOf(id);
+      expect({ reuseKept, send }).toEqual({ reuseKept: true, ...says });
+      await act(async () => { result.current.signalNodeExecDone(id); });
+    }
+
+    // A person's play of the node afterwards.
+    expect(await requestOf('A')).not.toHaveProperty('send');
   });
 });

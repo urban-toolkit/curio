@@ -6,7 +6,7 @@ import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { packageNeededAboveMessage, upstreamErroredMessage } from "../../utils/nodeEmptyState";
-import { markReusable, nodeRunIsOpen, unmarkReusable } from "../../utils/nodeRunRequest";
+import { markReusable, markSendless, nodeRunIsOpen, unmarkReusable } from "../../utils/nodeRunRequest";
 import type { NodeExecOutcome } from "./flowTypes";
 import { computeTopologicalLevels, directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
 
@@ -33,6 +33,11 @@ export interface RunAllState {
      * step does.
      */
     fresh: Set<string>;
+    /**
+     * False for the browser's part of a run that has no server take new runs
+     * (useAutoRun): its nodes' requests say so.
+     */
+    send?: boolean;
     /**
      * Told how each node ended: run, failed (with the node's own *message*
      * when it gave one), or not run because of the node above it.
@@ -186,6 +191,7 @@ export function useRunAll({
         // Each node's request may reuse what was kept, but a node the run was
         // asked to compute again.
         markReusable(toRun.filter(id => !state.fresh.has(id)));
+        if (state.send === false) markSendless(toRun);
         for (const [id, { reason, needsPackage }] of skipped) {
             if (!needsPackage) {
                 state.skipped.add(id);
@@ -316,7 +322,7 @@ export function useRunAll({
      */
     function playNodes(
         nodeIds: string[],
-        hooks: Pick<RunAllState, "onNodeDone" | "onFinish"> = {},
+        hooks: Pick<RunAllState, "onNodeDone" | "onFinish" | "send"> = {},
         fresh: readonly string[] = [],
     ): boolean {
         if (runAllStateRef.current != null) {
