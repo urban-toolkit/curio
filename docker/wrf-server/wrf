@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""The runs of this machine's WRF server, for the person whose machine it is.
+
+    wrf                            what waits, what goes and what is done
+    wrf start 12 13                starts runs, in this order
+    wrf stop 12                    stops a run. Its finished hours stay
+    wrf show 12                    what a run is, and what it needs on disk
+    wrf log 12                     the last lines of its log
+    wrf drop 12                    takes a run on hold away
+    wrf drop --of ana              takes away all that one person has on hold
+    wrf key curio.your-uni.edu     prints the section for that Curio's servers' file, with its key and the certificate
+
+Curio can only ask. This command alone starts a run: it releases the run's job in the queue.
+"""
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+PLACE = Path(os.environ.get("WRF_PLACE") or Path.home() / "wrf")
+SERVICE, QUEUE = "wrf-service", "wrf-queue"
+
+
+def plain(text):
+    """What a container says, without the control characters that a terminal obeys."""
+    return "".join(letter if letter.isprintable() or letter == "\n" else " " for letter in str(text))
+
+
+def inside(container, *words, options=()):
+    return subprocess.run(["docker", "exec", *options, container, *words], capture_output=True, text=True, errors="replace")
+
+
+def ask(**request):
+    """One request of the server, on its own socket inside its container."""
+    done = inside(SERVICE, "python3", "/app/server.py", "tell", json.dumps(request))
+    try:
+        said = json.loads(done.stdout)
+        if done.returncode or not isinstance(said, dict):
+            raise ValueError
+    except ValueError:
+        sys.exit(f"The server does not answer. {plain(done.stderr).strip()[-300:]}")
+    return said
+
+
+def show(said):
+    """Print an answer. Returns whether it was a refusal."""
+    print(plain(said.get("refused", said.get("text", ""))))
+    return "refused" in said
+
+
+def start(number):
+    """Have the server mark a run as started, then release its job. Returns whether that failed."""
+    said = ask(do="start", number=number)
+    if "refused" in said or "id" not in said:  # one that the model has finished needs no job
+        return show(said)
+    run = str(said.get("id"))
+    if not re.fullmatch(r"[0-9a-f]{16}", run):
+        sys.exit("The server named no run.")
+    me = ("--user", f"{os.getuid()}:{os.getgid()}")
+    jobs = inside(QUEUE, "squeue", "--noheader", "--states=PENDING", f"--name={run}", "--format=%i", options=me)
+    job = re.fullmatch(r"([0-9]{1,9})\n", jobs.stdout)
+    done = inside(QUEUE, "scontrol", "release", job[1], options=me) if job else jobs
+    if not job or done.returncode:
+        print(f"Run {number} is not released. {plain(done.stderr).strip()[-300:]}")
+        return True
+    return show(said)
+
+
+def settings():
+    return dict(line.split("=", 1) for line in (PLACE / "settings").read_text().splitlines() if "=" in line)
+
+
+def key(curio):
+    """Print the section for a Curio's servers' file. Its key is made the first time."""
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?", curio):
+        sys.exit("Name the Curio by its host, such as curio.your-uni.edu.")
+    file = PLACE / "secrets/keys"
+    keys = dict(line.split() for line in file.read_text().splitlines() if line.strip())
+    if curio not in keys:
+        keys[curio] = secrets.token_hex(32)
+        with os.fdopen(os.open(file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
+            out.write(f"{curio} {keys[curio]}\n")
+    certificate = "".join(line for line in (PLACE / "secrets/server.crt").read_text().splitlines() if "-----" not in line)
+    print(f"[{settings()['NAME']}]\nport={settings()['PORT']}\nkey={keys[curio]}\ncertificate={certificate}")
+
+
+def main(words):
+    verb, *others = words or ["list"]
+    if verb == "list" and not others:
+        return show(ask(do="list"))
+    if verb == "key" and len(others) == 1:
+        return key(others[0])
+    if verb == "drop" and len(others) == 2 and others[0] == "--of":
+        return show(ask(do="drop", of=others[1]))
+    if verb not in ("start", "stop", "show", "log", "drop") or not others or not all(re.fullmatch(r"[0-9]{1,9}", one) for one in others):
+        sys.exit(__doc__.strip())
+    if verb == "start" and not (PLACE / "land/ready").exists():
+        sys.exit("The land data is not here yet: get_data.sh brings it.")
+    return any([start(int(one)) if verb == "start" else show(ask(do=verb, number=int(one))) for one in others])
+
+
+if __name__ == "__main__":
+    sys.exit(1 if main(sys.argv[1:]) else 0)

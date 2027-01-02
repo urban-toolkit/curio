@@ -1,0 +1,3 @@
+{
+ "mpirun": ["mpirun", "--mca", "ras", "^slurm", "--mca", "plm", "^slurm", "--bind-to", "none", "--oversubscribe", "-np", "{processes}"]
+}
