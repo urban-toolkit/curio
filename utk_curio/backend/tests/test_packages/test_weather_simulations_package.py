@@ -1701,6 +1701,25 @@ def test_a_run_has_a_raster_for_each_variable_with_a_band_for_each_finished_hour
             assert np.nanmax(np.abs(kept - want)) <= raster.scales[band - 1] * 0.501, name
 
 
+def test_an_hour_that_lacks_a_variable_has_no_value_of_it(answer, wrf_runs):
+    """As one that a server wrote before it gave that variable. And a band is known by its name, wherever in the file it stands."""
+    import rasterio
+
+    folder = answer(_storm(), {"root": {"state": "running", "finished": 2}})
+    first = folder / next(file["name"] for file in _files(folder, "root") if "/d02/" in file["name"])
+    with rasterio.open(first) as whole:
+        bands = [(name, whole.read(index), whole.tags(index)) for index, name in enumerate(whole.descriptions, start=1)][:0:-1]
+        profile = {**whole.profile, "count": len(bands)}
+    with rasterio.open(first, "w", **profile) as file:
+        for index, (name, values, tags) in enumerate(bands, start=1):
+            file.write(values, index)
+            file.set_band_description(index, name)
+            file.update_tags(index, **tags)
+    root = wrf_runs(folder)["fields"][0]
+    assert root["rain"].read(masked=True).mask.all(axis=(1, 2)).tolist() == [True, False]
+    assert set(root) == {"about", "variables", *UNITS} and root["temperature"].read()[:, 0, 0].tolist() == [4000, 4100]
+
+
 def test_all_bands_are_on_the_clock_of_the_documents_dates(answer, wrf_runs):
     """A chart has one clock for all its runs, whatever clock a line is written by."""
     times = lambda run: [run["rain"].tags(band)["time"] for band in run["rain"].indexes]  # noqa: E731
