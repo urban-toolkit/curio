@@ -161,7 +161,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 ### Save as package node
 
 1. Drop a node onto the canvas, either a built-in or one from an installed package, and edit its code as usual.
-2. Open **Node settings** in the node's menu, which the **...** in its header opens. Change the label, ports, or editor mode if you want.
+2. Open **Node settings** in the node's menu, which the **...** in its header opens. Change the label, the description, the summary, the ports, or the editor mode if you want. The **Summary** is what the node says it does on a [zoomed-out](USAGE.md#zoomed-out) canvas, in place of its settings; empty, it shows its settings. A node that loads data, a chart or a map, and a note have no such field: they show what they load, their output and their own words.
 3. Click **Save as package node…**. A picker appears.
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind. A node on someone else's dataflow stays as it is ([below](#on-someone-elses-dataflow)).
@@ -307,7 +307,7 @@ A template's `"iconRef"` names its icon, any solid or brands icon of Font Awesom
 "dataIconRefs": { "csv": "fa-solid:file-csv", "geojson": "fa-solid:draw-polygon" }
 ```
 
-A template can say in one short text, of at most 80 characters, what its nodes do. On a canvas that is [zoomed out](USAGE.md#zoomed-out), they show it under their name, in the place of their first two settings and of what they give. Leave it out where the settings say more.
+A template can say in one short text, of at most 80 characters, what its nodes do. On a canvas that is [zoomed out](USAGE.md#zoomed-out), they show it under their name, in the place of their first two settings and of what they give. Leave it out where the settings say more. For a node you [save from the canvas](#save-as-package-node), **Node settings** writes it.
 
 ```json
 "summary": "Trips that start or end in each place"

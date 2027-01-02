@@ -148,3 +148,15 @@ test("the saved node takes its package's kind, and a node the canvas has just ta
   expect(saved?.data).toMatchObject({ nodeType: "my.pkg/python-computation", code: "return [1]", defaultCode: "return [1]" });
   expect(mockCanvas.nodes.map((node) => node.id)).toEqual([NODE_ID, LANDED]);
 });
+
+test("what Node settings had the saved node say it does is its package's from then on, and its other settings stay", async () => {
+  mockCanvas.copy[0].data.packageTemplateConfig = { description: "Once", summary: "Counts the trips" };
+  const onClose = jest.fn();
+  render(<NodeSaveAsModal show nodeId={NODE_ID} onClose={onClose} />);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const [envelope] = mockFactoryInstall.mock.calls[0];
+  expect(envelope.manifest.templates).toEqual([expect.objectContaining({ summary: "Counts the trips" })]);
+  expect(mockCanvas.nodes.find((node) => node.id === NODE_ID)?.data.packageTemplateConfig).toEqual({ description: "Once" });
+});
