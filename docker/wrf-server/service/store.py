@@ -143,13 +143,11 @@ class Store:
         return found[0] if found else None
 
     def update(self, run, **columns):
-        """New values for columns of a run. Returns whether any of them was another before."""
-        names = list(columns)
-        different = " OR ".join(f"{name} IS NOT ?" for name in names)
+        """New values for columns of *run*, a row as it was read. When the run was started anew since, they are about an earlier
+        start, and nothing changes."""
         with self.change() as db:
-            done = db.execute(f"UPDATE runs SET {', '.join(f'{name} = ?' for name in names)} WHERE id = ? AND ({different})",
-                              (*columns.values(), run, *columns.values()))
-            return done.rowcount > 0
+            db.execute(f"UPDATE runs SET {', '.join(f'{name} = ?' for name in columns)} WHERE id = ? AND attempt = ?",
+                       (*columns.values(), run["id"], run["attempt"]))
 
     def add_file(self, run, name, digest, size, attempt):
         with self.change() as db:

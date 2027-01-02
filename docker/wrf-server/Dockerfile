@@ -74,9 +74,9 @@ COPY docker/wrf-server/service/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir --no-deps --root-user-action=ignore -r /app/requirements.txt && pip check
 COPY docker/wrf-server/service/ /app/
 COPY packages/curio.weather-simulations@1/ /package/
-ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ENV HOME=/tmp PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 RUN PYTHONDONTWRITEBYTECODE= python3 -m compileall -q /app /package/sources
-CMD ["python3", "-I", "/app/server.py"]
+CMD ["python3", "/app/server.py"]
 
 FROM service AS tests
 RUN pip install --no-cache-dir --root-user-action=ignore pytest==9.0.3

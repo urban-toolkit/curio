@@ -10,7 +10,7 @@ import sys
 import warnings
 
 #: The most memory that this process may ask for, in bytes.
-MEMORY = 1_500_000_000
+MEMORY = 1_200_000_000
 #: The bands of the GeoTIFF, each with its unit.
 BANDS = {
     "rain": "mm", "temperature": "degC", "temperature_850": "degC", "temperature_700": "degC", "temperature_500": "degC",
