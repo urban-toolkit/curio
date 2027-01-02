@@ -119,9 +119,14 @@ def validate_candidate(
     downloads=None,
     download_failures: dict | None = None,
     photos=None,
+    load_data: bool = False,
 ) -> dict:
     """Run the dataflow through *node_id* with the candidate overlaid and
-    return ``{"verdict", "evidence"}`` (see module docstring). *downloads*
+    return ``{"verdict", "evidence"}`` (see module docstring). With
+    *load_data*, the candidate is an Autark document, whose data section is
+    loaded in place of code (``runner.run_through_node``): what it loads is a
+    list of tables, which the nodes below read by their names, so their
+    declared types say nothing of it. *downloads*
     rides through to the runner, which tells it how far each download on
     first use of what a node reads has come (``runner.run_through_node``),
     and a node that failed because what it reads could not be downloaded
@@ -186,6 +191,7 @@ def validate_candidate(
         downloads=downloads,
         download_failures=download_failures,
         photos=photos,
+        load_data=load_data,
     )
     executed = [nid for nid, rec in report["nodes"].items() if rec.get("executed")]
     reused = [nid for nid, rec in report["nodes"].items() if rec.get("status") == "reused"]
@@ -254,7 +260,7 @@ def validate_candidate(
     # Their end, holding none of the keys the run was handed (step 5.37).
     if target_record.get("stderrTail"):
         evidence["warnings"] = redaction.redact_tail(target_record["stderrTail"], secrets, 1000)
-    mismatch = _consumer_type_mismatch(
+    mismatch = None if load_data else _consumer_type_mismatch(
         spec_dict, node_id, output_data_type, available_templates
     )
     if mismatch:

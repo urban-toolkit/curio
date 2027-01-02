@@ -1405,6 +1405,10 @@ the document has nothing for Autark to run; it must be {shape}
 
 "{where}.{layers}" is empty, and a map with no layers and no basemap renders nothing
 
+## document.autk-tables-not-there
+
+its maps and plots draw none of the tables that are there. A map or a plot reads the tables of its own "workspace", the default one when it names none: draw tables that are there, and give each map or plot the "workspace" they are in. It draws {asked}; there are {there}
+
 ## document.autk-shape-fallback
 
 an Autark grammar JSON document
