@@ -7,6 +7,8 @@ name: WRF server
 #               stands a program that leaves its files
 #   model       WRF itself: builds it, and runs three hours of weather from the request to the small files. By hand alone
 on:
+  push:
+    branches: ['tmp/wrf-docker-*']
   pull_request:
     paths:
       - docker/wrf-server/**
@@ -22,44 +24,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  service:
+  guards:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: |
             docker/wrf-server
             packages/curio.weather-simulations@1
-      - name: Build the service's image, with its tests
-        run: docker build --progress plain -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
-      - name: Run them as its container runs, and with no network
-        run: |
-          docker run --rm --init --network none --user 1234:1234 --read-only --tmpfs /tmp:size=1g,mode=1777,exec \
-            --cap-drop ALL --security-opt no-new-privileges:true --memory 2g --pids-limit 512 wrf-tests
+      - run: docker build -q -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
+      - run: python3 -u docker/wrf-server/tests/guards.py
 
-  containers:
+  without:
+    name: without ${{ matrix.guard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps: &both
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        guard: [folder, script, internal, isolated, look, hold, verbs]
+    steps:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: |
             docker/wrf-server
             packages/curio.weather-simulations@1
             scripts
-      # The server takes no new run on a machine with less than 80 GB of free disk.
-      - name: Make room on the disk
-        run: |
+      - run: |
           bash scripts/ci_disk.sh drop-tools
           bash scripts/ci_disk.sh wait-tools
-      - name: Build the image that makes and reads the model's files
-        run: docker build --progress plain -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
-      - name: Both containers, and the command wrf
-        run: python3 -u docker/wrf-server/tests/containers.py ${{ github.job }}
-
-  model:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps: *both
+          python3 docker/wrf-server/tests/mutate.py ${{ matrix.guard }}
+      - run: docker build -q -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
+      - name: Has to fail
+        run: |
+          timeout 1200 python3 -u docker/wrf-server/tests/containers.py containers > said.txt 2>&1 && { echo "GREEN  nothing was seen without ${{ matrix.guard }}"; exit 1; }
+          echo "red    without ${{ matrix.guard }}:"; grep -E '^NO |reaches|Traceback|Error' said.txt | head -12
