@@ -38,6 +38,8 @@ MOST_CONNECTIONS, MOST_AT_WORK = 64, 16
 HELLO, BODY, ANSWER = 10, 30, 300
 WRONG_KEY_WAITS = 1
 SHORT = re.compile(r"[0-9a-f]{16}")
+#: A line of secrets/keys: the name of a Curio and its key, as the command wrf key writes them.
+KEY = re.compile(r"\s*([a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?)\s+([0-9a-f]{64})\s*")
 
 
 class Desk:
@@ -62,13 +64,13 @@ class Desk:
         return False
 
     def curio(self, authorization):
-        """The name of the Curio whose key a request has, or None."""
+        """The name of the Curio whose key a request has, or None. A line that is no name and key lets nobody in."""
         kind, _, key = authorization.partition(" ")
         found = None
         for line in (self.place / "secrets/keys").read_text(encoding="utf-8").splitlines():
-            name, _, own = line.partition(" ")
-            if own and hmac.compare_digest(own.strip().encode(), key.strip().encode("latin-1", "replace")):
-                found = name
+            known = KEY.fullmatch(line)
+            if known and hmac.compare_digest(known[2].encode(), key.strip().encode("latin-1", "replace")):
+                found = known[1]
         return found if kind == "Bearer" else None
 
     # --- What Curio asks ---

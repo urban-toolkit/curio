@@ -60,6 +60,16 @@ def test_each_curio_is_known_by_its_own_key_and_cut_off_by_its_line(place, port)
     assert port.request("GET", "/files/" + "0" * 64, key="6" * 64)[0] == 404
 
 
+@pytest.mark.parametrize("line, sent", [("old.example.org  ", ""), ("old.example.org \t", " "), ("old.example.org short", "short"), ("old.example.org " + "4" * 63, "4" * 63),
+                                        ("old.example.org", "old.example.org"), ("# old.example.org " + "4" * 64, "old.example.org " + "4" * 64), ("#old.example.org " + "4" * 64, "4" * 64)])
+def test_a_line_that_is_no_name_and_key_lets_nobody_in(place, port, line, sent):
+    keys = place.path / "secrets/keys"
+    keys.write_text(f"{line}\n\n{keys.read_text()}")
+
+    assert place.desk.curio(f"Bearer {sent}") is None and port.request("GET", "/files/" + "0" * 64, key=None, Authorization=f"Bearer {sent}")[0] == 401
+    assert place.desk.curio(f"Bearer {KEY}") == "dev.example.org"
+
+
 def test_twenty_connections_that_say_nothing_hold_nobody_up(port, monkeypatch):
     monkeypatch.setattr(service, "HELLO", 4)
     silent = [port.connect() for _ in range(20)]
