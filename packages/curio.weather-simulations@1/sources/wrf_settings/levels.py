@@ -3,7 +3,8 @@
 Its program ``real.exe`` lays them by a rule of its own (``levels``, in
 ``dyn_em/module_initialize_real.F``): the lowest is 50 m thick, each further one
 thicker by a factor, and the rest of the way is shared out evenly. It stops when
-they end below the top, or when those of the even part are too thick.
+they end below the top, or when those of the even part are too thick. Its older
+rule, ``auto_levels_opt`` 1, is left to it.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ __all__: list[str] = []
 
 #: The most levels of a document (``grammars/wrf-ensemble.schema.json``).
 MOST = 150
+#: The settings of ``domains`` that say how the levels are laid.
+LAID_BY = {"eta_levels", "auto_levels_opt", "p_top_requested", "max_dz", "dzbot", "dzstretch_s", "dzstretch_u"}
 
 
 def reaches(levels: int, settings: dict) -> bool:

@@ -16,7 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 from .domains import FINEST, boxes_of, layer_of, placed, problems_of_boxes, problems_of_domains
-from .levels import problems_of_levels
+from .levels import LAID_BY, problems_of_levels
 from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
 
 __all__ = ["set_up"]
@@ -82,7 +82,7 @@ def set_up(document):
     full = _in_full(document["runs"], shared, lines)
     domains = placed(boxes, cell)
     _refuse([f"domains.boxes: {problem}" for problem in problems_of_domains(domains)] + _of_runs(
-        {name: _problems_of_run(settings, len(domains)) for name, settings in full.items()}))
+        {name: _problems_of_run(settings, len(boxes)) for name, settings in full.items()}))
 
     runs = [_run(line, full[line["name"]]) for line in document["runs"]]
     script = SCRIPT.read_text(encoding="utf-8")
@@ -246,8 +246,11 @@ def _problems_of_run(settings: dict, domains: int) -> list[str]:
     missing = [word for word, there in (("'start'", "start" in period), ("'hours' or 'end'", "hours" in period or "end" in period)) if not there]
     found += [f"period: {word} is missing" for word in missing] or _problems_of_dates(period)
     namelist = settings.get("namelist", {})
-    return found + ([f"namelist: {problem}" for problem in problems_of(namelist, domains)] or problems_of_levels(
-        settings.get("levels", LEVELS), {**ALWAYS["domains"], **namelist.get("domains", {})}))
+    found += [f"namelist: {problem}" for problem in problems_of(namelist, domains)]
+    laid = {name: value for name, value in namelist.get("domains", {}).items() if name in LAID_BY}
+    if not problems_of({"domains": laid}, domains):
+        found += problems_of_levels(settings.get("levels", LEVELS), {**ALWAYS["domains"], **laid})
+    return found
 
 
 def _ends(period: dict) -> tuple[datetime, datetime]:

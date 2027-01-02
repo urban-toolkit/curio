@@ -116,7 +116,8 @@ three pressures too, every 3 hours:
 - **The levels** are laid by WRF from the ground to 5,000 Pa: thin ones first, each a
   tenth thicker than the one below, then even ones. Fewer than 44 need settings of
   their own in `domains`: `eta_levels`, with a number for each level from 1 down to
-  0, or a larger `dzstretch_s`.
+  0, or a larger `dzstretch_s`. WRF's older way of laying them, `auto_levels_opt` 1,
+  is not checked.
 - **What goes together** is for a person to know, such as the pressures and the
   stream that writes them: the node checks the name of a setting and its kind of
   value, and no more.
@@ -148,7 +149,9 @@ return {"event": event, "boxes": boxes}
 - **The boxes** are a layer of one to three areas in any coordinate system, such as
   those drawn in a [Map Editor](../../docs/USAGE.md#the-map-editor-node). The node
   takes the box around each, the largest first. The cell of the first comes from a
-  column `resolution`, unless the document has a `cellSize`.
+  column `resolution`, unless the document has a `cellSize`. An area can be 180
+  degrees wide at most. In degrees, one that crosses the line of 180 goes on past it,
+  as from 174 to 186, or is cut there in two.
 
 ## What it returns
 
@@ -180,7 +183,8 @@ cluster, and says every reason at once:
 - schemes that WRF does not run together, such as `MYJ` with `MM5`;
 - a box that leaves the one around it or comes within two of its cells, and one of
   fewer than 10 cells each way, or of more than 5,000, as of a cell given in km;
-- levels that end below the top of the air, or are too thick;
+- levels that end below the top of the air, or are too thick, by the rule WRF lays
+  them by;
 - dates that are no time of the boundary data, and a run that is longer than its
   forecast, which ends after 384 hours;
 - a setting that WRF does not have, or one of the wrong kind, and one that another
@@ -224,7 +228,7 @@ of the script itself, until a person releases it. The script then:
    source of the boundary data, or the domains, are the same. It waits for no other
    run: what is not there yet, it prepares itself. `prepared.json` in a run's folder
    says what lies ready there, and what for. A run that is handed over again keeps
-   it: delete that file to have all of it prepared anew;
+   it: delete that file to have all of it prepared, or taken, anew;
 2. prepares the rest with WPS: `geogrid.exe`, `ungrib.exe` and `metgrid.exe`;
 3. runs `real.exe` and `wrf.exe`, and checks that every hour has its file, such as
    `root_d01_2030-01-31_00:00:00.nc`.
@@ -248,8 +252,8 @@ its folder when the other run's is deleted.
 
 - **The processes.** WRF gives each process at least 10 points of every domain, both
   ways, and stops when there are too many. The script puts the most that fit, of
-  those the job has, in the place of `{processes}`, and says so. A command without
-  that word, or a run that sets `nproc_x` or `nproc_y`, is left as it is.
+  those the job has, in the place of `{processes}`, and says so. A command with a
+  number of its own, or a run that sets `nproc_x` or `nproc_y`, is left as it is.
 - **The queue.** Its first lines ask Slurm for 8 processes and 24 hours. Options of
   the command go before them: `sbatch --ntasks=32 run_wrf.py`. Three more queues
   find the lines that hold the job there: PBS with `qsub run_wrf.py`, LSF with

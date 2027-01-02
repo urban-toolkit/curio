@@ -79,6 +79,7 @@ def text_of(path):
 def program(name, command, log, done):
     """Run a program, and stop unless it or its log says the words that it ends with when all went well."""
     say("{}: started".format(name))
+    remove(Path(log))  # of an earlier start, which may have ended well
     began, out = time.monotonic(), Path(name + ".out")
     with out.open("w") as said:
         try:
@@ -141,6 +142,8 @@ def take(parent, here, asks, files, names):
     """Take what lies ready of the programs *names* with the run that this one comes from, and say of which. A file gets a
     second name here, by which it stays when the other run makes its own anew, or is copied from another disk."""
     takes = [name for name in ready(parent, asks, files) if name in names]
+    # What lies here for other settings changes file by file: no run that comes from this one may take it meanwhile.
+    write_down(here, asks, [name for name in ready(here, asks, files) if name not in names])
     try:
         for file in [file for name in takes for file in files[name]]:
             remove(here / file)
@@ -183,7 +186,7 @@ def prepare(here, run, site):
     wps, asks, files = Path(site["wps"]), asks_of(here, run), files_of(run)
     have = ready(here, asks, files)
     if have:
-        say("ready from before: {}. Delete {} to have it all made anew".format(", ".join(have), RECORD))
+        say("ready from before: {}. Delete {} to have it made or taken anew".format(", ".join(have), RECORD))
     if run["from"] and steps_left(have):
         takes = take(here.parent / run["from"], here, asks, files, steps_left(have))
         say("taken from {}: {}".format(run["from"], ", ".join(takes) or "nothing, since its data is another or not prepared yet"))
@@ -250,6 +253,7 @@ def most_processes(run, tasks):
 
 def command_of(mpirun, run, tasks, settings):
     """The command that starts a program of the model, with the number of its processes where the site says {processes}."""
+    mpirun = mpirun.split() if isinstance(mpirun, str) else [str(word) for word in mpirun]
     if not any("{processes}" in word for word in mpirun):
         return mpirun
     if tasks is None:
@@ -264,7 +268,6 @@ def command_of(mpirun, run, tasks, settings):
 
 def model(here, wrf, mpirun, name, done):
     log = here / "rsl.error.0000"
-    remove(log)
     program(name, mpirun + [wrf / "main" / (name + ".exe")], str(log), done)
     if log.exists():
         log.rename(here / (name + ".log"))
@@ -299,10 +302,11 @@ def main():
         if file.suffix != ".exe" and not file.name.startswith(("namelist", "met_em", "wrf", "rsl")):
             link(file, here / file.name)
     model(here, wrf, mpirun, "real", "SUCCESS COMPLETE REAL_EM INIT")
+    files = output_files(here, run)
+    before = {file: file.stat().st_mtime_ns for file in files if file.exists()}  # of an earlier start
     model(here, wrf, mpirun, "wrf", "SUCCESS COMPLETE WRF")
 
-    files = output_files(here, run)
-    missing = [file.name for file in files if not file.exists()]
+    missing = [file.name for file in files if not file.exists() or file.stat().st_mtime_ns == before.get(file)]
     if missing:
         stop("the model left out {} of its {} files, the first {}".format(len(missing), len(files), missing[0]))
     say("the run is whole: {} files, {:.2f} GB".format(len(files), sum(file.stat().st_size for file in files) / 1e9))

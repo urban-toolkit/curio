@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import geopandas as gpd
 import pandas as pd
-from shapely import get_coordinates
+from shapely import get_coordinates, get_parts, segmentize
 from shapely.geometry import box as rectangle
 
 __all__: list[str] = []
@@ -34,6 +34,10 @@ MOST_CELLS = 5000
 RADIUS = 6_370_000.0
 #: How far north or south a Mercator map goes, in degrees.
 FARTHEST = 85
+#: The parts that a side of an area is followed in, and the most degrees that an area of a layer is wide. In degrees alone, one
+#: that crosses the line of 180 reads as one around the rest of the world.
+SIDE_STEPS = 64
+WIDEST = 180
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,28 @@ def _outline(x: float, y: float, east: int, north: int, step: float) -> tuple[fl
     return math.degrees(x), _latitude(y), math.degrees(x + east * step), _latitude(y + north * step)
 
 
+def _around(area, crs) -> list[float]:
+    """West, south, east and north of *area* in degrees: along its sides, which are curves there, and on past the line of
+    180 degrees where it crosses it, in one piece or cut in two."""
+    west, south, east, north = area.bounds
+    step, parts = max(east - west, north - south) / SIDE_STEPS or 1, []
+    for side in gpd.GeoSeries([segmentize(part.exterior, step) for part in get_parts(area)], crs=crs).to_crs(4326):
+        points = get_coordinates(side)
+        lon, lat = pd.Series(points[:, 0]), points[:, 1]
+        leap = lon.diff()
+        lon += 360 * ((leap < -180).cumsum() - (leap > 180).cumsum())
+        parts.append([lon.min(), lat.min(), lon.max(), lat.max()])
+    west, south, east, north = zip(*(_turned(part, parts[0]) for part in parts))
+    return [min(west), min(south), max(east), max(north)]
+
+
+def _turned(box, to) -> list[float]:
+    """*box* as many whole turns around the world as bring its middle nearest to that of *to*."""
+    off = (to[0] + to[2] - box[0] - box[2]) / 720
+    turns = 360 * round(off) if math.isfinite(off) else 0
+    return [float(box[0] + turns), float(box[1]), float(box[2] + turns), float(box[3])]
+
+
 def boxes_of(layer) -> tuple[list[list[float]] | None, float | None, list[str]]:
     """The boxes around the areas of *layer*, the largest first, the cell its column ``resolution`` gives the largest, and
     why it cannot be used."""
@@ -117,17 +143,18 @@ def boxes_of(layer) -> tuple[list[list[float]] | None, float | None, list[str]]:
         return None, None, ["the layer has points or lines. Each box is an area"]
     if not 1 <= len(areas) <= MOST:
         return None, None, [f"the layer has {len(areas) or 'no'} areas. It takes up to {MOST}, each inside the one before"]
-    found = areas.to_crs(4326).reset_index(drop=True)
-    corners = [get_coordinates(area) for area in found.geometry]
-    if not areas.crs.is_geographic:
-        # A map in metres knows no line of 180 degrees, past which the degrees of one area would begin anew.
-        near = corners[0][0, 0]
-        for points in corners:
-            points[:, 0] = near + (points[:, 0] - near + 180) % 360 - 180
-    around = pd.DataFrame([[*points.min(axis=0), *points.max(axis=0)] for points in corners], columns=["west", "south", "east", "north"])
-    order = ((around.east - around.west) * (around.north - around.south)).sort_values(ascending=False, kind="stable").index
-    cell = pd.to_numeric(found["resolution"], errors="coerce")[order[0]] if "resolution" in found else None
-    return around.loc[order].to_numpy().tolist(), None if cell is None or pd.isna(cell) else float(cell), []
+    cells = pd.to_numeric(areas["resolution"], errors="coerce") if "resolution" in areas else [None] * len(areas)
+    found = sorted(zip([_around(area, areas.crs) for area in areas.geometry], cells),
+                   key=lambda one: (one[0][0] - one[0][2]) * (one[0][3] - one[0][1]))
+    largest, cell = found[0]
+    boxes = [_turned(box, largest) for box, _cell in found]
+    if not all(math.isfinite(end) for box in boxes for end in box):
+        return None, None, ["the layer has an area that is outside of the map of its coordinate system"]
+    widest = max(east - west for west, _south, east, _north in boxes)
+    if widest > WIDEST:
+        return None, None, [f"an area of the layer is {widest:.0f} degrees wide, and the most is {WIDEST}. One that crosses the line of "
+                            "180 degrees goes on past it, as from 174 to 186, or is cut there in two"]
+    return boxes, None if cell is None or pd.isna(cell) else float(cell), []
 
 
 def problems_of_boxes(boxes: list[list[float]]) -> list[str]:

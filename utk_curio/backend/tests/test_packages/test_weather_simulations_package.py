@@ -349,6 +349,31 @@ def test_a_taken_file_stays_and_one_made_anew_meanwhile_is_not_taken(script, tmp
     assert script.take(parent, here, asks, files, PREPARATION) == ["ungrib"]
 
 
+def test_a_run_has_nothing_to_give_of_what_it_is_taking(script, tmp_path, monkeypatch):
+    """Its files change one by one from other settings to its own, and another run may come for them, or the queue end it."""
+    case = STEPS["cases"][0]["run"]
+    here, parent = tmp_path / "run", tmp_path / "parent"
+    before = _run_of_prowis(here, case)
+    now = _run_of_prowis(parent, {**case, "start": "2022-03-31_06:00:00", "end": "2022-04-02_06:00:00"})
+    _prepare(script, here, before)
+    _prepare(script, parent, now)
+    old, asks, files, beside, given = script.asks_of(here, before), script.asks_of(here, now), script.files_of(now), os.link, []
+
+    def watched(source, name):
+        given.append(script.ready(here, old, script.files_of(before)))
+        if len(given) == 20:
+            raise KeyboardInterrupt  # its time is over
+        beside(source, name)
+
+    monkeypatch.setattr(os, "link", watched)
+    left = script.steps_left(script.ready(here, asks, files))
+    with pytest.raises(KeyboardInterrupt):
+        script.take(parent, here, asks, files, left)
+    # The land is the same for both, and the rest is nobody's until all of it is there.
+    assert left == PREPARATION[1:] and given == [PREPARATION[:1]] * 20
+    assert script.ready(here, old, script.files_of(before)) == script.ready(here, asks, files) == PREPARATION[:1]
+
+
 def test_the_model_runs_on_as_many_processes_as_its_domains_have_room_for(script, capsys):
     """WRF lays 8 as 2 by 4, and gives each 10 points of every domain at least, both ways."""
     assert [script.mesh(number) for number in (1, 2, 7, 8, 12, 16, 24, 32)] == [(1, 1), (1, 2), (1, 7), (2, 4), (3, 4), (4, 4), (4, 6), (4, 8)]
@@ -358,9 +383,10 @@ def test_the_model_runs_on_as_many_processes_as_its_domains_have_room_for(script
     assert command(small, "srun", "--ntasks={processes}") == ["srun", "--ntasks=4"]
     assert "processes: 4 of the job's 8, as WRF gives each one 10 points of every domain at least, both ways" in capsys.readouterr().out
     assert command({"domains": [[11, 11]]}, "{processes}") == ["1"]
+    assert script.command_of("mpirun -np {processes}", small, 8, "") == ["mpirun", "-np", "4"]
     # A number of the site's own, and a mesh of the run's own, are left as they are.
     capsys.readouterr()
-    assert command(small, "mpirun", "-np", "6") == ["mpirun", "-np", "6"]
+    assert command(small, "mpirun", "-np", "6") == command(small, "mpirun", "-np", 6) == ["mpirun", "-np", "6"]
     assert command(small, "mpirun", "{processes}", settings="&domains\n nproc_x                 = 1,\n/") == ["mpirun", "8"]
     assert capsys.readouterr().out == ""
     with pytest.raises(SystemExit):
@@ -480,11 +506,14 @@ def _event(**columns):
 
 
 def _boxes(crs=3035, **columns):
-    """Both boxes as a layer, the smaller first as it was drawn last, in metres of a European system."""
+    """Both boxes as a layer, the smaller first as it was drawn last, in metres of a European system, where the parallels of
+    their sides are curves."""
     import geopandas as gpd
+    from shapely import segmentize
     from shapely.geometry import box
 
-    return gpd.GeoDataFrame({"resolution": [None, CELL], **columns}, geometry=[box(*INNER), box(*OUTER)], crs=4326, index=[0, 0]).to_crs(crs)
+    areas = [segmentize(box(*ends), 0.05) for ends in (INNER, OUTER)]
+    return gpd.GeoDataFrame({"resolution": [None, CELL], **columns}, geometry=areas, crs=4326, index=[0, 0]).to_crs(crs)
 
 
 STARTER = (PACKAGE / "sources" / "wrf-settings.json").read_text(encoding="utf-8")
@@ -549,19 +578,56 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     assert coarse["resolution"].tolist() == [27000, 9000]
 
 
-def test_boxes_across_the_line_of_180_degrees(node):
-    """A system in metres knows no such line, and in degrees each box would begin at one end of the map and end at the other."""
+def _across_180():
+    """Two boxes around a place on the line of 180 degrees, in metres of a system that knows no such line."""
     import geopandas as gpd
     from pyproj import Transformer
     from shapely.geometry import box
 
     x, y = Transformer.from_crs(4326, 3832, always_xy=True).transform(179.5, -17.5)
     boxes = [box(x - wide, y - wide, x + wide, y + wide) for wide in (400_000, 200_000)]
-    got = node(STARTER, _event(), gpd.GeoDataFrame({"resolution": [CELL, None]}, geometry=boxes, crs=3832))["domains"]
+    return gpd.GeoDataFrame({"resolution": [CELL, None]}, geometry=boxes, crs=3832)
+
+
+def test_boxes_across_the_line_of_180_degrees(node):
+    """In degrees each corner of them is at one end of the map or the other."""
+    got = node(STARTER, _event(), _across_180())["domains"]
     # 800 and 400 km of that map, whose degrees are 111.3 km, to the nearest whole cells, and the middle is where it was.
     assert (got["east"] - got["west"]).tolist() == pytest.approx([7.19, 3.59], abs=0.1)
     assert [(lon + 180) % 360 - 180 for lon in (got["east"] + got["west"]) / 2] == pytest.approx([179.5] * 2, abs=0.05)
     assert got["resolution"].tolist() == [CELL, CELL / 3]
+
+
+def test_boxes_in_degrees_across_that_line_go_on_past_it_or_are_cut_there(node):
+    """Cut in two is how the standard of GeoJSON has them (RFC 7946, 3.1.9)."""
+    import geopandas as gpd
+    from shapely.geometry import MultiPolygon, box
+
+    def domains(shapes, crs=4326):
+        got = node(STARTER, _event(), gpd.GeoDataFrame({"resolution": [18000, None]}, geometry=shapes, crs=crs))["domains"]
+        return got[["cells_east", "cells_north", "i_parent_start", "j_parent_start"]].values.tolist(), [end % 360 for end in (*got["west"], *got["east"])]
+
+    past = [box(174, -22, 186, -13), box(176.5, -19.5, 182.5, -15.5)]
+    cut = [MultiPolygon([box(west, south, 180, north), box(-180, south, east - 360, north)]) for west, south, east, north in (one.bounds for one in past)]
+    points, ends = domains(past)
+    assert points == [[71, 56, 1, 1], [105, 75, 16, 17]] and ends == pytest.approx([173.97, 176.52, 186.03, 182.46], abs=0.01)
+    for shapes, crs in ((cut, 4326), (past, 4269), (past, 4272)):  # the last two: degrees of another datum
+        assert domains(shapes, crs) == (points, pytest.approx(ends, abs=0.01)), crs
+
+
+def test_the_box_around_an_area_goes_by_its_sides(node):
+    """A straight side in metres is a curve in degrees, which reaches farther north than its corners do."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    areas = gpd.GeoDataFrame({"resolution": [27000, None]}, crs=5070, geometry=[
+        box(-2_300_000, 200_000, 2_300_000, 3_100_000), box(-600_000, 2_000_000, 600_000, 3_000_000)])
+    got = node(STARTER, _event(), areas)
+    to_map = _on_the_models_map(got)
+    for area, outline in zip(areas.geometry.segmentize(5_000).to_crs(4326), got["domains"].geometry):
+        sides, ours = [(*to_map(*ends[:2]), *to_map(*ends[2:])) for ends in (area.bounds, outline.bounds)]
+        assert max(abs(a - b) for a, b in zip(sides, ours)) <= 27_000 / 2 + 1000, outline.bounds
+    assert got["domains"]["north"][0] > 50.9 > 47.6 > areas.geometry[:1].to_crs(4326).total_bounds[3]
 
 
 @pytest.mark.parametrize(("event", "boxes", "says"), [
@@ -588,9 +654,12 @@ def test_boxes_across_the_line_of_180_degrees(node):
     (_event, lambda: _boxes().iloc[:0], "domains.boxes: the layer has no areas. It takes up to 3, each inside the one before"),
     (_event, lambda: _boxes().set_geometry(_boxes().centroid), "domains.boxes: the layer has points or lines. Each box is an area"),
     (_event, lambda: _boxes().drop(columns="resolution"), "domains: 'cellSize' is missing, and the boxes bring none in a column resolution"),
+    (_event, lambda: _across_180().to_crs(4326),
+     "domains.boxes: an area of the layer is 356 degrees wide, and the most is 180. One that crosses the line of 180 degrees goes on past it, "
+     "as from 174 to 186, or is cut there in two"),
     (_event, lambda: _boxes(resolution=[9, 9]), "domains.boxes: the column resolution gives a cell of 9 m, and the smallest is 10 m"),
 ], ids=["no-clock", "no-time", "a-number", "two-rows", "no-row", "no-start", "no-end", "half-hours", "no-end-of-hours", "ages", "25-hours", "a-month", "a-layer-for-the-dates",
-        "a-dict-with-more", "no-layer", "no-system", "four-areas", "no-area", "points", "no-cell", "a-cell-in-km"])
+        "a-dict-with-more", "no-layer", "no-system", "four-areas", "no-area", "points", "no-cell", "around-the-world", "a-cell-in-km"])
 def test_what_an_input_cannot_bring_is_said_in_words(node, event, boxes, says):
     assert _refusal(node, STARTER, event(), boxes()) == [says]
 
@@ -636,13 +705,20 @@ def _boxed(*boxes) -> dict:
     (_document(domains={"cellSize": 18, "boxes": [[-50, -27.5, -38, -17]]}), [
         "domains.boxes: box 1 holds 68,551 by 64,929 cells of 18 m, and the most here are 5,000 each way: take larger cells"]),
     (_with({"name": "a", "from": "root", "domains": {"levels": 30}}), ["a: domains.levels: WRF cannot fill the air up to its top with 30. It takes 44 or more"]),
+    (_with({"name": "a", "from": "root", "domains": {"levels": 30}, "namelist": {"dynamics": {"zdamp": "x"}, "domains": {"feedback": 1.5}}}), [
+        'a: namelist: zdamp takes a number, and not "x"', "a: namelist: feedback takes a whole number, and not 1.5",
+        "a: domains.levels: WRF cannot fill the air up to its top with 30. It takes 44 or more"]),
+    (_document(domains={"cellSize": 18000, "boxes": [_left("three nested, 18 km")[0], [-44.3, -23.3, -43.9, -22.9], [-44.2, -23.2, -44, -23]]},
+               namelist={"dynamics": {"zdamp": [5000, 5000, 4000]}}), [
+        "domains.boxes: box 2 holds 9 by 9 cells of 6 km, and WRF needs 10 each way: draw it larger, or take smaller cells"]),
     (_with({"name": "a", "from": "root", "namelist": {"domains": {"dzbot": 5}}}), [
         "a: domains.levels: WRF cannot fill the air up to its top with 45. It takes 68 or more"]),
     (_with({"name": "a", "from": "root", "namelist": {"domains": {"eta_levels": [1, 0.6, 0.3, 0]}}}), [
         "a: namelist: eta_levels takes a number for each of the 45 levels, from 1 at the ground down to 0 at the top"]),
 ], ids=["a-pair", "a-pair-by-the-run-it-comes-from", "from-nowhere", "a-circle", "from-itself", "two-of-a-name", "between-two-times", "an-end-before",
         "no-length", "past-the-end-of-a-forecast", "past-the-last-year", "a-start-after-the-end", "a-box-that-leaves", "a-box-the-wrong-way-round",
-        "a-box-at-the-pole", "a-small-box", "a-box-at-the-side", "a-box-smaller-than-a-cell", "a-cell-in-km", "30-levels", "a-thin-lowest-level", "four-levels-for-45"])
+        "a-box-at-the-pole", "a-small-box", "a-box-at-the-side", "a-box-smaller-than-a-cell", "a-cell-in-km", "30-levels", "30-levels-and-wrong-settings", "three-values-and-a-small-second-box",
+        "a-thin-lowest-level", "four-levels-for-45"])
 def test_what_wrf_would_refuse_stops_here(node, document, says):
     assert _refusal(node, document) == says
 
@@ -1017,6 +1093,11 @@ def test_a_run_prepares_its_data_once_and_those_that_come_from_it_take_it(cluste
     assert "the run is whole: 30 files" in cluster.start("sparse")[2]
     code, _programs, said = cluster.start("short")
     assert code == 1 and "the model left out 3 of its 147 files, the first short_d01_2022-04-02_00:00:00.nc" in said
+    # An earlier start that came to its end is no proof of this one.
+    for domain in (1, 2, 3):
+        (cluster.folder("short") / f"short_d0{domain}_2022-04-02_00:00:00.nc").write_text("rain of before", encoding="utf-8")
+    code, _programs, said = cluster.start("short")
+    assert code == 1 and "the model left out 3 of its 147 files, the first short_d01_2022-04-02_00:00:00.nc" in said
 
 
 def test_a_second_start_runs_the_model_alone_and_writes_into_no_other_runs_files(cluster):
@@ -1121,5 +1202,6 @@ def test_what_stops_it_is_said_before_the_model(cluster):
     cluster.forecast(datetime(2022, 3, 31), 72)
 
     (cluster.root / "metgrid-fails").touch()
+    (cluster.folder("root") / "metgrid.log").write_text("Successful completion of program metgrid.exe, in an earlier start", encoding="utf-8")
     code, programs, said = cluster.start("root")
     assert (code, programs) == (1, ALL[:3]) and said.rstrip().endswith("metgrid: failed with code 3. Its last lines:\nreading the data\nFATAL: the soil has no temperature")
