@@ -91,15 +91,15 @@ def _hours(folder: Path, one: dict, number: int) -> dict[datetime, Path]:
 
 
 def _row(run: Run, one: dict) -> dict:
-    """A run's row: how far it is, by what the server says of it, *one*, and then its own settings."""
-    row = {"run": run.name, "from": run.parent, "state": one["state"], "hours": f"{one.get('done') or 0} of {one.get('hours') or run.hours}",
-           "says": one.get("says") or _words(one)}
+    """A run's row: how far it is, by what the server says of it, *one*, and then its own settings. A cell with nothing to say is blank."""
+    row = {"run": run.name, "from": run.parent or "", "state": one["state"], "hours": f"{one.get('done') or 0} of {one.get('hours') or run.hours}",
+           "says": one.get("says") or _words(one) or ""}
     return {**row, **{word: value for word, value in row_of(run).items() if word not in row}}
 
 
 def _about(row: dict) -> dict:
     """A run's row for what is drawn of it, where the last lines of a model that stopped would be too many."""
-    return {**row, "says": row["says"] and row["says"].splitlines()[0]}
+    return {**row, "says": "".join(row["says"].splitlines()[:1])}
 
 
 def _words(one: dict) -> str | None:

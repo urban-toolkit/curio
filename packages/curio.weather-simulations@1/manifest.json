@@ -91,7 +91,6 @@
         }
       ],
       "label": "WRF Runs",
-      "opensOnControls": true,
       "outputPorts": [
         {
           "cardinality": "1",

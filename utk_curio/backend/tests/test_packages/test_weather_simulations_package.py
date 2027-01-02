@@ -1613,9 +1613,9 @@ def test_the_table_says_how_far_each_run_is_and_then_gives_its_settings(node, an
         "broke-off": {"state": "failed", "done": 1, "says": BROKE_OFF}, "ended": {"state": "stopped", "done": 3}, "kept-out": {"says": kept_out}}))
     assert list(got) == ["runs", "fields"]
     assert _rows(got["runs"], "run", "from", "state", "hours", "says") == [
-        ["root", None, "done", "24 of 24", None], ["wsm6", "root", "running", "7 of 24", "about 25 minutes left"],
+        ["root", "", "done", "24 of 24", ""], ["wsm6", "root", "running", "7 of 24", "about 25 minutes left"],
         ["bmj", "root", "waits its turn", "0 of 24", "starts after wsm6"], ["held", "wsm6", "on hold", "0 of 12", "waits for its start"],
-        ["broke-off", "root", "failed", "1 of 24", BROKE_OFF], ["ended", "root", "stopped", "3 of 24", None],
+        ["broke-off", "root", "failed", "1 of 24", BROKE_OFF], ["ended", "root", "stopped", "3 of 24", ""],
         ["kept-out", "root", "unknown", "0 of 24", kept_out], ["not-sent", "root", "unknown", "0 of 24", "the server does not have it"]]
     # Its settings are those of WRF Settings' own table, whose hours the count has.
     settings = node(document)["runs"]
@@ -1629,8 +1629,8 @@ def test_the_table_says_how_far_each_run_is_and_then_gives_its_settings(node, an
 
 @pytest.mark.parametrize(("said", "words"), [
     ({"left_s": 59}, "less than a minute left"), ({"left_s": 60}, "about 1 minute left"), ({"left_s": 89 * 60}, "about 89 minutes left"),
-    ({"left_s": 90 * 60}, "about 2 hours left"), ({"left_s": 5.2 * 3600}, "about 5 hours left"), ({"step": "metgrid"}, "now at metgrid"), ({}, None),
-    ({"left_s": 1500, "says": "It goes on tonight."}, "It goes on tonight."), ({"state": "waits its turn"}, None), ({"state": "done", "left_s": 0}, None),
+    ({"left_s": 90 * 60}, "about 2 hours left"), ({"left_s": 5.2 * 3600}, "about 5 hours left"), ({"step": "metgrid"}, "now at metgrid"), ({}, ""),
+    ({"left_s": 1500, "says": "It goes on tonight."}, "It goes on tonight."), ({"state": "waits its turn"}, ""), ({"state": "done", "left_s": 0}, ""),
     ({"state": "on hold"}, "waits for its start"), ({"state": "on hold", "says": "Its day is on its way."}, "Its day is on its way."),
 ], ids=["30-seconds", "a-minute", "89-minutes", "90-minutes", "five-hours", "a-step", "nothing-more", "the-servers-own", "a-turn", "done", "on-hold", "on-hold-in-the-servers-words"])
 def test_what_the_server_says_goes_before_what_its_state_means(answer, wrf_runs, said, words):

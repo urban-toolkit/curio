@@ -98,8 +98,8 @@ c.check("the node is up to date with them", seen() == seen(True) == got.stamps, 
 
 folders = staging.stage_server_runs(server_runs.handed(json.loads(json.dumps(got.handed))), here / "run")
 out = runs_of(make_load_runs(folders)(setup), domain="finest", inner_box=False, output_file=lambda name: str(here / name))
-table = out["runs"][["run", "from", "state", "hours"]].astype(object).where(out["runs"][["run", "from", "state", "hours"]].notna(), None).values.tolist()
-c.check("the node's table has both runs", table == [["root", None, "done", "3 of 3"], ["bmj", "root", "done", "3 of 3"]], table)
+table = out["runs"][["run", "from", "state", "hours"]].values.tolist()
+c.check("the node's table has both runs", table == [["root", "", "done", "3 of 3"], ["bmj", "root", "done", "3 of 3"]], table)
 c.check("and its fields every hour of each variable", [(len(one["variables"]), one["temperature"].count, one["rain"].units[0]) for one in out["fields"]] == [(12, 4, "mm")] * 2,
         [(list(one), one.get("rain") and one["rain"].count) for one in out["fields"]])
 

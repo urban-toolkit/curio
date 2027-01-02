@@ -52,6 +52,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     upload_workflow,
     wait_for_node_settled,
+    zoom_in_on,
 )
 
 pytestmark = pytest.mark.accounts
@@ -93,9 +94,9 @@ LINES = {
 
 #: What State of the runs shows of each: run, from, state, hours and says.
 ON_HOLD = [(run, parent, "on hold", "0 of 6", "waits for its start")
-           for run, parent in (("root", "null"), ("wsm6", "root"), ("bmj", "root"))]
+           for run, parent in (("root", ""), ("wsm6", "root"), ("bmj", "root"))]
 HOURS_LATER = [
-    ("root", "null", "done", "6 of 6", "null"),
+    ("root", "", "done", "6 of 6", ""),
     ("wsm6", "root", "running", "3 of 6", "about 25 minutes left"),
     ("bmj", "root", "waits its turn", "0 of 6", "starts after wsm6"),
 ]
@@ -182,7 +183,10 @@ def _senders(told: dict) -> list[str]:
 
 
 def _prints(page, node_id: str, text: str) -> None:
+    """The node says *text* where a person sees it, with no tab opened."""
+    zoom_in_on(page, node_id)
     expect(_output(page, node_id)).to_contain_text(text, timeout=30000)
+    expect(_output(page, node_id)).to_be_visible()
 
 
 def _shows(page, rows: list[tuple]) -> None:
@@ -229,7 +233,6 @@ def _leaves_and_opens(
 
 def _picture(page, name: str, *node_ids: str) -> None:
     """A picture of the nodes, with what WRF Runs printed, which stands under its code."""
-    _open_tab(page, RUNS, "code")
     frame_nodes(page, node_ids)
     save_workflow_test_screenshot(page, "wrf-runs", test_name=name, fit_reactflow=False, sweep_toasts=True)
 
