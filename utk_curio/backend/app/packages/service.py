@@ -55,6 +55,7 @@ from utk_curio.backend.app.packages.application.python_modules import (
     document_rules_for_node,
     module_index,
     modules_for_node,
+    package_of_node,
     package_a_link_lacks,
 )
 from utk_curio.backend.app.packages.application.seeding import (
@@ -240,6 +241,7 @@ __all__ = [
     "document_rules_for_node",
     "module_index",
     "modules_for_node",
+    "package_of_node",
     "package_a_link_lacks",
     "ResolverError",
     "ensure_user_packages_initialized",

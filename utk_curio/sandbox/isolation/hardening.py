@@ -56,7 +56,7 @@ SENSITIVE_PATHS = (
     ("packages/*/models", "a shipped model package's weights, staged into a child that runs one"),
     (".curio/fetched", "the catalog files a pip install downloaded, staged into a child that reads one"),
     (".curio/source-tiles", "the map tiles fetched once for every account, linked for a run that loads them"),
-    (".curio/server-runs", "what servers computed for every account, linked for a run that loads it, and who asked for what"),
+    (".curio/server-runs", "the files of servers' runs, linked for a run that loads them, and the setups asked about"),
     (".env", "the deployment's keys and tokens"),
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/budgets", "the backend processes' shared budgets: a node holding a lock there would hold a place"),

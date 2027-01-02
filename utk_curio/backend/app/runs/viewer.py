@@ -769,7 +769,7 @@ def _run_events(
 
     from utk_curio.backend.app.discovery.application.exec_collections import run_visitor
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.execution import node_exec, run_servers
     from utk_curio.backend.app.execution.run_engine import run_events
     from utk_curio.backend.app.monitor import usage as monitor_usage
     from utk_curio.backend.app.projects import visitor_copies
@@ -803,21 +803,24 @@ def _run_events(
         except Exception:  # noqa: BLE001 - the try says it could not read this output
             log.warning("an agent's try could not read step %s on dataflow %s", node_id, project_id, exc_info=True)
 
-    def key_in(place, step, call) -> str:
+    def key_in(place, step, call, its_runs: dict) -> str:
         """The step's key in *place*, one of the places above, by what its code
-        reads now."""
+        reads now, *its_runs* what servers have of the runs it loads."""
         dataflow, packages, account, _theirs = place
         return call_key(
             call, packages=packages, node_type=step.node_type,
-            datasets=datasets_read(call.code, dataflow, db.session.get(User, account)),
+            datasets=datasets_read(call.code, dataflow, db.session.get(User, account), runs=its_runs),
         )
 
     def looked_up(step, call, private):
         """The reply of the output kept under the step's key, or None. A step
         whose key holds an output answers with it and runs nothing, as a step
         of the owner's run does (``service._run_thread``)."""
+        its_runs = run_servers.seen(
+            call.code, call.input, call.slots, {}, sends=False, within=run_servers.ASK_S,
+        )
         for place in places:
-            key = key_in(place, step, call)
+            key = key_in(place, step, call, its_runs)
             reused = kept_reply(place[0], key, private)
             if reused is None:
                 continue
@@ -862,11 +865,16 @@ def _run_events(
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:
             if call.engine != "javascript":
+                # Ahead of its turn: no place among the viewers' steps waits
+                # for a download or for a server.
                 node_run = node_exec.with_its_tiles(owner, session_id, node_run)
+                node_run = node_exec.with_its_runs(owner, session_id, node_run)
+            its_runs = node_run.its_runs.stamps if node_run.its_runs is not None else {}
             with _SLOTS:
                 # What the output is kept by, told again now that its turn came:
-                # what changes while the code runs is new the next time.
-                key = key_in(places[0], step, call) if trial is None else None
+                # what changes while the code runs is new the next time. Of a
+                # server's runs, what the step was given.
+                key = key_in(places[0], step, call, its_runs) if trial is None else None
                 reply, _status = run_node(owner, session_id, node_run)
         except BaseException:
             media_dirs.forget_kept(user_key, [kept_media])

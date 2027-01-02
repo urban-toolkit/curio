@@ -75,7 +75,9 @@ def sections(text: str, where: str, kind: Kind, words: Iterable[str]) -> dict[st
         if unknown:
             # The rest of a value that goes on below its line reads as a word too.
             named = repr(unknown[0]) if _WORD_RE.fullmatch(unknown[0]) else "a line"
-            raise kind.error(f"[{section}] in the {kind.file} {where} has {named}, which is not one of {', '.join(known)}")
+            raise kind.error(
+                f"[{section}] in the {kind.file} {where} has {named}, which is not one of {', '.join(known)}"
+            )
         found[section] = {word: (value or "").strip() for word, value in values.items()}
     return found
 

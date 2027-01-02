@@ -424,7 +424,7 @@ def test_a_tile_that_is_not_where_the_backend_keeps_it_is_not_linked_and_the_run
 ):
     change(keep(NORTH_WEST))
 
-    with pytest.raises(staging.TilesNotStaged) as refused:
+    with pytest.raises(staging.NotStaged) as refused:
         staging.stage_source_tiles(asked(named(NORTH_WEST)), tmp_path)
 
     assert str(refused.value) == GONE

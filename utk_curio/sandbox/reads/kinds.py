@@ -63,12 +63,14 @@ def artifact_envelope(values, options, folder):
     (``envelopes.with_stored_names``). Each table read as its first rows
     (``codec.FirstRows``) is marked as its preview, as ``/get`` marks one it
     reads itself. With ``withoutRows``, each table inside a dict or a list is
-    its columns alone (``parsers.without_rows``)."""
+    its columns alone (``parsers.without_rows``); with ``only``, the envelope is
+    of those keys of a dict (``parsers.only``)."""
     from utk_curio.sandbox.reads import ENVELOPE_FILE, written_now
     from utk_curio.sandbox.util import envelopes
-    from utk_curio.sandbox.util.parsers import parseOutput, without_rows
+    from utk_curio.sandbox.util.parsers import only, parseOutput, without_rows
 
-    data = parseOutput(without_rows(values[0]) if options.get("withoutRows") else values[0])
+    value = only(values[0], options["only"]) if options.get("only") else values[0]
+    data = parseOutput(without_rows(value) if options.get("withoutRows") else value)
     envelopes.with_stored_names(data, options.get("names") or {}, folder)
     data["filename"] = options.get("filename")
     with written_now(), open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:

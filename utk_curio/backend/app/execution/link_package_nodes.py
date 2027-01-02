@@ -31,6 +31,7 @@ from utk_curio.backend.app.execution.run_engine import reads_no_input
 from utk_curio.backend.app.execution.run_plan import ancestors
 from utk_curio.backend.app.runs import kept, reopen
 from utk_curio.backend.app.runs.models import KeptStepOutput
+from utk_curio.common import server_runs
 
 #: Curio's behaviors that draw a node, or hand its input on, in the page: a
 #: node of a package that declares one runs with nothing of its package. The
@@ -243,14 +244,16 @@ class _AsItOpens:
         """Whether a run of *node_id* in *user*'s account reads what one of the
         dataflow's does: the packages its type and its code name, and the
         datasets it loads. An Autark node runs with nothing of the package its
-        type names. A saved key is its account's own."""
+        type names. A saved key is its account's own, and nothing tells what a
+        server had of the runs it loads when it ran."""
         from utk_curio.backend.app.users.connection_keys import secret_names
 
         step, call = self.steps.plan.steps[node_id], self.steps.calls[node_id]
         text = call.code if step.autk_data or step.role == "browser" else f"{step.node_type} {call.code}"
         theirs = kept.packages_named(text, node_exec.exec_user_key(self.user))
         return (
-            not secret_names(call.code) and theirs == kept.packages_named(text, *self.steps.stores)
+            not secret_names(call.code) and server_runs.FUNCTION not in call.code
+            and theirs == kept.packages_named(text, *self.steps.stores)
             and _same_datasets(call.code, self.user, self.project)
         )
 

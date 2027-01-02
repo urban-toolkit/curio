@@ -6,7 +6,7 @@ typed, and ``ensemble``, a document in plain JSON. The backend asks that server
 about it (``backend/app/execution/run_servers.py``), and the sandbox gives the
 node's code a folder with the answer, the document and the files of the runs
 (``sandbox/util/staging.py``), which ``curio_load_runs`` finds by the setup's
-digest (``sandbox/util/server_runs.py``).
+digest (``sandbox/util/loaded_runs.py``).
 
 An answer comes from another machine, so it is data: :func:`checked` takes what
 it knows of one, each word of its own kind and within its limit, and refuses the
@@ -161,7 +161,7 @@ def _files(files: object) -> list[dict]:
         name, sha256, size = file.get("name"), file.get("sha256"), file.get("size")
         if (
             not _fits(_NAME_RE, name) or len(name) > _MOST_WORD or not _fits(_DIGEST_RE, sha256)
-            or type(size) is not int or not 0 <= size <= MOST_FILE
+            or type(size) is not int or not 0 < size <= MOST_FILE
         ):
             raise Unreadable
         kept.append({"name": name, "sha256": sha256, "size": size})

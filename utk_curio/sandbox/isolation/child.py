@@ -1067,6 +1067,7 @@ def run_node(request, namespace_factory):
                 # The map tiles the parent linked, under the scratch directory.
                 tiles=request.get("tiles") or {},
                 tiles_base=scratch_dir,
+                server_runs=request.get("server_runs") or {},
                 accounts=accounts,
             )
 

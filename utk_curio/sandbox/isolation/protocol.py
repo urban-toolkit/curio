@@ -557,6 +557,7 @@ def build_exec_request(
     tiles=None,
     accounts=None,
     document_rules=None,
+    server_runs=None,
 ):
     """Assemble the request the parent hands to the zygote.
 
@@ -624,6 +625,8 @@ def build_exec_request(
         # {datasetId: {"folder": the linked tiles, relative to scratch_dir,
         # "calls": {call_key: [[tile id, ending or None], ...]}}}.
         "tiles": dict(tiles or {}),
+        # {digest of a setup: the folder of its runs}: curio_load_runs.
+        "server_runs": dict(server_runs or {}),
         "media_dir": str(media_dir) if media_dir else None,
         "accounts": list(accounts or []),
         "session_imports": list(session_imports or []),

@@ -268,6 +268,7 @@ def _file_identity(path: str) -> list:
 
 def datasets_read(
     code: str, project_id: str, user, *, paths: Optional[dict] = None, seen: Optional[dict] = None,
+    runs: Optional[dict] = None,
 ) -> dict:
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
     dataset under the same id changes its identity, and so does a download of
@@ -280,7 +281,9 @@ def datasets_read(
     A folder or a file outside Curio that *code* names is beside them, by its
     path: *seen* is what a look found there (``named_paths.look``), made here
     without it. One no look could read is the same as no other, so a result
-    made from it is always out of date."""
+    made from it is always out of date. *runs* is what the servers have of the
+    runs *code* loads (``run_servers.seen``), or had when the run asked them
+    (``run_servers.Brought``)."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.execution import named_paths, node_exec
@@ -302,6 +305,7 @@ def datasets_read(
             for dataset_id, path in sorted(paths.items())
         },
         **{path: found if isinstance(found, list) else secrets.token_hex(16) for path, found in seen.items()},
+        **(runs or {}),
     }
 
 
@@ -1744,6 +1748,27 @@ def sweep_tiles_quietly() -> None:
         log.exception("could not sweep the map tiles")
 
 
+def sweep_server_runs_quietly() -> None:
+    """Remove the files of servers' runs that no run read for :data:`KEPT_DAYS`
+    and the notes of what was asked about outputs that are gone
+    (``server_runs_store.sweep``), logging a failure rather than raising it."""
+    from utk_curio.backend.app.execution import server_runs_store
+    from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.app.projects.models import Project
+
+    def outputs() -> set:
+        names = {entry.output_path for entry in KeptStepOutput.query.all()}
+        for project in Project.query.all():
+            manifest = storage.read_manifest(owner_key(project.id), project.id) or {}
+            names.update(entry.get("filename") for entry in manifest.get("outputs") or [])
+        return names
+
+    try:
+        server_runs_store.sweep(outputs)
+    except Exception:  # noqa: BLE001 - the next sweep tries again
+        log.exception("could not sweep the files of servers' runs")
+
+
 _prune_timer: Optional[threading.Timer] = None
 
 
@@ -1770,6 +1795,7 @@ def start_prune_scheduler(app) -> None:
                 sweep_store_quietly()
                 sweep_kept_media_quietly()
                 sweep_tiles_quietly()
+                sweep_server_runs_quietly()
                 media_grants.open_saved_outputs_quietly()
         finally:
             _schedule(PRUNE_INTERVAL_HOURS * 3600)
