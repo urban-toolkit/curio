@@ -146,7 +146,6 @@ def own_keys() -> tuple[tuple[str, str], ...]:
     found = [(DEPLOYMENT_LLM_KEY, endpoint.api_key)
              for endpoint in (getattr(config, "DEFAULT_LLM_ENDPOINTS", None) or ())
              if isinstance(getattr(endpoint, "api_key", None), str)]
-    found += [(RUN_SERVER_KEY, server.key) for server in config.RUN_SERVERS.values()]
     found += [(SOURCE_KEY, value) for variable, value in os.environ.items()
               if variable.startswith(DEFAULT_VARIABLE_PREFIX) and not is_own_setting(variable) and value.strip()]
     _own = tuple(found)
