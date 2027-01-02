@@ -262,6 +262,9 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     told = server()
     assert told["runs"] == [{"name": run, "state": "on hold"} for run in ("root", "wsm6", "bmj")]
     assert _senders(told) == [ana]
+    frame_nodes(page, (SETTINGS, RUNS, STATE))
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-sent-near", fit_reactflow=False, sweep_toasts=True)
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-sent-whole")
     _picture(page, "sent", SETTINGS, RUNS, STATE)
 
     # 2. Once more, and nothing is sent. Only the node that found no hour tries again.
@@ -279,6 +282,9 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
         })
 
     _leaves_and_opens(page, base, token, project_id, "Stale", ON_HOLD, the_server_goes_on)
+    frame_nodes(page, (RUNS, STATE, CHART))
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-as-it-opens-near", fit_reactflow=False, sweep_toasts=True)
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-as-it-opens-whole")
     assert _run_all(page, token, project_id) == {RUNS, OVER_TIME, RAIN}
     _says(page, RUNS, "Done")
     _prints(page, RUNS, NOT_RESTARTED)
@@ -287,6 +293,9 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     assert_vega_canvas_rendered(page, CHART)
     told = server()
     assert told["runs"] == AT_THE_SERVER and _senders(told) == [ana] * 2
+    frame_nodes(page, (RUNS, STATE, CHART))
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-after-run-all-near", fit_reactflow=False, sweep_toasts=True)
+    save_workflow_test_screenshot(page, "wrf-runs", test_name="look-after-run-all-whole")
     _picture(page, "hours-later", RUNS, STATE, CHART)
 
     # 4. Nothing new.
