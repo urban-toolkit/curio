@@ -35,7 +35,7 @@ import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inItsTablesWorkspace, inputRow, keyValues,
     loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
     selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
-    withReadableHeights, writtenTables,
+    withoutInputRow, withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -125,9 +125,10 @@ import type { ViewArrangement } from '@urban-toolkit/autk-grammar';
 import { askedQuietly } from '../../services/runs/dashboardRunSteps';
 import { leaveEditMap, mapSession, onMapSession, registerEditMap } from '../../utils/editFeatures/mapEditBus';
 import {
-    drawnFeatureAt, drawnTablesOf, featurePositions, handedFeaturesOf, layerIdFor, mapDrawingOf, mapLayerOf, mapStateOf, pickOn,
-    restoreMapLayers, showForEdits, snapshotBeforeSolo, snapshotMapLayers, tilesPickedOn, type DrawnTables, type EditsView,
-    type HandedFeature, type MapDrawing, type MapLayerState, type MapTableState,
+    drawnFeatureAt, drawnTablesOf, featurePositions, handedFeaturesOf, highlightedLayerOf, layerIdFor, mapDrawingOf, mapLayerOf,
+    mapStateOf, mapsWithoutMarks, markLayersOf, markRefsOf, pickedRef, pickOn, restoreMapLayers, showForEdits, snapshotBeforeSolo,
+    snapshotMapLayers, tilesPickedOn, type DrawnTables, type EditsView, type HandedFeature, type MapDrawing, type MapLayerState,
+    type MapTableState, type MarkLayer,
 } from './autkMapState';
 import {
     agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
@@ -784,13 +785,18 @@ export const useAutkGrammarBehavior = (
     // the input row each position of its layer stands for (`drawnRows`): read
     // the first time a pick or a highlight on that layer needs it, by key.
     // `tagged` holds the keys of the tables whose features carry their input
-    // row.
+    // row. `marks` holds the layers of marks the maps drew, each with the input
+    // row of each of its marks (autkMapState `markLayersOf`).
     const drawnRef = useRef<{
         grammar: unknown;
         tagged: ReadonlySet<string>;
         tables: ReadonlyMap<string, readonly any[]>;
+        marks: readonly MarkLayer[];
         rows: Map<string, Promise<number[] | null>>;
     } | null>(null);
+    // The layers of marks that map *index* of *grammar* drew of the table of *key*.
+    const marksDrawnOf = (grammar: unknown, index: number | undefined, key: string): MarkLayer[] =>
+        (drawnRef.current?.grammar === grammar ? drawnRef.current!.marks : []).filter((layer) => layer.index === index && layer.key === key);
     // A table a map of the last draw drew, as it was handed its features, or
     // null for one no map drew.
     const drawnFeaturesOf = (grammar: any, workspace: string | undefined, table: string): Promise<any[] | null> | null => {
@@ -814,12 +820,15 @@ export const useAutkGrammarBehavior = (
         return workspace !== undefined && root.startsWith(`${workspace}/`) ? root.slice(workspace.length + 1) : root;
     };
     // The positions are those the layer of *table* drew on the map of index
-    // *mapIndex* (autkViews), else on the last map that draws it.
+    // *mapIndex* (autkViews), else on the last map that draws it: those of the
+    // marks of the layer *layerId*, when it is one of marks.
     const drawnRowsOf = (
-        grammar: any, workspace: string | undefined, table: string, mapIndex?: number,
+        grammar: any, workspace: string | undefined, table: string, mapIndex?: number, layerId?: string,
     ): Promise<number[] | null> | null => {
         const drawn = drawnRef.current;
         const key = autkTableKey(workspace, table);
+        const marks = marksDrawnOf(grammar, mapIndex, key).find(({ id }) => id === layerId);
+        if (marks) return Promise.resolve(marks.rows);
         const features = drawn?.tagged.has(key) ? drawnFeaturesOf(grammar, workspace, table) : null;
         if (!drawn || !features) return null;
         const rowsKey = mapIndex === undefined ? key : JSON.stringify([mapIndex, key]);
@@ -978,11 +987,12 @@ export const useAutkGrammarBehavior = (
     const agentLayerOf = (view: DrawnView, entry: AgentSelectionEntry): { layer: string; fields: string[] } | null => {
         const layer = view.kind === 'plot' ? view.entry?.dataRef : (entry.layer ?? pickLayerOf(view.entry));
         if (typeof layer !== 'string' || (view.kind === 'plot' && entry.layer !== undefined && entry.layer !== layer)) return null;
-        const keyed = view.kind === 'plot'
-            ? view.entry
-            : (Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : []).find((l: any) => l?.dataRef === layer);
-        const fields = keyed ? selectFieldsOf(keyed) : null;
-        return fields?.includes(entry.field) ? { layer, fields } : null;
+        // A map can draw several layers of one table, of which one names its rows.
+        const keyed: any[] = view.kind === 'plot'
+            ? [view.entry]
+            : (Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : []).filter((l: any) => l?.dataRef === layer);
+        const fields = keyed.map(selectFieldsOf).find((named) => named?.includes(entry.field));
+        return fields ? { layer, fields } : null;
     };
     /** The rows of the input table *layer* of *workspace* holding *entry*'s values, as a pick reads them, and how many values they hold. */
     const agentRowsOf = (entry: AgentSelectionEntry, layer: string, workspace: string | undefined) => {
@@ -1367,7 +1377,7 @@ export const useAutkGrammarBehavior = (
             (table) => layerIdFor({ map: entry }, table),
             async (table, key, id) => featurePositions(
                 inputFeatures[autkTableKey(workspace, table)] ?? [],
-                (await drawnRowsOf(grammar, workspace, table, index))
+                (await drawnRowsOf(grammar, workspace, table, index, layerIdFor({ map: entry }, table)))
                     ?? loadOrders[autkTableKey(workspace, table)]?.map,
                 key,
                 id,
@@ -2087,7 +2097,12 @@ export const useAutkGrammarBehavior = (
                         coordinateFormat: coordinateFormatOf(l.geojson, l.name),
                         ...(l.type && l.type !== 'polygons' ? { layerType: l.type } : {}),
                         ...(l.workspace ? { workspace: l.workspace } : {}),
-                    }));
+                    })).map((source) => {
+                        // A pick on a mark finds its row by the row the mark carries, which a table of the input has already.
+                        if (!markRefsOf(spec).some(({ entry, ref }) => autkTableKey(autkWorkspaceOf(entry), ref.dataRef) === tableKeyOf(source))) return source;
+                        taggedTables.push(tableKeyOf(source));
+                        return loadableSource(source as any, { tagRows: true }).source as typeof source;
+                    });
                     // The raster tables the data section made (a heatmap, a
                     // GeoTIFF), drawn as every raster is (adapters/node/autkRasters),
                     // each in the workspace it was made in. A GeoTIFF too large to
@@ -2625,8 +2640,10 @@ export const useAutkGrammarBehavior = (
                 // with it its DuckDB worker, before anything waits on the
                 // page (autkDbClose).
                 let drawnTables: ReturnType<typeof drawnTablesOf>;
+                let marks: MarkLayer[];
                 try {
                     drawnTables = drawnTablesOf(grammar, spec);
+                    marks = markLayersOf(grammar, spec);
                 } finally {
                     database.close();
                 }
@@ -2712,7 +2729,7 @@ export const useAutkGrammarBehavior = (
                 specRef.current    = spec;
                 wired = true;
                 panesRef.current   = panes;
-                drawnRef.current   = { grammar, tagged: new Set(taggedTables), tables: drawnTables, rows: new Map() };
+                drawnRef.current   = { grammar, tagged: new Set(taggedTables), tables: drawnTables, marks, rows: new Map() };
                 writtenFromRef.current = writtenFrom;
 
                 // Grammar → Curio: forward map-picking and plot-selection events to
@@ -2727,18 +2744,14 @@ export const useAutkGrammarBehavior = (
                     // say, roads ends up marking surface features), the
                     // workspace of that layer's table, and the key columns the
                     // view names its rows by, if any (selectFields). A picked
-                    // map layer is the one the pick names (`pickOn`); a plot's
-                    // source is its dataRef.
-                    const keysOf = (layerRef: string | undefined, view: DrawnView) => view.kind === 'map'
-                        ? selectFieldsOf((Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : [])
-                            .find((l: any) => l?.dataRef === layerRef))
-                        : selectFieldsOf(view.entry);
-
+                    // map layer is the one the pick names (`pickOn`), by its
+                    // id on the map; a plot's source is its dataRef.
                     const sendInteraction = (
                         selection: number[],
                         layerRef: string | undefined,
                         view: DrawnView,
                         order: number[] | null | undefined,
+                        layerId?: string,
                     ) => {
                         // Rows of the input, not positions in what was drawn.
                         const rows = selection.map((position) => inputRow(position, order));
@@ -2746,7 +2759,7 @@ export const useAutkGrammarBehavior = (
                         // as a Vega-Lite point select over fields does (#847), so
                         // a chart over other rows finds the ones they name. A
                         // pick on rows that hold none selects nothing.
-                        const fields = keysOf(layerRef, view);
+                        const fields = selectFieldsOf(view.kind === 'map' ? pickedRef(view.entry, layerRef, layerId) : view.entry);
                         const workspace = autkWorkspaceOf(view.entry);
                         const data = fields && layerRef
                             ? keyValues(rows, inputFeaturesRef.current[autkTableKey(workspace, layerRef)] ?? [], fields)
@@ -2768,12 +2781,21 @@ export const useAutkGrammarBehavior = (
                         selection: number[],
                         layerRef: string | undefined,
                         view: DrawnView,
+                        layerId?: string,
                     ) => {
                         // A pick names positions in the layer as its map drew
                         // it, and a brush positions in the table the plot holds,
                         // which for a table a pass wrote is what the pass kept,
-                        // each a table of the view's workspace.
+                        // each a table of the view's workspace. A pick of marks
+                        // names their rows, each once.
                         const workspace = autkWorkspaceOf(view.entry);
+                        const picked = layerRef && view.kind === 'map'
+                            ? marksDrawnOf(grammar, view.index, autkTableKey(workspace, layerRef)).find(({ id }) => id === layerId)
+                            : undefined;
+                        if (picked) {
+                            sendInteraction([...new Set(selection.flatMap((mark) => picked.rows[mark] ?? []))], layerRef, view, null, layerId);
+                            return;
+                        }
                         const loaded = layerRef
                             ? loadOrdersRef.current[autkTableKey(workspace, layerRef)]?.[view.kind === 'map' ? 'map' : 'load']
                             : null;
@@ -2781,13 +2803,13 @@ export const useAutkGrammarBehavior = (
                             : view.kind === 'map' ? drawnRowsOf(grammar, workspace, layerRef, view.index)
                                 : writtenRowsOf(grammar, layerRef, workspace);
                         if (!drawn) {
-                            sendInteraction(selection, layerRef, view, loaded);
+                            sendInteraction(selection, layerRef, view, loaded, layerId);
                             return;
                         }
                         void drawn.then((order) => {
                             // A view drawn again since shows none of this selection.
                             if (grammarRef.current !== grammar) return;
-                            sendInteraction(selection, layerRef, view, order ?? loaded);
+                            sendInteraction(selection, layerRef, view, order ?? loaded, layerId);
                         });
                     };
 
@@ -2812,7 +2834,7 @@ export const useAutkGrammarBehavior = (
                             return;
                         }
                         const picked = pickOn(grammar, spec, mapId, layerId, panes);
-                        if (picked) emitInteraction(selection, picked.table, { kind: 'map', index: picked.index, entry: picked.entry });
+                        if (picked) emitInteraction(selection, picked.table, { kind: 'map', index: picked.index, entry: picked.entry }, layerId);
                     });
                     const off2 = grammar.interactions.on('plot:selection', ({ plotId, selection }) => {
                         takenRef.current = receivedNow();
@@ -2947,7 +2969,16 @@ export const useAutkGrammarBehavior = (
                 // each compute pass it left out, the rows a map has no shape to
                 // draw of and why a map goes without its image.
                 const unshaped = await rowsNoMapDraws(spec, (grammar as any)?.data);
-                const note = [partialRenderNote(renderCounts), ...leftOut, ...unshaped, ...unread].filter(Boolean).join(' ');
+                // A layer of marks that drew none, as one of a column left
+                // empty, counts as none asked for.
+                const unmarked = markRefsOf(spec).length - marks.length;
+                const counted = {
+                    ...renderCounts,
+                    layersRequested: renderCounts.layersRequested! - unmarked,
+                    layersDrawn: renderCounts.layersDrawn! - unmarked,
+                };
+                const note = [partialRenderNote(counted), ...mapsWithoutMarks(spec, marks), ...leftOut, ...unshaped, ...unread]
+                    .filter(Boolean).join(' ');
                 if (note) summary = note;
                 if (!preview) unread.forEach(reportMapProblem);
                 if (drawing?.sheet) await showRedrawn(grammar, drawing, lit);
@@ -3157,7 +3188,7 @@ export const useAutkGrammarBehavior = (
                 grammarRef.current = null;
                 specRef.current = null;
             }
-            const msg = describeError(err);
+            const msg = withoutInputRow(describeError(err));
             logFailure(msg);
             emit({ code: 'error', content: msg });
             showToast(msg, 'error');
@@ -3585,8 +3616,18 @@ export const useAutkGrammarBehavior = (
             // (`pickedComps`), which the grammar's run lit as it drew it, as
             // a plot keeps its `selection` below: they are already positions
             // among the features the layer draws.
-            const picked: number[] = Array.isArray(ref.pickedComps) ? ref.pickedComps.filter(Number.isInteger) : [];
-            return { kind: 'map' as const, index, table: ref.dataRef, positions: positions.length > 0 ? positions : picked };
+            const orPicked = (lit: number[], layer: any): number[] =>
+                (lit.length > 0 || !Array.isArray(layer.pickedComps) ? lit : layer.pickedComps.filter(Number.isInteger));
+            // A table drawn as marks lights, in each layer of them, the marks
+            // of those rows: a row can have several, or none.
+            const marks = marksDrawnOf(grammar, index, key)
+                .map(({ id, ref: layer, rows }) => ({ id, positions: orPicked(tablePositions(mapRows[at], rows), layer) }));
+            const named = marks.length > 0 ? highlightedLayerOf(grammar, ref.dataRef, index) : undefined;
+            return {
+                kind: 'map' as const, index, table: ref.dataRef,
+                positions: marks.find(({ id }) => id === named)?.positions ?? orPicked(positions, ref),
+                ...(marks.length > 0 ? { marks } : {}),
+            };
         });
         for (const [index, plotSpec] of plotEntries(spec).entries()) {
             // A plot of a table a pass wrote holds the rows the pass kept.

@@ -319,10 +319,12 @@ export function receivedByView<T extends { toView?: unknown }>(
 /**
  * What a view of a node lights: a table on one of its maps, by the map's
  * index, the map tiles a map draws under its layers, by the title of its
- * basemap and the tiles' numbers, or one of its plots, by its key.
+ * basemap and the tiles' numbers, or one of its plots, by its key. A table
+ * that a map draws marks of has, beside the positions autk-grammar takes for
+ * it, those of each of its layers of marks (*marks*), by the layer's id.
  */
 export type LitView =
-    | { kind: 'map'; index: number; table: string; positions: number[] }
+    | { kind: 'map'; index: number; table: string; positions: number[]; marks?: Array<{ id: string; positions: number[] }> }
     | { kind: 'tiles'; index: number; title: string; positions: number[] }
     | { kind: 'plot'; plot: string; positions: number[] };
 
@@ -343,26 +345,34 @@ export const litKey = (view: LitView): string => {
  * view whose own positions did not change is not asked again, and a clear
  * never undoes what a view's light carried on to another.
  *
+ * autk-grammar finds the marks of a row in the other layers of its table by
+ * the one that picks, where the row can have none. So each layer of marks is
+ * then lit at its own positions, on the map itself.
+ *
  * Map tiles are lit on the map itself: autk-grammar reads a basemap's title as
  * a table's name when any map has a layer of that name.
  */
 export function lightViews(grammar: any, views: readonly LitView[], lit: Map<string, string>): void {
     const asked = new Map<string, LitView>();
     for (const view of views) if (!asked.has(litKey(view))) asked.set(litKey(view), view);
-    const changed = [...asked.values()].filter((view) => lit.get(litKey(view)) !== JSON.stringify(view.positions));
+    const marksOf = (view: LitView) => (view.kind === 'map' && view.marks) || [];
+    const shows = (view: LitView) => JSON.stringify(marksOf(view).length > 0 ? [view.positions, marksOf(view)] : view.positions);
+    const isLit = (view: LitView) => [view, ...marksOf(view)].some(({ positions }) => positions.length > 0);
+    const changed = [...asked.values()].filter((view) => lit.get(litKey(view)) !== shows(view));
     const call = (view: LitView) => {
         if (view.kind === 'tiles') {
             grammarMaps(grammar)[view.index]?.setSelection?.(view.title, view.positions);
         } else if (view.kind === 'map') {
             if (view.positions.length === 0) grammar?.clearHighlightOnMap?.(view.table, view.index);
             else grammar?.highlightOnMap?.(view.table, view.positions, view.index);
+            for (const { id, positions } of marksOf(view)) grammarMaps(grammar)[view.index]?.setSelection?.(id, positions);
         } else if (view.positions.length === 0) {
             grammar?.clearHighlightOnPlot?.(view.plot);
         } else {
             grammar?.setPlotSelection?.(view.plot, view.positions);
         }
     };
-    for (const view of changed) if (view.positions.length === 0) call(view);
-    for (const view of changed) if (view.positions.length > 0) call(view);
-    for (const view of changed) lit.set(litKey(view), JSON.stringify(view.positions));
+    for (const view of changed) if (!isLit(view)) call(view);
+    for (const view of changed) if (isLit(view)) call(view);
+    for (const view of changed) lit.set(litKey(view), shows(view));
 }

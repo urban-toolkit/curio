@@ -1069,6 +1069,10 @@ export type LoadOrder = { load: number[] | null; map: number[] | null };
  */
 export const INPUT_ROW = "__curio_row";
 
+/** *text*, what Autark says of a table a map draws, without the input row among the columns it lists. */
+export const withoutInputRow = (text: string): string =>
+  text.replace(new RegExp(`(?:, | and )${INPUT_ROW}\\b|\\b${INPUT_ROW}(?:, | and )`, "g"), "");
+
 /**
  * The source as autk-db will load it, and the order that lets a pick or a
  * highlight still name the input's rows. The rows go through
@@ -1143,11 +1147,16 @@ export function inputRow(position: number, order: number[] | null | undefined): 
   return order ? order[position] ?? position : position;
 }
 
-/** The table positions of these input rows; a row that is not drawn has none. */
+/** The table positions of these input rows; a row that is not drawn has none, and one that a layer draws several marks of has each of theirs. */
 export function tablePositions(rows: number[], order: number[] | null | undefined): number[] {
   if (!order) return rows;
-  const at = new Map(order.map((row, position) => [row, position]));
-  return rows.flatMap((row) => (at.has(row) ? [at.get(row)!] : []));
+  const at = new Map<number, number[]>();
+  order.forEach((row, position) => {
+    const positions = at.get(row);
+    if (positions) positions.push(position);
+    else at.set(row, [position]);
+  });
+  return rows.flatMap((row) => at.get(row) ?? []);
 }
 
 /**

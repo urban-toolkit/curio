@@ -18,7 +18,8 @@
  * table such a pass reads or such a map draws is counted once it is loaded
  * (`countedLoads`): one that lost a row fails the run, named. The document's
  * own data section loads before that, on a database of its own, where each
- * table of a file goes in a workspace of its own (`loadedAlone`).
+ * table of a file goes in a workspace of its own (`loadedAlone`). A map that
+ * draws marks has its line too: a piece of street cut in two has no one mark.
  *
  * **True proportions.** autk-db's own system, World Mercator, stretches the
  * ground and leaves heights as they are: by a third at New York, so a street
@@ -66,6 +67,8 @@ const isShade = (pass: any): boolean => passKind(pass) === 'shade';
 const standsAt = (map: any): boolean => map?.camera?.standAt !== undefined;
 
 const drawsWindows = (map: any): boolean => listOf(map?.layerRefs).some((ref) => ref?.layerType === 'windows');
+
+const drawsMarks = (map: any): boolean => listOf(map?.layerRefs).some((ref) => ref?.mark !== undefined);
 
 /** The workspaces where a pass of *spec* measures what is seen from places, or a map stands at one or draws windows. */
 const workspacesSeen = (spec: any): Set<string | undefined> => new Set([
@@ -240,15 +243,15 @@ function lineAround(boxes: readonly Box[], unit: 'degrees' | 'metres' | null): F
 /**
  * The sources a run loads before *sources*, the tables it hands autk-db: for
  * each workspace where a pass of *spec* measures what is seen from places, or
- * a map stands at one or draws windows, a line around all its tables, so that
- * autk-db cuts none of them to another. None for a workspace of one table,
+ * a map stands at one, or draws windows or marks, a line around all its
+ * tables, so that autk-db cuts none of them to another. None for a workspace of one table,
  * which nothing cuts. Throws, in words, for tables in systems that cannot be
  * laid over one another here: neither the page nor the server knows one of them
  * (utils/editFeatures/layerCoordinates `proj4Has`).
  */
 export async function areaLines(spec: any, sources: readonly Source[]): Promise<Source[]> {
     const lines: Source[] = [];
-    for (const workspace of workspacesSeen(spec)) {
+    for (const workspace of new Set([...workspacesSeen(spec), ...listOf(spec?.map).filter(drawsMarks).map(autkWorkspaceOf)])) {
         const placed = sources.filter((source) => isTable(source) && autkWorkspaceOf(source) === workspace)
             .flatMap((source) => {
                 const box = boxOf(source);

@@ -12,8 +12,8 @@
  */
 import { grammarMaps } from './autkMapDrawing';
 import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
-import { mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, type ViewPanes } from './autkViews';
-import { INPUT_ROW, drawnFeatures, tablePositions } from '../../utils/autkInput';
+import { mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, type MapLayerRef, type ViewPanes } from './autkViews';
+import { INPUT_ROW, drawnFeatures, drawnRows, tablePositions } from '../../utils/autkInput';
 import { TOP_KEYS } from '../../utils/buildingHeight';
 import { idKey } from '../../utils/editFeatures/applyEdits';
 import { isMapEditToolLayer } from '../../utils/editFeatures/mapEditLayers';
@@ -75,6 +75,84 @@ const layerIdOfRef = (ref: any): string =>
 
 /** The layers the map *entry* of a document draws. */
 const refsOf = (entry: any): any[] => (Array.isArray(entry?.layerRefs) ? entry.layerRefs : []);
+
+/** A layer a run drew of a table, as autk-grammar's `mapLayers` lists it: its map, its id there, and the collection the run handed autk-map for it. */
+type LayerOfARun = { map?: any; layerId?: unknown; collection?: { features?: unknown } };
+
+/** The layers the maps of *grammar* drew of *table*, the last on top: those of the map *mapIndex*, or of every map. */
+function layersDrawnOf(grammar: unknown, table: string, mapIndex?: number): LayerOfARun[] {
+    const lookup = (grammar as { mapLayers?: (dataRef: string, mapId?: number) => unknown } | null | undefined)?.mapLayers;
+    if (typeof lookup !== 'function') return [];
+    try {
+        const layers = lookup.call(grammar, table, mapIndex);
+        return Array.isArray(layers) ? layers : [];
+    } catch {
+        // A layer the grammar cannot find is none it drew.
+        return [];
+    }
+}
+
+/**
+ * A layer of marks a run drew (a layer's `mark`): the index of its map, the
+ * key of its table, its id on the map, its entry of the document, and the
+ * input row of each mark, in the order the map numbers them. A row can have
+ * several marks, or none, so each such layer numbers its own.
+ */
+export type MarkLayer = { index: number; key: string; id: string; ref: any; rows: number[] };
+
+/** The layers of marks the maps of *spec* ask for, in its order. */
+export const markRefsOf = (spec: any): MapLayerRef[] =>
+    mapLayerRefs(spec).filter(({ ref }) => ref?.mark !== undefined && typeof ref.dataRef === 'string');
+
+/**
+ * Those of the layers of marks *spec* asks for (`markRefsOf`) that the run of
+ * *grammar* on it drew. autk-grammar leaves one out of its map that has no
+ * mark to draw: its `mark` names no column or no size, or no row has a value
+ * there.
+ */
+export function markLayersOf(grammar: unknown, spec: any): MarkLayer[] {
+    const marks: MarkLayer[] = [];
+    for (const { index, entry, ref } of markRefsOf(spec)) {
+        const id = layerIdOfRef(ref);
+        const layer = layersDrawnOf(grammar, ref.dataRef, index).find((each) => each.layerId === id);
+        if (!layer || marks.some((each) => each.index === index && each.id === id)) continue;
+        const features = layer.collection?.features;
+        marks.push({
+            index, key: autkTableKey(autkWorkspaceOf(entry), ref.dataRef), id, ref,
+            rows: (Array.isArray(features) ? drawnRows(features) : null) ?? [],
+        });
+    }
+    return marks;
+}
+
+/**
+ * What a node says of each map of *spec* that asks for marks and drew none of
+ * them, of those the run drew (*marks*): in a document of several maps, by its
+ * place.
+ */
+export function mapsWithoutMarks(spec: any, marks: readonly MarkLayer[]): string[] {
+    const asking = [...new Set(markRefsOf(spec).map(({ index }) => index))];
+    const named = (index: number) => (mapEntries(spec).length > 1 ? `Map ${index + 1}` : 'The map');
+    return asking.filter((index) => !marks.some((layer) => layer.index === index))
+        .map((index) => `${named(index)} draws no mark: a column or a size is missing, or every value of the column is 0.`);
+}
+
+/**
+ * The layer of map *index* of *grammar* whose positions its `highlightOnMap`
+ * takes for *table*, by its id: the one that picks, else the last that draws
+ * the table.
+ */
+export function highlightedLayerOf(grammar: unknown, table: string, index: number): unknown {
+    const layers = layersDrawnOf(grammar, table, index);
+    const picking = idOf(layers[0]?.map?.activeClickLayer);
+    return (layers.find(({ layerId }) => layerId === picking) ?? layers[layers.length - 1])?.layerId;
+}
+
+/** The layer of the map *entry* that a pick on *table* is on: the one of id *layerId*, else the first that draws the table. */
+export function pickedRef(entry: any, table: string | undefined, layerId: string | undefined): any {
+    const drawing = refsOf(entry).filter((ref) => table !== undefined && ref?.dataRef === table);
+    return drawing.find((ref) => layerIdOfRef(ref) === layerId) ?? drawing[0];
+}
 
 /** The table that the layer of id *layerId* draws, among the layers *refs* of a map; null when none of them has that id. */
 function tableOfLayer(refs: readonly any[], layerId: string): string | null {
@@ -253,7 +331,9 @@ function pointDrift(map: any, layer: any, features: readonly any[]): number | nu
  * the features autk-db exported for it (*drawn*), not through the input's
  * rows; beside how many of its positions name an input row (*drawn*), as a
  * pick and a highlight read them. With *mapIndex*, the layers of that map of
- * the grammar's maps; without it, the last map that draws each table. The
+ * the grammar's maps; without it, the last map that draws each table. A layer
+ * of marks is under its own id, since a map can draw several of one table,
+ * with the marks it lights, each with the columns of its row. The
  * e2e tests read it (`window.__curio_mapState`).
  */
 export async function mapStateOf(
@@ -263,6 +343,23 @@ export async function mapStateOf(
     const out: Record<string, MapTableState> = {};
     for (const ref of layerRefsOf(spec)) {
         const table = bareRef(ref?.dataRef);
+        if (ref?.mark !== undefined) {
+            const id = layerIdOfRef(ref);
+            const { map, collection } = layersDrawnOf(grammar, table, mapIndex).filter(({ layerId }) => layerId === id).pop() ?? {};
+            const layer = layersOf(map).find((each) => idOf(each) === id);
+            if (!layer) continue;
+            const marks: any[] = Array.isArray(collection?.features) ? collection.features : [];
+            const positions: number[] = Array.isArray(layer.highlightedIds) ? layer.highlightedIds : [];
+            out[id] = {
+                pick: layer.layerRenderInfo?.isClick === true,
+                lit: positions.map((position) => ownProperties(marks[position])),
+                positions,
+                drawn: Array.isArray(layer.components) ? layer.components.length : 0,
+                rows: drawnRows(marks)?.length ?? null,
+                pointDrift: null,
+            };
+            continue;
+        }
         const layer = table ? mapLayerOf(grammar, table, mapIndex) : null;
         if (!layer) continue;
         const features = (await drawn.features(table)) ?? [];
@@ -765,25 +862,19 @@ export function handedFeaturesOf(grammar: unknown, table: string, mapIndex: numb
  * `collection` 5.7.0 gives), each feature with a geometry, in the order
  * autk-db exported them (utils/autkInput `drawnFeatures`). Read as the run
  * ends, so that a pick or a highlight reads them once the run's database has
- * ended. A table no layer drew, and a raster, have none.
+ * ended. A table no layer drew, and a raster, have none, and nor has a table
+ * that marks alone are drawn of, which hold its rows their own way
+ * (`markLayersOf`).
  */
 export function drawnTablesOf(grammar: unknown, spec: any): Map<string, any[]> {
-    type Drawn = { collection?: { features?: unknown } };
     const tables = new Map<string, any[]>();
-    const lookup = (grammar as { mapLayers?: (dataRef: string, mapId?: number) => Drawn[] } | null | undefined)?.mapLayers;
-    if (typeof lookup !== 'function') return tables;
     for (const { index, entry, ref } of mapLayerRefs(spec)) {
-        if (typeof ref?.dataRef !== 'string') continue;
+        if (typeof ref?.dataRef !== 'string' || ref.mark !== undefined) continue;
         const key = autkTableKey(autkWorkspaceOf(entry), ref.dataRef);
         if (tables.has(key)) continue;
-        let layers: unknown;
-        try {
-            layers = lookup.call(grammar, ref.dataRef, index);
-        } catch {
-            // A layer the grammar cannot find has no features to keep.
-            continue;
-        }
-        const handed = (Array.isArray(layers) ? layers as Drawn[] : [])
+        const marks = new Set<unknown>(refsOf(entry).filter((each) => each?.mark !== undefined).map(layerIdOfRef));
+        const handed = layersDrawnOf(grammar, ref.dataRef, index)
+            .filter((layer) => !marks.has(layer?.layerId))
             .map((layer) => layer?.collection)
             .find((collection) => Array.isArray(collection?.features));
         if (handed) tables.set(key, drawnFeatures(handed as { features: any[] }));
