@@ -349,7 +349,7 @@ def test_old_news_of_a_run_changes_nothing(place):
     place.round()
     assert place.store.numbered(1)["state"] == DONE
 
-    assert not place.store.update(old, state=RUNNING, step="last hours")
+    assert not place.store.update(old, state=RUNNING, step="its last hours")
     place.work._told(old, {"job": 1, "state": "RUNNING", "why": "None"})
     place.work.look()
     assert place.store.numbered(1)["state"] == DONE
@@ -621,7 +621,7 @@ def test_stop_drop_and_show(place):
 
     assert place.tell("stop", 2)["refused"] == "Run 2 does not go. wrf drop 2 takes it away."
     assert place.tell("stop", 1)["text"] == "Run 1 is stopped. Its finished hours stay."
-    assert place.ask(ensemble("root"), send=False)["root"]["says"] == "Its owner stopped it."
+    assert place.ask(ensemble("root"), send=False)["root"]["says"] == f"It was stopped on {NAME}."
     assert place.tell("drop", 1)["refused"] == "Run 1 is not on hold, or has hours of an earlier start."
     assert place.tell("drop", 3)["text"] == "Run 3 is gone." and place.tell("drop", 3)["refused"] == "There is no run 3."
     assert place.tell("drop", 99)["refused"] == "There is no run 99." and place.tell("explode", 2)["refused"] == "The command does not know this."

@@ -275,9 +275,9 @@ class Work:
         elif state in LIVE:
             news = {"state": RUNNING, "step": step_of(log), "left_s": self._seconds_left(run, now)}
         elif state == "COMPLETED":
-            news = {**ended, "state": RUNNING, "step": "last hours", "whole": 1}
+            news = {**ended, "state": RUNNING, "step": "its last hours", "whole": 1}
         elif state == "CANCELLED":
-            news = {**ended, "state": STOPPED, "says": "It was stopped."}
+            news = {**ended, "state": STOPPED, "says": f"It was stopped on {self.store.address}."}
         elif state in ("LOST", "NODE_FAIL", "BOOT_FAIL"):
             news = {**ended, "state": FAILED, "says": f"{self.store.address} lost this run as its queue was started anew. Its owner can start it again."}
         elif state == "TIMEOUT":
@@ -479,7 +479,8 @@ class Work:
             return words
         return words + (", and takes its weather data" if before and before[-1]["id"] == parent["id"] else f", and takes the weather data of {parent['number']}")
 
-    def stop(self, run, says="Its owner stopped it."):
+    def stop(self, run, says=None):
         with self.hands:
             self.door(f"stop {run['id']}")
-            self.store.update(self.store.numbered(run["number"]), state=STOPPED, says=says, ended=self.store.clock(), step=None, left_s=None)
+            self.store.update(self.store.numbered(run["number"]), state=STOPPED, says=says or f"It was stopped on {self.store.address}.",
+                              ended=self.store.clock(), step=None, left_s=None)
