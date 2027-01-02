@@ -18,12 +18,16 @@ Also which tables of the node's input a document's data section reads
 ``autkSectionInputs.cases.json`` beside it: a data node that reads some
 runs on its input on the server too.
 
-And the tables the nodes above a node give it by name (:func:`tables_arriving`),
-which what its maps and plots draw (:func:`tables_drawn`) is held against.
+And the tables the documents above a node give it by name
+(:func:`tables_arriving`), which what its maps and plots draw
+(:func:`tables_drawn`) is held against. Below a node that runs code, no document
+says them: its stored output does, and the page names them
+(``agents/application/solve/fed_tables.py``).
 """
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
 
 from utk_curio.common import shared_constants
 
@@ -146,6 +150,18 @@ def _table_key(workspace: str | None, name: str) -> str:
 #: A table as documents name it: the workspace it is in, None for the default
 #: one, and its name there.
 Table = tuple[str | None, str]
+
+
+class Arriving(NamedTuple):
+    """The tables a node's input gives it: *tables*, each once, by its own
+    name, and *names*, every name a document can read one of them by. Those by
+    a number, ``input_1``, are among the names only when *numbered*. *kinds* is
+    the data type of what each of its circles holds, where that is known."""
+
+    tables: list[Table]
+    names: set[Table]
+    numbered: bool = False
+    kinds: tuple = ()
 
 
 def _listed(held) -> list[dict]:
@@ -300,40 +316,49 @@ def tables_made(spec: dict, arrived: set[Table]) -> set[Table]:
     return made
 
 
-def tables_arriving(graph, node_id: str, is_autark) -> set[Table] | None:
+def tables_arriving(graph, node_id: str, is_autark) -> Arriving | None:
     """The tables the input of the node *node_id* of *graph* (a parsed
     dataflow, ``workflow_spec.WorkflowSpec``) gives it by their names, read in
-    the documents above it; None when those do not say, as below a node that
-    runs code, which names its own. *is_autark* tells a node that holds an
-    Autark document. One that only loads data hands on what it loads, and the
-    tables of its input a join or an update of it changes; one that computes,
-    or draws and loads, hands its input on beside what it makes; any other
-    node with no code, a Data Pool or a chart, hands on its input as it came."""
-    nodes = {node.id: node for node in graph.nodes}
+    the documents above it (:func:`tables_handed_on`); None when those do not
+    say."""
+    known = _all_of([tables_handed_on(graph, source, is_autark, (node_id,)) for source in graph.upstream_nodes(node_id)])
+    return None if known is None else Arriving(in_order(known), known)
 
-    def given_by(source: str, below: tuple) -> set[Table] | None:
-        node = nodes.get(source)
-        if node is None or node.category == "code" or source in below:
+
+def in_order(tables) -> list[Table]:
+    """*tables* as a refusal lists them: the default workspace's first."""
+    return sorted(tables, key=lambda table: (table[0] or "", table[1]))
+
+
+def tables_handed_on(graph, source: str, is_autark, below: tuple = ()) -> set[Table] | None:
+    """The tables the node *source* of *graph* hands the nodes under it, which
+    *below* lists, by their names, read in its document and those above it;
+    None when those do not say, as for a node that runs code, which names its
+    own. *is_autark* tells a node that holds an Autark document. One that only
+    loads data hands on what it loads, and the tables of its input a join or an
+    update of it changes; one that computes, or draws and loads, hands its
+    input on beside what it makes; any other node with no code, a Data Pool or
+    a chart, hands on its input as it came."""
+    node = next((node for node in graph.nodes if node.id == source), None)
+    if node is None or node.category == "code" or source in below:
+        return None
+    autark, upstream = is_autark(node), graph.upstream_nodes(source)
+    spec = None
+    if autark and not is_unwritten(node.content):
+        try:
+            spec = _parsed(graph.node_code(node, "json"))
+        except ValueError:
             return None
-        autark, upstream = is_autark(node), graph.upstream_nodes(source)
-        spec = None
-        if autark and not is_unwritten(node.content):
-            try:
-                spec = _parsed(graph.node_code(node, "json"))
-            except ValueError:
-                return None
-            if classify_autk_spec(spec) == "data":
-                changed = [each for each in _listed(spec["data"]) if each.get("type") in ("join", "update")]
-                return _made_tables(spec["data"]) | {
-                    (_workspace_of(each), str(each.get("dataRef"))) for each in changed}
-            if classify_autk_spec(spec) == "unknown":
-                return None
-        elif not upstream:
-            return set() if autark else None
-        above = _all_of([given_by(each, (*below, source)) for each in upstream])
-        return above if spec is None or above is None else above | tables_made(spec, above)
-
-    return _all_of([given_by(source, (node_id,)) for source in graph.upstream_nodes(node_id)])
+        if classify_autk_spec(spec) == "data":
+            changed = [each for each in _listed(spec["data"]) if each.get("type") in ("join", "update")]
+            return _made_tables(spec["data"]) | {
+                (_workspace_of(each), str(each.get("dataRef"))) for each in changed}
+        if classify_autk_spec(spec) == "unknown":
+            return None
+    elif not upstream:
+        return set() if autark else None
+    above = _all_of([tables_handed_on(graph, each, is_autark, (*below, source)) for each in upstream])
+    return above if spec is None or above is None else above | tables_made(spec, above)
 
 
 def _all_of(given: list) -> set[Table] | None:

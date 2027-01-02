@@ -4,6 +4,22 @@
 #
 #   docker build -f docker/Dockerfile.builds --build-arg MAIN=<that image> -t <name> .
 ARG MAIN
+
+# The page's own code that Curio's servers run in Node
+# (webpack.autk-data.config.js) goes with the Python that calls it, so it is
+# this checkout's too, in the built page of main's. Its last mode answers here:
+# main's bundle would compile whatever it is asked.
+FROM ${MAIN} AS page_code
+WORKDIR /src
+COPY utk_curio/frontend/urban-workflows/package.json utk_curio/frontend/urban-workflows/package-lock.json ./
+COPY utk_curio/frontend/urban-workflows/vendor/ vendor/
+RUN npm ci --no-audit --no-fund
+COPY utk_curio/frontend/urban-workflows/webpack.autk-data.config.js ./
+COPY utk_curio/frontend/urban-workflows/src/ src/
+RUN npm run build:autk-data \
+    && echo '{"feeds": [{"path": "one"}], "outputs": {"one": {"dataType": "dataframe", "data": {"zip": [60601]}}}}' \
+      | node dist/autk-data-compile.cjs tables | grep '"input_0"'
+
 FROM ${MAIN}
 
 # A folder main has and this checkout does not goes: each catalog lists every
@@ -21,6 +37,7 @@ COPY docs/schemas/ docs/schemas/
 COPY docs/bring-your-own-model/ docs/bring-your-own-model/
 COPY vendor/ vendor/
 COPY utk_curio/ utk_curio/
+COPY --from=page_code /src/dist/autk-data-compile.cjs utk_curio/frontend/urban-workflows/dist/
 
 # The dataflows Curio ships are the answers to what the models are asked here.
 # Curio's servers, which run as root, read them, and node code, which agents

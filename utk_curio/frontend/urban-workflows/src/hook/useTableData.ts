@@ -3,11 +3,11 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { gatheredRefs, outputOfTabs, rowsAlone, sandboxArtifactId } from "../utils/flowOutputRef";
+import { rowsAlone } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
 import { bringsNothingNew } from "../utils/restoredInput";
-import { inputsOf, readInputTabs, tabsInAll } from "../utils/inputTabs";
+import { inputsOf, poolHandsOn, readInputTabs, tabsInAll } from "../utils/inputTabs";
 import { tabNumbers } from "../utils/poolNumbers";
 
 /**
@@ -157,50 +157,10 @@ const useTableData = ({ data }: { data: INodeData }) => {
 
       });
 
-      // Build the downstream output exactly as the original DataPoolBox did:
-      // send the fetched data object directly (no path attached) so downstream
-      // boxes like the Autark node use the in-memory data rather than re-fetching from
-      // the server and losing the initialised 'interacted' field.
-      let callbackOutput: any;
-      let contentOutput: any;
-
-      // Layers read from one artifact, one or several, name it (`filename`): a
-      // code node is sent that artifact (utils/flowOutputRef
-      // `executionInputRef`), the one a run on the server hands it through the
-      // pool. One layer an Autark node's list holds is built here, without it.
-      // Several inputs are named beside the tabs too, in circle order, each by
-      // the output it is read from, whatever tabs it gave (`gathered`): a code
-      // node is sent the list of them. Not when one names no stored output, nor
-      // when what one holds names another output, as a Python node's raster an
-      // Autark node hands on does: a run reads that one among the tabs alone.
-      // The one input of a pool is named too when it may hold several tables
-      // (`tabsOf`): a node that goes by the tabs is sent that one as theirs.
-      // And the tables with no rows, each with its number (`noRows`,
-      // utils/poolNumbers), by which the nodes below count the tabs.
-      const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
-      const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
-        && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
-      const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
-      const namesAnother = reads.some(({ tabs }, at) => tabs.some((tab) =>
-        tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
-      const gathered = namesAnother ? null : gatheredRefs(data.input);
-      const tabsOf = outputOfTabs(data.input, reads[0]?.read?.dataType);
-      const names = {
-        ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),
-        ...(noRows.length > 0 && tabd.length > 0 ? { noRows } : {}),
-      };
-      if (tabd.length === 1) {
-        callbackOutput = Object.keys(names).length > 0 ? { ...tabd[0], ...names } : tabd[0];
-        contentOutput  = callbackOutput;    // object stored in output.content
-      } else if (tabd.length > 1) {
-        callbackOutput = { data: tabd, dataType: "outputs", ...names };
-        contentOutput  = { data: tabd, dataType: "outputs", ...names };
-      } else {
-        // None has a row. Several go on all the same, every tab of theirs: a
-        // pool below counts them as it does once one has rows.
-        callbackOutput = gathered ? { data: noRows.map(({ tab }) => tab), dataType: "outputs", ...names } : null;
-        contentOutput  = '';
-      }
+      // What goes on below (utils/inputTabs `poolHandsOn`), which the node keeps
+      // as its output too, but with no row in any tab, when it shows nothing.
+      const callbackOutput = poolHandsOn(data.input, reads, tabd, noRows);
+      const contentOutput: any = tabd.length > 0 ? callbackOutput : '';
 
       if (callbackOutput !== null && data.outputCallback) {
         data.outputCallback(data.nodeId, callbackOutput,

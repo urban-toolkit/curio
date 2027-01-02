@@ -8,7 +8,11 @@ Lower Manhattan that comes with the examples:
   tables that load gave;
 - Solve this node is told in autk-db's own words that the extract has no
   boundary of the area a first document names, and keeps the second, whose box
-  loads.
+  loads;
+- a plan's Solve runs a Python step that returns nine tables, and tells the
+  builder of the map below it their names when its document draws none of them
+  (``test_agents/test_solve_names_the_tables_there.py``). Solve this node then
+  holds that map to what the Solve's run of the step left.
 
 No browser and no model: the plan and both Solves are asked over the API, and
 the scripted provider answers every call.
@@ -65,6 +69,35 @@ if not (counts.get("table_osm_roads") and counts.get("table_osm_buildings")):
 return pd.DataFrame({"layer": list(counts), "features": list(counts.values())})
 """
 
+#: A step that returns nine tables, and a map of them.
+ZIPS = "docs/examples/data/nyc_zip.geojson"
+OUTLINES = {
+    "goal": "compare three coordinate systems",
+    "nodes": [
+        {"ref": "areas", "nodeType": "curio.builtin/python-computation", "title": "Areas",
+         "intent": f"read the ZIP areas of {ZIPS} and return them in three coordinate systems"},
+        {"ref": "map", "nodeType": AUTARK, "title": "Map", "intent": "draw the outlines in each of them"},
+    ],
+    "edges": [{"from": "areas", "to": "map"}],
+}
+AREAS = f"""import geopandas as gpd
+
+areas = gpd.read_file("{ZIPS}")
+made = {{}}
+for system in (4326, 3857, 2263):
+    drawn = areas.to_crs(system)
+    made[f"polygons_{{system}}"] = drawn
+    made[f"centroids_{{system}}"] = drawn.set_geometry(drawn.centroid)
+    made[f"boundaries_{{system}}"] = drawn.set_geometry(drawn.boundary)
+return made
+"""
+
+
+def _map(*parts: str) -> str:
+    return json.dumps({"map": {"layerRefs": [
+        {"dataRef": f"{part}_{system}"} for system in (4326, 3857, 2263) for part in parts]}})
+
+
 #: How long an agent's turn, and a Solve of two loads, may take.
 TURN_S = 180.0
 SOLVE_S = 300.0
@@ -85,6 +118,15 @@ def _attached(base: str, token: str, coord: str, target: dict) -> str:
     api_json(f"{base}/install", token, method="POST", payload={"coord": coord})
     return api_json(f"{base}/attachments", token, method="POST",
                     payload={"coord": coord, "target": target})["attachmentId"]
+
+
+def _solve_this_node(base: str, token: str, builder: str, node_id: str) -> dict:
+    """What Solve this node, asked of the attachment *builder*, ends with."""
+    said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
+                    payload={"nodeId": node_id}, timeout=SOLVE_S, raw=True).decode("utf-8")
+    event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
+    assert event == "event: done", said[-2000:]
+    return json.loads(data)
 
 
 def _nodes(backend: str, token: str, project_id: str) -> list[dict]:
@@ -122,11 +164,8 @@ def test_solve_this_node_is_told_why_a_load_failed_and_keeps_the_one_that_loads(
     builder = _attached(base, token, NB_COORD, {"kind": "node", "targetId": "blocks"})
     script_agent_replies(current_server, NAMED, BOX, dataflow=project_id)
 
-    said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
-                    payload={"nodeId": "blocks"}, timeout=SOLVE_S, raw=True).decode("utf-8")
-    event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
-    done = json.loads(data)
-    assert event == "event: done" and (done["verdict"], done["rounds"]) == ("pass", 2), done
+    done = _solve_this_node(base, token, builder, "blocks")
+    assert (done["verdict"], done["rounds"]) == ("pass", 2), done
     first, second = done["attempts"]
     assert first["kind"] == "execution-error" and NO_AREA in first["stderrTail"], first
     assert (second["verdict"], second["outputDataType"]) == ("pass", "list"), second
@@ -136,3 +175,32 @@ def test_solve_this_node_is_told_why_a_load_failed_and_keeps_the_one_that_loads(
     assert [NO_AREA in text for text in asked] == [False, True], len(asked)
     (node,) = _nodes(current_server, token, project_id)
     assert json.loads(node["content"]) == json.loads(BOX)
+
+
+def test_a_plans_solve_tells_a_map_the_names_of_the_tables_its_step_returned(current_server: str):
+    token, project_id = _dataflow(current_server, "solve_names_the_tables", [])
+    base = f"{current_server}/api/agents/projects/{project_id}"
+    builder = _attached(base, token, DFB_COORD, {"kind": "canvas"})
+    plan = "The areas and a map.\n```curio.v1\n" + json.dumps({"dataflowPlan": OUTLINES}) + "\n```"
+    right = _map("polygons", "centroids", "boundaries")
+    # After the plan's turn, the map's two documents, in the order its tries ask.
+    script_agent_replies(current_server, plan, PLAN_LANDED, "Three systems", _map("poly", "centroid", "boundary"), right,
+                         dataflow=project_id, by_intent={"return them in three": AREAS})
+    api_json(f"{base}/attachments/{builder}/run", token, method="POST", timeout=TURN_S,
+             payload={"message": f"Draw the ZIP areas of {ZIPS} in three coordinate systems."})
+
+    solved = api_json(f"{base}/attachments/{builder}/solve", token, method="POST", payload={}, timeout=SOLVE_S)
+    nodes = {node["title"]: node for node in _nodes(current_server, token, project_id)}
+    of = {title: solved["results"][node["id"]] for title, node in nodes.items()}
+    assert {title: one["status"] for title, one in of.items()} == {"Areas": "solved", "Map": "solved"}, of
+    assert [a["verdict"] for a in of["Map"]["attempts"]] == ["fail", "not-executable"], of["Map"]
+    assert of["Map"]["attempts"][0]["kind"] == "document-invalid", of["Map"]
+    asked = [text for text in map(json.dumps, captured_agent_prompts(current_server, dataflow=project_id))
+             if "draw the outlines in each of them" in text and "[delegated task" in text]
+    there = ", ".join(f"{part}_{system}" for system in (4326, 3857, 2263) for part in ("polygons", "centroids", "boundaries"))
+    assert [f"that are there (in the default workspace: {there})" in text for text in asked[-2:]] == [False, True], len(asked)
+    assert json.loads(nodes["Map"]["content"]) == json.loads(right)
+
+    own = _attached(base, token, NB_COORD, {"kind": "node", "targetId": nodes["Map"]["id"]})
+    done = _solve_this_node(base, token, own, nodes["Map"]["id"])
+    assert (done["verdict"], done["rounds"], done["evidence"].get("tablesKnown")) == ("not-executable", 1, True), done

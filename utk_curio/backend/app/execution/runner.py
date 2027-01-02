@@ -927,6 +927,7 @@ def run_through_node(
                 started_at=started_at,
                 duration_ms=duration_ms, validation=as_validation,
                 ran_by=ran_by, reads=slice_reads, secrets=secrets,
+                made=runtime_journal.made_of(spec, node.id, {node_id: target_content}),
             )
         if not ok:
             report["blocker"] = node.id
