@@ -593,14 +593,15 @@ def test_a_name_that_holds_a_saved_key_is_told_without_it(app, user_and_token, t
     assert said["status"] == document_validation.STATUS_INVALID and value not in said["detail"], said
 
 
-def test_a_map_with_nothing_on_a_circle_that_may_stay_empty_hands_its_tables_on(app, tmp_curio, stored, monkeypatch):
-    """The layers it asks of that circle (the roster's ``mayStayEmpty``) are no
-    mistake in its document, which says what the next map is fed."""
-    from utk_curio.backend.app.packages import service
+def test_a_map_with_nothing_on_a_circle_that_may_stay_empty_hands_its_tables_on(app, tmp_curio, stored):
+    """The layers it asks of that circle, a port of ``"[0,1]"``, are no mistake
+    in its document, which says what the next map is fed."""
+    from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 
-    rows = service.available_templates
-    monkeypatch.setattr(service, "available_templates", lambda *who, **how: [
-        {**row, "mayStayEmpty": [1]} if row["id"] == AUTK else row for row in rows(*who, **how)])
+    ports = [{"types": ["GEODATAFRAME"], "cardinality": taken} for taken in ("1", "[0,1]")]
+    routes_proposals.TestNodeCreate()._write_builtin_package(KEY, templates=[
+        {**template, "behavior": "autk-grammar", "inputPorts": ports} if template["id"] == "autk-grammar" else template
+        for template in TEMPLATES])
     spec, made = _flow_of([{"tables": [{"name": "pieces"}]}])
     flow = spec["dataflow"]
     [load] = [node["id"] for node in flow["nodes"] if node["id"] != "map"]
