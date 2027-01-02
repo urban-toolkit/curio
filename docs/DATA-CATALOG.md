@@ -93,7 +93,7 @@ There are three places you work with datasets, and they are **not** interchangea
 - **The Data Catalog drawer**, inside the canvas, is the working surface. Open it from the **Data Catalog** button in the top bar, or from the left Tools panel's **Data Catalog** dropdown and **Browse Data Catalog +**. Everything scoped to the open dataflow happens here: adding, removing, importing, and deleting. Its tabs are **Browse all** (the default), **In project**, and **Computed**.
 - **The Data palette**, the **Data Catalog** dropdown in the left Tools panel, holds the datasets already added to this dataflow, ready to drag onto the canvas, and under **Saved outputs** the outputs this dataflow's nodes saved. It lists them in the drawer's **Sort: Recent activity** order. It sits below the built-in nodes and the **Node Catalog** dropdown.
 
-The search of the page and of the drawer finds a dataset by the words you type, in any order, with or without accents: each word is in its title, its description, its source, its tags, its file's name or the name of the dataflow that saved it. A plural also finds the singular. `chicago neighborhood boundaries` finds *Chicago Neighborhoods*, whose description begins *Boundary polygons for Chicago's 98 neighborhoods*.
+The search of the page and of the drawer finds a dataset by the words you type, in any order, with or without accents: each word is in its title, its description, its source, its tags, its file's name or the name of the dataflow that saved it. A plural also finds the singular. A dataset's id, typed whole, finds it. `chicago neighborhood boundaries` finds *Chicago Neighborhoods*, whose description begins *Boundary polygons for Chicago's 98 neighborhoods*.
 
 ### Action matrix
 

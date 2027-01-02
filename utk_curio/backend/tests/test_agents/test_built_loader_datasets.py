@@ -63,7 +63,7 @@ from utk_curio.backend.tests.test_agents.test_finder_found_nothing import EMPTY,
 #: A dataset Curio ships, small enough for a test's install.
 SHIPPED = "data.curio.example-pedestrians-by-hour"
 #: What the Dataset Finder answers when it finds nothing to pick.
-NOTHING_FOUND = "I could not find a source for this loader."
+NOTHING_FOUND = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": []}}})
 #: Whom and where a wait for Alice's review waits for, as every place that
 #: says it says it.
 HER_REVIEW = "for Alice, who owns this dataflow, to add {what} from the requests in the Data Catalog's drawer"

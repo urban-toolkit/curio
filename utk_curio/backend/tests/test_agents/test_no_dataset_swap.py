@@ -65,7 +65,7 @@ INTENT = "Loads the Data Catalog dataset {id} through curio_load_data and return
 #: A loader's code that reads the dataset its Data widget ``data`` holds.
 CHIP = "data = curio_load_data([!! data !!])\nreturn data"
 #: What the Dataset Finder answers when it finds nothing to pick.
-NOTHING_FOUND = "I could not find a source for this loader."
+NOTHING_FOUND = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": []}}})
 #: The words a plan's build says once a node of it is built.
 BUILT = "Built its node"
 #: Her dataset's title, which nothing Bob sees or any model he asks is told.

@@ -11,13 +11,14 @@ the bounded v1 part contracts below, and persists the resulting parts on the
 agent turn (`DEC-043`). Fail-open for model content: a malformed, oversized,
 or unknown block is *not* stripped — it stays visible exactly as the model
 wrote it and no parts attach; nothing the model says is ever silently lost.
-Four exceptions: a datasetCandidates block is a card wherever the model wrote
+Five exceptions: a datasetCandidates block is a card wherever the model wrote
 it, in a fence of any tag or in none (:func:`candidates_blocks`); one that did
 not become a card keeps its rows visible as text, without the tags, the fence
 or the JSON keys (#269, #356); a report is its turn's card wherever the model
-wrote it (:func:`report_blocks`); and a block that only shows something is read
-although its last bracket is missing (:func:`_mended`). Bounds are enforced
-here, server-side, never trusted from the model.
+wrote it (:func:`report_blocks`); follow-up prompts and cards count with words
+after them (:func:`_split_parts`); and a block that only shows something is
+read although its last bracket is missing (:func:`_mended`). Bounds are
+enforced here, server-side, never trusted from the model.
 
 Part types (v1) and their bounds — the single place limits are named:
 
@@ -610,7 +611,7 @@ def _parse_candidate_row(raw: object, lane: str) -> dict | None:
         score = fit.get("score")
         if rationale is None or not isinstance(score, (int, float)) or not (0 <= score <= 100):
             return None
-        row["fit"] = {"score": round(float(score)), "rationale": rationale}
+        row["fit"] = {"score": float(score), "rationale": rationale}  # _parse_dataset_candidates rounds it
     if lane == "catalog":
         dataset_id = _bounded_str(raw.get("datasetId"), _CANDIDATE_NAME_MAX_CHARS)
         if dataset_id is None:
@@ -643,7 +644,8 @@ def _parse_dataset_candidates(raw: object) -> dict | None:
     selection, multi-select, and confirmation live client-side; a malformed
     row invalidates the whole block (fail-open to text, the T2 rule). A
     free-text field over its bound is no malformed row: it is cut on a word
-    (:func:`_fitted_text`)."""
+    (:func:`_fitted_text`). A list whose every fit is written from 0 to 1, one
+    at least between them, writes shares of 100 (0.9 is 90); 1 alone is 1."""
     if not isinstance(raw, dict):
         return None
     lanes_raw = raw.get("lanes")
@@ -665,6 +667,10 @@ def _parse_dataset_candidates(raw: object) -> dict | None:
         total += len(rows)
     if total == 0:
         return None
+    fits = [row["fit"] for rows in lanes.values() for row in rows if "fit" in row]
+    shares = all(fit["score"] <= 1 for fit in fits) and any(0 < fit["score"] < 1 for fit in fits)
+    for fit in fits:
+        fit["score"] = round(fit["score"] * (100 if shares else 1))
     return {"type": "datasetCandidates", "lanes": lanes}
 
 
@@ -1521,6 +1527,11 @@ def parse_parts(body: str) -> list[dict] | None:
 
 
 _REQUEST_TYPES = ("toolRequest", "delegateRequest")
+#: The parts that ask the turn for something.
+_ASKING_TYPES = (*_REQUEST_TYPES, "dataflowPlan")
+#: The parts a reply shows something in beside its words, whatever else it
+#: does: a list of data to pick from, and a card.
+CARD_TYPES = ("datasetCandidates", "card")
 _ANY_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n?```", re.DOTALL)
 
 
@@ -1749,6 +1760,32 @@ def _candidate_lines(block: str) -> str:
     return f"\n\n{lines}\n\n" if lines else "\n\n"
 
 
+def shown_meanwhile(block: str) -> str:
+    """What a reply's stream shows of *block*, one it held back, as words come
+    after it: a list of data's rows, a line each, until its card shows them;
+    nothing of what its turn shows at its end, a report, follow-up prompts or
+    cards; any other as the model wrote it."""
+    for candidates in candidates_blocks(block):
+        return _candidate_lines(candidates.body).strip()
+    return "" if shown_blocks(block) else str(_without_candidates_markup(block))
+
+
+def candidate_key(row: dict) -> str:
+    """What a candidate *row* names, whatever its reply says of it: its
+    dataset, its link, or its source's resource."""
+    return str(row.get("datasetId") or row.get("url") or [row.get(key) for key in ("sourceId", "resourceId", "name")])
+
+
+def offered_again(card: dict, later: list) -> bool:
+    """Whether the *later* parts of a turn show *card* again: the same card,
+    or a list of data that names every row of it, whatever it says of them."""
+    def named(part: dict) -> set:
+        return {candidate_key(row) for rows in (part.get("lanes") or {}).values() for row in rows}
+
+    lists = [part for part in later if card["type"] == part.get("type") == "datasetCandidates"]
+    return card in later or any(named(card) <= named(part) for part in lists)
+
+
 def _without_candidates_markup(visible: object) -> object:
     """*visible* with every candidates block left in it turned into its rows'
     text, one Markdown bullet per row. Any other text is returned as is."""
@@ -1767,17 +1804,22 @@ def _without_candidates_markup(visible: object) -> object:
 _WHOLE_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n```(?!\w)", re.DOTALL)
 
 
+def shown_blocks(text: str) -> list[tuple[re.Match, list[dict]]]:
+    """Each block of *text* that only shows something, follow-up prompts,
+    cards or a report, wherever it stands, and its parts."""
+    found = []
+    for match in _WHOLE_BLOCK_RE.finditer(text):
+        parts = parse_parts(match.group(1))
+        if parts and {part["type"] for part in parts} <= {"suggestedPrompts", "card", reports.TYPE}:
+            found.append((match, parts))
+    return found
+
+
 def report_blocks(text: str) -> list[tuple[re.Match, list[dict]]]:
     """Each block of *text* that holds a report, wherever it stands, and its
     parts, unless it holds a plan or candidates too, which are not shown
     alone: such a block counts only where any other does."""
-    found = []
-    for match in _WHOLE_BLOCK_RE.finditer(text):
-        parts = parse_parts(match.group(1)) or []
-        types = {part["type"] for part in parts}
-        if reports.TYPE in types and types <= {"suggestedPrompts", "card", reports.TYPE}:
-            found.append((match, parts))
-    return found
+    return [(match, parts) for match, parts in shown_blocks(text) if any(part["type"] == reports.TYPE for part in parts)]
 
 
 def without_reports(text: str) -> str:
@@ -1878,10 +1920,29 @@ def _asks(reply: str, parts: list[dict]) -> bool:
     *parts*, or in any fence of it, where the turn reads one too
     (``tool_rounds``)."""
     return (
-        any(part.get("type") in (*_REQUEST_TYPES, "dataflowPlan") for part in parts)
+        any(part.get("type") in _ASKING_TYPES for part in parts)
         or extract_tool_request_attempt(reply)[1] is not None
         or extract_plan_attempt(reply)[1] is not None
     )
+
+
+def _shown_in(block: CandidatesBlock) -> list[dict]:
+    """The parts of a list of data's *block* that keeps the contract, and only
+    shows something; none of any other."""
+    held = (parse_parts(block.body) if block.payload is not None else None) or []
+    types = {part["type"] for part in held}
+    return held if "datasetCandidates" in types and types <= {*CARD_TYPES, "suggestedPrompts", reports.TYPE} else []
+
+
+def lists_as_lines(text: str) -> str:
+    """*text* with each list of data in it, in a fence or in none, its rows'
+    text, as :func:`_without_candidates_markup` leaves a fence's."""
+    listed = text
+    for block in reversed(candidates_blocks(text)):
+        if block.payload is not None:
+            listed = listed[:block.start] + _candidate_lines(block.body) + listed[block.end:]
+    listed = str(_without_candidates_markup(listed))
+    return listed if listed == text else re.sub(r"\n{3,}", "\n\n", listed).strip()
 
 
 def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[str, list[dict]]:
@@ -1893,14 +1954,12 @@ def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[s
     when the reply's last block has its own. Of a block that breaks the
     contract, and of every one of a reply that asks for something
     (:func:`_asks`), the words keep the rows' text."""
-    offered: list[tuple[CandidatesBlock, list[dict]]] = []
-    for block in candidates_blocks(visible) if isinstance(visible, str) else ():
-        held = parse_parts(block.body) if block.payload is not None else None
-        types = {part["type"] for part in held or ()}
-        if "datasetCandidates" in types and types <= {"datasetCandidates", "card", "suggestedPrompts", reports.TYPE}:
-            offered.append((block, held))
-    if not offered or _asks(reply, parts):
+    offered = [(block, _shown_in(block)) for block in (candidates_blocks(visible) if isinstance(visible, str) else ())]
+    offered = [(block, held) for block, held in offered if held]
+    if not offered:
         return _without_candidates_markup(visible), parts
+    if _asks(reply, parts):
+        return lists_as_lines(visible), parts
     prompted = any(part["type"] == "suggestedPrompts" for part in parts)
     words, cards, at = [], [], 0
     for block, held in offered:
@@ -1935,19 +1994,48 @@ def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]
 
     A datasetCandidates block counts wherever it stands, in any form
     :func:`candidates_blocks` reads (:func:`_with_its_candidates`), unless the
-    reply holds a request or a plan: such a reply is that request. One left in
+    reply holds a request or a plan: such a reply is that request, and a list
+    it ends with is a card all the same, in Curio's fence after the request,
+    or in any form beside a native call (*calls*). One left in
     the visible text (it breaks the contract, or the reply is a request) keeps
     its rows' text and loses its markup (#269, #356). Every other visible text
     is returned byte for byte.
     """
     visible, parts = _split_parts(reply)
-    return (_without_candidates_markup(visible), parts) if calls else _with_its_candidates(reply, visible, parts)
+    if not calls:
+        return _with_its_candidates(reply, visible, parts)
+    last = next(reversed(candidates_blocks(visible)), None)
+    if last is not None and not visible[last.end:].strip() and _shown_in(last):
+        # The list the reply ends with is its card in any form it is read in.
+        cards = [part for part in _shown_in(last) if part["type"] in CARD_TYPES and part not in parts]
+        visible, parts = visible[:last.start].rstrip(), [*parts, *cards]
+    return lists_as_lines(visible), parts
+
+
+def words_beside(text: str, reply: str) -> str:
+    """The words of *text*, *reply* without the request or the plan the turn
+    read in it (``tool_rounds``): a card and follow-up prompts are no words of
+    it. A list of data that is no card of *reply*'s (:func:`extract_content`)
+    stays as its rows' text, and another request or plan, which did not run,
+    as the model wrote it (:func:`calls_in_curio_blocks`)."""
+    visible, parts = extract_content(text, calls=True)
+    cards = extract_content(reply)[1]
+    lost = any(part["type"] in _ASKING_TYPES or (part["type"] in CARD_TYPES and part not in cards) for part in parts)
+    return lists_as_lines(text) if lost else visible
 
 
 def _split_parts(reply: str) -> tuple[str, list[dict]]:
     """:func:`extract_content` before candidates markup leaves the text."""
     visible, body = split_tail(reply)
     if body is None:
+        # Follow-up prompts, or cards, with words after them: the reply is read
+        # as one that ends with them, unless it asks for something.
+        ends = [match.end() for match, parts in shown_blocks(reply) if all(part["type"] != reports.TYPE for part in parts)]
+        after = reply[ends[-1]:].strip() if ends else ""
+        if after:
+            visible, parts = _split_parts(reply[: ends[-1]])
+            if parts and not _asks(reply, parts):
+                return f"{visible}\n\n{after}".strip(), parts
         return reply, []
     parts = parse_parts(body)
     candidates = []
@@ -1979,11 +2067,16 @@ def _split_parts(reply: str) -> tuple[str, list[dict]]:
             merged.extend(block_parts)
         return stripped.strip(), merged[:MAX_PARTS]
     if parts and parts[0].get("type") in _REQUEST_TYPES:
-        return visible, parts
+        # A card that ends what stands before the request comes after it.
+        before, shown = _split_parts(visible)
+        if any(part["type"] in _ASKING_TYPES for part in shown):
+            return visible, parts
+        return before, [*parts, *(part for part in shown if part["type"] in CARD_TYPES)]
     if len(candidates) == 1:
         match, request_parts = candidates[0]
         stripped = (visible[: match.start()] + visible[match.end():]).strip()
-        return stripped, request_parts
+        # The list of data the reply ends with is its card, beside the request.
+        return stripped, [*request_parts, *(part for part in parts if part["type"] in CARD_TYPES)]
     if candidates:
         return visible, parts  # several request blocks: the conservative boundary
     if display_blocks:
@@ -2242,7 +2335,7 @@ def make_delegation_part(
         "category": str(category or "")[:24],
         "attachmentId": attachment_id if isinstance(attachment_id, str) else None,
         "status": "ok" if status == "ok" else "failed",
-        "summary": str(summary or "")[:_DELEGATION_SUMMARY_MAX_CHARS],
+        "summary": labels.fit(summary, _DELEGATION_SUMMARY_MAX_CHARS),
     }
     if model:
         part["model"] = str(model)[:200]

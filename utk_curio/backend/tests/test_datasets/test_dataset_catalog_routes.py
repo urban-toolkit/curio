@@ -831,11 +831,17 @@ def test_what_is_typed_is_read_by_its_words(client, user_and_token, tmp_path, mo
         "Illinois": ["data.test.one", "data.test.two"],
         "Nairobi aerial photo": [],
         "Chicago aerial photo": [],
+        # Of a file's path, its own name: its folders hold every dataset's.
+        "one.csv": ["data.test.one"],
+        "manifolder": [],
+        "data.test.": [],
+        # An id, typed whole.
+        "data.test.one": ["data.test.one"],
     }
 
     _, token = user_and_token
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
-    shared = tmp_path / "shared"
+    shared = tmp_path / "manifolder"
     for name, title, description, tags in (
         ("one", "Chicago Neighborhoods", "Boundary polygons for Chicago's 98 neighborhoods", ["illinois"]),
         ("two", "Cook County aerial photo 2025", "Map tiles of the county, a photo of the ground", ["Illinois"]),

@@ -145,9 +145,9 @@ export function shownReplyText(text: string, shown: ReplyShown = {}): string {
       removed = true;
     }
   }
-  // Candidates in no fence, beside the reply's words or alone.
-  const bare = candidatesShown ? OPENS_CANDIDATES.exec(kept) : null;
-  if (bare) {
+  // Candidates in no fence, beside the reply's words or alone: each list of
+  // them, since one card holds the rows of all.
+  for (let bare = candidatesShown && OPENS_CANDIDATES.exec(kept); bare; bare = OPENS_CANDIDATES.exec(kept)) {
     const rest = kept.slice(bare.index + bare[0].length);
     kept = kept.slice(0, bare.index) + rest.slice(endOfObject(rest));
     removed = true;

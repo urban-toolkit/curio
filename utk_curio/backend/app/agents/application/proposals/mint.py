@@ -441,6 +441,19 @@ def _new_template_checks(
     return None, reason, (source_grounding.source_payload(refs) if refs else None)
 
 
+class DraftRefusal(str):
+    """Why a package draft was not built, as the agent that wrote it reads
+    it, with ``reason``, that alone: a person's chat holds its first words
+    (``tool_rounds._failure_reason``, the delegation's card)."""
+
+    reason: str
+
+    def __new__(cls, text: str, reason: str) -> "DraftRefusal":
+        refusal = super().__new__(cls, text)
+        refusal.reason = getattr(reason, "reason", reason)
+        return refusal
+
+
 def _build_details(details) -> str:
     """*details* of a build that did not complete, on one line for a message
     that ends them with its own period: each without a period of its own."""
@@ -497,7 +510,9 @@ def _mint_package_draft_apply(
             details = _build_details(list(result.warnings)[:2] + list(result.policy_findings)[:3])
         if not details:
             details = _build_details(e["message"] for e in job.events[-2:])
-        return "refused", agent_text.message("mint.draft-build-incomplete", phase=job.phase, details=details), None
+        why = result.warnings[0] if result is not None and result.warnings else job.events[-1]["message"]
+        text = agent_text.message("mint.draft-build-incomplete", phase=job.phase, details=details)
+        return "refused", DraftRefusal(text, why), None
 
     result = job.result
     manifest_name = str(request.manifest.get("name") or request.target)
