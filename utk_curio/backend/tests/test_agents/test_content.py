@@ -939,11 +939,54 @@ class TestCandidatesWhereverTheyStand:
 
         assert content.extract_content(reply, calls=True) == (f"A.\n\n{ITS_LINE}\n\nB.", [])
 
+    @pytest.mark.parametrize("asked", [REQUEST, DELEGATION], ids=["a-tool", "a-delegation"])
+    def test_a_list_that_ends_a_reply_comes_after_the_request_before_it(self, asked):
+        """It was lost, with no card and no lines."""
+        visible, parts = content.extract_content(f"A.\n\n{_tail(asked)}\n\nB.\n\n{_tail(CANDIDATES)}")
+
+        assert visible.split() == ["A.", "B."]
+        assert parts == [*content.parse_parts(json.dumps(asked)), *content.parse_parts(json.dumps(CANDIDATES))]
+
+
+class TestPromptsWithWordsAfterThem:
+    """A model that wrote one more sentence after the questions it suggests
+    left them in the chat as JSON."""
+
+    @pytest.mark.parametrize("shown", [PROMPTS, CARDS, {**CARDS, **PROMPTS}], ids=["prompts", "a-card", "both"])
+    @pytest.mark.parametrize("calls", [False, True], ids=["answering", "beside-a-call"])
+    def test_they_leave_the_words_around_them(self, shown, calls):
+        reply = f"A.\n\n{_tail(shown)}\n\nB."
+
+        assert content.extract_content(reply, calls=calls) == ("A.\n\nB.", content.parse_parts(json.dumps(shown)))
+
+    def test_what_stands_before_them_is_read_as_in_a_reply_they_end(self):
+        ending = f"A.\n\n{_tail(CANDIDATES)}\n\nB.\n\n{_tail(PROMPTS)}"
+        visible, parts = content.extract_content(ending)
+
+        assert [part["type"] for part in parts] == ["datasetCandidates", "suggestedPrompts"]
+        assert content.extract_content(f"{ending}\n\nC.") == (f"{visible}\n\nC.", parts)
+
+    @pytest.mark.parametrize("asked", [REQUEST, DELEGATION, PLAN], ids=["a-tool", "a-delegation", "a-plan"])
+    @pytest.mark.parametrize("tag", ["curio.v1", "json"])
+    def test_a_reply_that_asks_for_something_is_read_as_it_was(self, asked, tag):
+        """The turn reads its request (``tool_rounds``)."""
+        reply = f"{candidate_blocks.fenced(json.dumps(asked), tag)}\n\n{_tail(PROMPTS)}\n\nB."
+
+        assert content.extract_content(reply) == (reply, [])
+
+    def test_the_words_beside_a_request_hold_no_list_and_no_prompts(self):
+        """What a turn keeps of a reply once it took its request out."""
+        asked = f"A.\n\n{_tail(REQUEST)}"
+
+        assert content.words_beside(f"A.\n\n{_tail(CANDIDATES)}") == "A."
+        assert content.words_beside(f"A.\n\n{_tail(PROMPTS)}\n\nB.") == "A.\n\nB."
+        assert content.words_beside(asked) == asked  # a call that did not run
+
 
 class TestReportBlocks:
     """A report is the card of the turn that wrote it, wherever it stands in
     its replies (``test_reports.py`` has the turns), as a list of data is a
-    card. Any other block counts only at a reply's end."""
+    card."""
 
     def test_each_report_is_found_wherever_it_stands_and_leaves_the_words(self):
         first = {"report": {"verdict": "Right", "findings": []}, **PROMPTS}
@@ -1189,6 +1232,19 @@ class TestDatasetCandidatesPart:
             base["datasetId"] = "imported.abc@1"
         base.update(over)
         return base
+
+    @pytest.mark.parametrize("written, read", [
+        ((0.9,), [90]), ((0.9, 1, 0), [90, 100, 0]), ((0.55, 0.29), [55, 29]),
+        # 1 alone is 1, and a list that writes one of 100 writes them all so.
+        ((1,), [1]), ((1, 1), [1, 1]), ((0.9, 90), [1, 90]), ((90, 85.4), [90, 85]),
+    ], ids=str)
+    def test_a_fit_from_0_to_1_is_that_share_of_100_when_every_row_is_written_so(self, written, read):
+        """A row of 0.9 was read as 1 of 100, and dropped from the card."""
+        rows = [self._row(lane="catalog" if at else "external", fit={"score": score, "rationale": "It covers it"})
+                for at, score in enumerate(written)]
+        part = content._parse_dataset_candidates({"lanes": {"external": rows[:1], "catalog": rows[1:]}})
+
+        assert [row["fit"]["score"] for lane in ("external", "catalog") for row in part["lanes"][lane]] == read
 
     def test_two_lanes_parse_and_coexist_with_prompts(self):
         payload = {

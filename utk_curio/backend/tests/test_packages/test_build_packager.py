@@ -152,6 +152,18 @@ class TestValidateArchive:
             validate_archive(buf.getvalue())
 
 
+    def test_a_refused_manifest_names_its_field_and_no_folder(self, manifest_dict):
+        """It named the temporary folder the manifest was read from, which a
+        person's card and the agent that wrote the package then read."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({**_full_manifest(manifest_dict), "publisher": 5}))
+
+        with pytest.raises(ValueError) as refused:
+            validate_archive(buf.getvalue())
+        assert str(refused.value) == "manifest.json.publisher must be a string"
+
+
 class TestManifestDependencies:
     def test_js_pins_locked_versions_python_keeps_constraints(self, manifest_dict):
         request = _request(manifest_dict,

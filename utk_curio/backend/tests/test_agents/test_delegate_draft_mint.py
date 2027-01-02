@@ -847,6 +847,27 @@ class TestDraftCorrectionRounds:
             "the handler probe failed for handler.py"
         )
 
+    def test_the_card_says_why_the_build_failed_first_and_names_no_folder_of_the_server(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """The card keeps 200 characters. They were spent on the words for the
+        agent, and on the path of the temporary folder the build's package was
+        checked in, before the reason."""
+        _, token = user_and_token
+        pid = _project(client, token)
+        bad = _draft()
+        bad["manifest"]["templates"][0]["summary"] = "x" * 2000
+        att_id, calls = _setup(client, token, pid, monkeypatch, replies=[
+            _delegate_tail(), *[json.dumps({"packageDraft": bad})] * 3, "I will tell the user."])
+
+        parts = _run(client, token, pid, att_id).get_json()["content"]
+
+        [card] = [part for part in parts if part["type"] == "delegation"]
+        why = "manifest.json.templates[0].summary must be a text of at most "
+        assert card["status"] == "failed" and card["summary"].startswith(f"packaging failed: {why}"), card
+        # The agents read the whole of it, with no such folder either.
+        for call in (calls[2], calls[-1]):
+            assert why in call[-1]["content"] and ".validate-" not in call[-1]["content"], call[-1]["content"]
+
     def test_verbose_extractor_explains_each_failure_shape(self):
         from utk_curio.backend.app.agents.application.turns.delegates import _extract_draft_params_verbose
 
