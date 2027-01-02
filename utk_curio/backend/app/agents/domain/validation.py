@@ -119,9 +119,14 @@ def validate_candidate(
     downloads=None,
     download_failures: dict | None = None,
     photos=None,
+    load_data: bool = False,
 ) -> dict:
     """Run the dataflow through *node_id* with the candidate overlaid and
-    return ``{"verdict", "evidence"}`` (see module docstring). *downloads*
+    return ``{"verdict", "evidence"}`` (see module docstring). With
+    *load_data*, the candidate is an Autark document, whose data section is
+    loaded in place of code (``runner.run_through_node``): what it loads is a
+    list of tables, which the nodes below read by their names, so their
+    declared types say nothing of it. *downloads*
     rides through to the runner, which tells it how far each download on
     first use of what a node reads has come (``runner.run_through_node``),
     and a node that failed because what it reads could not be downloaded
@@ -137,7 +142,8 @@ def validate_candidate(
     the request: validation runs on a thread of its own, where the account's
     collections and added models cannot be found without it. With
     *keep_stdout*, a pass also holds ``stdout``, the target's whole output,
-    for a check that reads what the run printed.
+    for a check that reads what the run printed, and ``outputs``, the stored
+    output of each node of the slice, for one that reads the target's inputs.
 
     *collections* and *media_dir* are the collections the run reads and
     where it writes what it derives, as the caller looked them up: a Solve
@@ -185,6 +191,7 @@ def validate_candidate(
         downloads=downloads,
         download_failures=download_failures,
         photos=photos,
+        load_data=load_data,
     )
     executed = [nid for nid, rec in report["nodes"].items() if rec.get("executed")]
     reused = [nid for nid, rec in report["nodes"].items() if rec.get("status") == "reused"]
@@ -203,6 +210,9 @@ def validate_candidate(
         # dev/118 (DEC-075): a browser-rendered kind. Not a failure of the
         # content and not a pass — a labeled outcome with nothing executed.
         evidence.update({"kind": "not-executable", "detail": report.get("error")})
+        if report.get("browserInput"):
+            # Code that reads what only a browser makes: written, with no verdict.
+            evidence["browserInput"] = True
         return {"verdict": "not-executable", "evidence": evidence}
     target_record = report["nodes"].get(node_id) or {}
     if not report["ok"]:
@@ -253,7 +263,7 @@ def validate_candidate(
     # Their end, holding none of the keys the run was handed (step 5.37).
     if target_record.get("stderrTail"):
         evidence["warnings"] = redaction.redact_tail(target_record["stderrTail"], secrets, 1000)
-    mismatch = _consumer_type_mismatch(
+    mismatch = None if load_data else _consumer_type_mismatch(
         spec_dict, node_id, output_data_type, available_templates
     )
     if mismatch:
@@ -263,4 +273,5 @@ def validate_candidate(
     passed = {"verdict": "pass", "evidence": evidence}
     if keep_stdout:
         passed["stdout"] = report.get("targetStdout") or ""
+        passed["outputs"] = {nid: rec["output"] for nid, rec in report["nodes"].items() if rec.get("output")}
     return passed

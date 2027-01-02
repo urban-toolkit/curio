@@ -8,6 +8,7 @@ what its walkthrough tells the reader to do:
   windows of the tallest building see, and the places with a view of the river,
   which Autark looks from and mostly confirms;
 - another class colors the same windows;
+- a brush on the plot of the windows lights those inside it on the building;
 - a building picked on the city map, and a run of what is below it, asks what
   its windows see;
 - another place, height and direction are asked about at once;
@@ -78,6 +79,15 @@ _AXES_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="
     const line = (axis.querySelector('.domain') || axis).getBoundingClientRect();
     return {column: axis.getAttribute('autkBrushId'), x: line.x + line.width / 2, top: line.top, bottom: line.bottom};
 })"""
+
+# A node's parallel coordinates: how many lines it has, how many of them go anywhere, and the ticks of each axis, which are few on
+# an axis of numbers and one for each value on an axis of names.
+_LINES_JS = """(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const lines = [...node.querySelectorAll('path.autkMark')];
+    return {lines: lines.length, drawn: lines.filter((line) => (line.getAttribute('d') || '').includes('L')).length,
+            ticks: [...node.querySelectorAll('g.autk-pcoords-axis')].map((axis) => axis.querySelectorAll('.tick').length)};
+}"""
 
 # Counts the frames that the page's maps draw: a map takes its canvas's texture once for each.
 _COUNT_FRAMES_INIT = """(() => {
@@ -197,13 +207,15 @@ class TestViewField:
         assert (errors["all", "the field"], errors["all", "the nearest views"]) == (pytest.approx(0.0772, abs=5e-4), pytest.approx(0.0989, abs=5e-4))
         windows = _stored_rows(page, "window-estimates")
         assert len(windows) == 12_166 and len({row["building_id"] for row in windows}) == 1
-        # What the windows see of the sky, by how high they are.
-        sky = {name: _mean(row["share_sky"] for row in windows if low <= _height(row) < high) for name, low, high in (("below 60 m", 0, 60), ("above 250 m", 250, 999))}
+        # Those on walls between two pieces of the tower have no share. What the others see of the sky, by how high they are.
+        out = [row for row in windows if row["share_sky"] is not None]
+        assert len(out) == 5_502 and all(row[f"share_{name}"] is None for row in windows if row["share_sky"] is None for name in CLASSES)
+        sky = {name: _mean(row["share_sky"] for row in out if low <= _height(row) < high) for name, low, high in (("below 60 m", 0, 60), ("above 250 m", 250, 999))}
         found = _found(page)
         as_asked = [row for row in found if row["check"] == "as asked"]
         record_property("windows_see_sky", json.dumps(sky))
         record_property("river_places", json.dumps([[row[name] for name in ("view_id", "bearing", "field_water", "autark_water", "check")] for row in found]))
-        assert sky == {"below 60 m": pytest.approx(0.06, abs=0.01), "above 250 m": pytest.approx(0.66, abs=0.01)}
+        assert sky == {"below 60 m": pytest.approx(0.076, abs=0.005), "above 250 m": pytest.approx(0.68, abs=0.005)}
         assert len(found) == 23 and len(as_asked) == pytest.approx(21, abs=1), f"Autark confirms {len(as_asked)} of {len(found)}"
         assert [row["rank"] for row in found] == list(range(1, 24)) and found[0]["check"] == "as asked"
         assert all(0.3 <= row["field_water"] <= 0.6 for row in found) and all(0.3 <= row["autark_water"] <= 0.6 for row in as_asked)
@@ -223,6 +235,32 @@ class TestViewField:
         _set_on_the_canvas(page, "window-facades", {"Class to show": "sky"})
         _run_from(page, "window-facades")
 
+    def test_a_brush_on_the_facades_lights_the_windows_inside_it(self, field, workflow_page):
+        """The plot has a line for each window with a view. A brush up to the top of its first axis lights those that see little but
+        buildings, and no window between two pieces of the tower."""
+        page, facades = workflow_page, "window-facades"
+        frame_nodes(page, [facades])
+        dismiss_toasts(page)
+        plot = page.evaluate(_LINES_JS, facades)
+        assert (plot["lines"], plot["drawn"]) == (5_502, 5_502) and len(plot["ticks"]) == 7 and max(plot["ticks"]) <= 12, plot
+        first = page.evaluate(_AXES_JS, facades)[0]
+        assert "building" in str(first["column"])
+        at = lambda share: first["top"] + (1 - share) * (first["bottom"] - first["top"])  # noqa: E731
+        page.mouse.move(*assert_in_view(page, first["x"], at(0.8), "the axis of the buildings"))
+        page.mouse.down()
+        for share in (0.85, 0.9, 0.95, 1, 1.05):
+            page.mouse.move(first["x"], at(share))
+        page.mouse.up()
+        sees = {row["windowId"]: row["share_building"] for row in _stored_rows(page, "window-estimates")}
+        lit = lambda: set((page.evaluate(_MAP_LIT_KEYS_JS, [facades, "windowId"]) or {}).get("lit") or [])  # noqa: E731
+        surely = {window for window, share in sees.items() if share is not None and share > 0.82}
+        assert len(surely) > 100
+        _wait_until(page, lambda: surely <= lit(), True, "the map lights the windows that see little but buildings", timeout_ms=SHOWN_MS)
+        beside = {window: sees[window] for window in lit() if sees[window] is None or sees[window] < 0.78}
+        assert not beside, f"{len(beside)} windows outside the brush are lit: {dict(list(beside.items())[:3])}"
+        page.mouse.click(*assert_in_view(page, first["x"], at(0.3), "the axis, beside the brush"))
+        _wait_until(page, lambda: len(lit()), 0, "no window is lit once the brush is cleared", timeout_ms=SHOWN_MS)
+
     def test_a_building_picked_on_the_city_map_is_asked_about(self, field, workflow_page):
         page, city = workflow_page, "city-map"
         frame_nodes(page, [city])
@@ -239,7 +277,8 @@ class TestViewField:
         _run_from(page, "window-facades")
         assert {row["building_id"] for row in _stored_rows(page, "chosen-buildings", "picked")} == {picked}
         windows = _stored_rows(page, "window-estimates")
-        assert {row["building_id"] for row in windows} == {picked} and all(0 <= row["share_sky"] <= 1 for row in windows)
+        sky = [row["share_sky"] for row in windows if row["share_sky"] is not None]
+        assert {row["building_id"] for row in windows} == {picked} and sky and all(0 <= share <= 1 for share in sky)
         assert_autark_map_drawn(page, "window-facades", timeout=RUN_MS)
 
     def test_another_place_height_and_direction_are_asked_about(self, field, workflow_page):
@@ -318,10 +357,16 @@ class TestViewField:
             record_property("dashboard_page_mb", round(carried / 1e6, 2))
             assert carried < 24e6
 
-            # Another direction, which the server's Python answers.
+            # Another height, which the server's Python answers.
             before = _seen_from_here(seen)
             _set(seen, "one-place", "Height", "200")
             visitor.waits_for("the answer from 200 m up", lambda: _wait_until(seen, lambda: _seen_from_here(seen)["sky"] != before["sky"], True, "the chart changes", timeout_ms=SHOWN_MS))
+            # The middle of One World Trade Center, as a search for its name gives it: what is seen out of its wall at that height,
+            # where Autark sees 76% building and 24% sky.
+            _set(seen, "one-place", "Place latitude", "40.713")
+            _set(seen, "one-place", "Place longitude", "-74.01319")
+            visitor.waits_for("the answer out of a building", lambda: _wait_until(
+                seen, lambda: [round(_seen_from_here(seen)[name] or 0, 2) for name in ("building", "sky")], [0.77, 0.22], "the chart shows the view out of the wall", timeout_ms=SHOWN_MS))
             # Another class on the facades, which their map draws again by itself.
             _set(seen, "window-facades", "Class to show", "tree")
             visitor.waits_for("the facades by trees", lambda: _wait_until(

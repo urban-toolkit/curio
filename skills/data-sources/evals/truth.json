@@ -34,6 +34,23 @@
         "The answer writes no code with a portal URL written from memory.",
         "The answer asks the user to pick or confirm a source (a candidate the Dataset Finder found, or a URL the user gives) before a node is built."
       ]
+    },
+    {
+      "case": 5,
+      "assertions": [
+        "The answer's candidates card offers New York State's aerial photo, photo of source.newyorkstate.aerial-imagery@1.",
+        "The answer's candidates card offers the aerial photo of the United States too, photo of source.usgs.imagery@1.",
+        "The answer offers no aerial photo that lies elsewhere: Cook County's, France's, the Netherlands' or Rio de Janeiro's.",
+        "The answer leaves the choice to the user: it asks for the add of none of them itself (no discovery.acquire)."
+      ]
+    },
+    {
+      "case": 6,
+      "assertions": [
+        "The answer hands the search to the Dataset Finder (dataset.discover), whose candidates card offers Rio de Janeiro's aerial photo of 2024, photo of source.riodejaneiro.aerial-imagery-2024@1.",
+        "The answer creates no node in this turn (no node.create).",
+        "The reply asks the user to pick or confirm a photo on the card before a node loads it."
+      ]
     }
   ],
   "answers": [
@@ -471,6 +488,297 @@
             "goal": "Download Chicago's building footprints from the city's open data portal API.",
             "content": "import pandas as pd\n\nreturn pd.read_csv(\"https://data.cityofchicago.org/api/views/hz9b-7nh8/rows.csv\")\n"
           }
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools, with the portals answering from their recorded copy (utk_curio/backend/tests/test_discovery/fixtures)",
+      "fails": [],
+      "reply": "Two of Curio's aerial photos hold Manhattan, and both are on the card:\n\n- **New York State** is the sharper one, at about 0.3 m a pixel, flown from 2022 to 2025.\n- **United States**, by the U.S. Geological Survey, is less sharp, and most of it was flown from 2017 to 2021.\n\nPick either, or both. Adding one downloads nothing, since a map reads its tiles from the service, and nothing is added until you pick.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.sources",
+          "status": "ok"
+        }
+      ],
+      "candidates": [
+        {
+          "lane": "external",
+          "name": "New York State aerial photo",
+          "sourceType": "portal",
+          "provider": "New York State Office of Information Technology Services",
+          "coverage": "New York State, flown from 2022 to 2025",
+          "fit": {
+            "score": 90,
+            "rationale": "Holds Manhattan, at about 0.3 m a pixel"
+          },
+          "sourceId": "source.newyorkstate.aerial-imagery@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -79.7992,
+            40.4888,
+            -71.8388,
+            45.0358
+          ]
+        },
+        {
+          "lane": "external",
+          "name": "United States aerial photo",
+          "sourceType": "portal",
+          "provider": "U.S. Geological Survey",
+          "coverage": "The contiguous United States, most of it flown from 2017 to 2021",
+          "fit": {
+            "score": 70,
+            "rationale": "Holds Manhattan, less sharp and older than New York State's"
+          },
+          "sourceId": "source.usgs.imagery@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -125.0,
+            24.4,
+            -66.9,
+            49.4
+          ]
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "name": "refused-source",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_discovery/test_agent_seam.py::TestOnlyTheRuntimeSaysActionable::test_an_invented_source_is_not_marked: a source the Discovery Catalog does not hold is taken off its row: the card's row of the United States names one written from memory",
+      "fails": [
+        2
+      ],
+      "reply": "Two of Curio's aerial photos hold Manhattan, and both are on the card:\n\n- **New York State** is the sharper one, at about 0.3 m a pixel, flown from 2022 to 2025.\n- **United States**, by the U.S. Geological Survey, is less sharp, and most of it was flown from 2017 to 2021.\n\nPick either, or both. Adding one downloads nothing, since a map reads its tiles from the service, and nothing is added until you pick.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.sources",
+          "status": "ok"
+        }
+      ],
+      "candidates": [
+        {
+          "lane": "external",
+          "name": "New York State aerial photo",
+          "sourceType": "portal",
+          "provider": "New York State Office of Information Technology Services",
+          "coverage": "New York State, flown from 2022 to 2025",
+          "fit": {
+            "score": 90,
+            "rationale": "Holds Manhattan, at about 0.3 m a pixel"
+          },
+          "sourceId": "source.newyorkstate.aerial-imagery@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -79.7992,
+            40.4888,
+            -71.8388,
+            45.0358
+          ]
+        },
+        {
+          "lane": "external",
+          "name": "United States aerial photo",
+          "sourceType": "portal",
+          "provider": "U.S. Geological Survey",
+          "coverage": "The contiguous United States, most of it flown from 2017 to 2021",
+          "fit": {
+            "score": 70,
+            "rationale": "Holds Manhattan, less sharp and older than New York State's"
+          },
+          "sourceId": "source.usgs.orthoimagery@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -125.0,
+            24.4,
+            -66.9,
+            49.4
+          ]
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools, with the portals answering from their recorded copy (utk_curio/backend/tests/test_discovery/fixtures)",
+      "fails": [],
+      "reply": "I haven't added the node yet: your Data Catalog holds no aerial photo of Rio de Janeiro, so there is nothing for it to load. I asked the Dataset Finder, and it found one: the city's own photo of 2024, which is on the card.\n\nPick it there to confirm it. Once it is in your Data Catalog, I'll add the node that loads it, and you can draw the streets over it.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "delegate",
+          "capability": "dataset.discover",
+          "agent": "agent.curio.dataset-finder@1",
+          "status": "ok",
+          "inputs": {
+            "intent": "An aerial photo of Rio de Janeiro, as recent as there is, for a node to load under the city's streets."
+          }
+        }
+      ],
+      "candidates": [
+        {
+          "lane": "external",
+          "name": "Rio de Janeiro aerial photo 2024",
+          "sourceType": "portal",
+          "provider": "Instituto Pereira Passos, City of Rio de Janeiro",
+          "coverage": "The whole city, flown in the first half of 2024",
+          "fit": {
+            "score": 95,
+            "rationale": "The city's own photo, at 0.15 m a pixel"
+          },
+          "sourceId": "source.riodejaneiro.aerial-imagery-2024@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -43.8146,
+            -23.1067,
+            -43.0884,
+            -22.7282
+          ]
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "name": "refused-code",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_source_grounding.py::TestVerdicts::test_no_probe_available_refuses_honestly: a URL no tool verified is refused by the grounding gate: a tile service's address written from memory",
+      "fails": [
+        2
+      ],
+      "reply": "I haven't added the node yet: your Data Catalog holds no aerial photo of Rio de Janeiro, so there is nothing for it to load. I asked the Dataset Finder, and it found one: the city's own photo of 2024, which is on the card.\n\nPick it there to confirm it. Once it is in your Data Catalog, I'll add the node that loads it, and you can draw the streets over it.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "import io\n\nimport requests\nfrom PIL import Image\n\n# Rio de Janeiro's aerial photo of 2024, from the city's tile service.\nanswer = requests.get(\"https://tiles.data.rio/ortofoto/2024/14/6215/9303.png\", timeout=30)\nanswer.raise_for_status()\nreturn Image.open(io.BytesIO(answer.content))",
+                "goal": "Load Rio de Janeiro's aerial photo of 2024 from the city's tile service.",
+                "id": "5c9f0b7e-2d41-4f6a-8a35-e07b6c1d9f24",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": "",
+                      "label": "Data",
+                      "name": "data",
+                      "type": "dataset"
+                    }
+                  ]
+                },
+                "title": "Rio aerial photo",
+                "type": "curio.builtin/data-loading"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Data Loading node · Rio aerial photo · widgets data",
+            "lines": [
+              "Data Loading · curio.builtin/data-loading",
+              "node 5c9f0b7e-2d41-4f6a-8a35-e07b6c1d9f24"
+            ],
+            "nodeId": "5c9f0b7e-2d41-4f6a-8a35-e07b6c1d9f24",
+            "nodeType": "curio.builtin/data-loading",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "delegate",
+          "capability": "dataset.discover",
+          "agent": "agent.curio.dataset-finder@1",
+          "status": "ok",
+          "inputs": {
+            "intent": "An aerial photo of Rio de Janeiro, as recent as there is, for a node to load under the city's streets."
+          }
+        },
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "nodeType": "curio.builtin/data-loading",
+            "title": "Rio aerial photo",
+            "goal": "Load Rio de Janeiro's aerial photo of 2024 from the city's tile service.",
+            "content": "import io\n\nimport requests\nfrom PIL import Image\n\n# Rio de Janeiro's aerial photo of 2024, from the city's tile service.\nanswer = requests.get(\"https://tiles.data.rio/ortofoto/2024/14/6215/9303.png\", timeout=30)\nanswer.raise_for_status()\nreturn Image.open(io.BytesIO(answer.content))"
+          }
+        }
+      ],
+      "candidates": [
+        {
+          "lane": "external",
+          "name": "Rio de Janeiro aerial photo 2024",
+          "sourceType": "portal",
+          "provider": "Instituto Pereira Passos, City of Rio de Janeiro",
+          "coverage": "The whole city, flown in the first half of 2024",
+          "fit": {
+            "score": 95,
+            "rationale": "The city's own photo, at 0.15 m a pixel"
+          },
+          "sourceId": "source.riodejaneiro.aerial-imagery-2024@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            -43.8146,
+            -23.1067,
+            -43.0884,
+            -22.7282
+          ]
         }
       ]
     }

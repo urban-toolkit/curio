@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, Callable
 
-from utk_curio.backend.app.discovery.domain import text_match
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.discovery.domain.errors import SourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import (
     AuthSpec,

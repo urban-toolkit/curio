@@ -112,6 +112,10 @@ def test_a_search_matches_the_name_the_description_and_the_project(client, user_
     assert [i["name"] for i in _listing(client, token, q="tall")] == ["Twice as tall"]
     assert [i["name"] for i in _listing(client, token, q="heights")] == ["Baseline"]
     assert [i["name"] for i in _listing(client, token, q="floods")] == ["No NbS"]
+    # By each word typed, in any order, over the three together.
+    assert [i["name"] for i in _listing(client, token, q="shadows+heights+baseline")] == ["Baseline"]
+    assert [i["name"] for i in _listing(client, token, q="shadow+TALL")] == ["Twice as tall"]
+    assert _listing(client, token, q="floods+tall") == []
 
 
 def test_another_accounts_scenarios_are_neither_listed_nor_readable(

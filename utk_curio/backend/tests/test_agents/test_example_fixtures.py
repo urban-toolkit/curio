@@ -131,6 +131,16 @@ class TestSchema:
             assert entry.get("reason"), f"{fixture.fixture_id}: a skip with no reason"
             assert len(entry["reason"]) >= 10
 
+    def test_the_views_that_draw_nothing_are_those_the_e2e_suite_expects(self):
+        """The e2e suite runs each shipped dataflow in a browser and holds
+        these views to saying they have nothing to draw, and every other to
+        drawing."""
+        from utk_curio.backend.tests.test_frontend.test_workflows import EXPECTED_EMPTY
+
+        declared = {fixture.source_path.name: fixture.draws_nothing for fixture in FIXTURES if fixture.draws_nothing}
+        assert {name: set(views["nodes"]) for name, views in declared.items()} == {
+            name: set(nodes) for name, nodes in EXPECTED_EMPTY.items()}
+
     @pytest.mark.parametrize("fixture", FIXTURES, ids=FIXTURE_IDS)
     def test_the_tier_matches_the_needs(self, fixture):
         """A tier is a summary of the needs, so it cannot drift from them."""

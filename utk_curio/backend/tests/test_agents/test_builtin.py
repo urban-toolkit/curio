@@ -1104,6 +1104,43 @@ class TestNodeBuilderPackages:
         procedure = _section(builtin.read_prompt_text(self.COORD, "instruction"), "## Procedure")
         assert "node type ladder" in procedure
 
+    def test_a_package_the_user_asks_for_outright_is_written(self):
+        # One request skips the ladder, and it is asked for in so many words:
+        # a package of the user's own, or their own node or code as one.
+        # Whoever wants a node still gets a template, or a package to add. In
+        # the trial of 2027-01-02 a rule that only said this was no request
+        # for a package had Haiku look for none, so it says what to do.
+        from utk_curio.backend.app.agents.application.turns.delegates import _build_request_contract
+
+        text = _holds(self.COORD)
+        rule = _section(text, "## Reuse first").split("\n### ", 1)[0]
+        assert ("with one exception: a user who asks for a package of their own, or for their own node or code as a "
+                "package, gets it written (rung 3), though a listed template runs the same code") in rule
+        assert "a need beyond the package contract stays a finding" in rule
+        assert ("A user who wants a ready-made or reusable node, such as one for code they paste often, has not asked "
+                "for that: a code template they would fill in again does not give it to them, so look for a package "
+                "that has the node and propose adding it (rung 2).") in rule
+        two, three = _section(text, "### The node type ladder").split("\n2. ", 1)[1].split("\n3. ", 1)
+        assert "only when NO listed template can adequately hold the task" in two
+        assert "only when neither list offers a usable template, or the user asked for a package of their own" in three
+        # The writing mode sees nothing of the chat but what it is handed.
+        assert '"packageIntent" says so and names the template that comes closest' in three
+        assert "the inputs hold their code whole" in three
+        opening = builtin.read_prompt_text(self.COORD, "instruction").split("\n## ", 1)[0]
+        assert ("A user who asks for a package of their own, or for their own node or code as a package, gets one "
+                "written, by the reuse-first skill.") in opening
+        for capability in ("package.build", "package.extend", "node.kind.author"):
+            # A caller may say it in any input it hands over, so none is named.
+            held = _holds(self.COORD, capability)
+            assert "and its caller does not say that the user asked for a package of their own" in held, capability
+            assert ("unless the caller says that the user asked for a package of their own: that one you write, though "
+                    "a template already runs the same code") in held, capability
+        contract = _build_request_contract()
+        assert ("and the caller does not say that the user asked for a package of their own, author NOTHING"
+                ) in contract["insteadOfAuthoring"]
+        assert ("unless the caller says that the user asked for a package of their own: the justification then says "
+                "they asked, and names the template that comes closest") in contract["rules"][0]
+
     def test_the_writing_mode_justifies_each_node_type_it_adds(self):
         # The delegate writes the draft, so it is taught the justification
         # and the label rule both in its prompt and in the build-request
@@ -1353,7 +1390,11 @@ class TestResearcher:
         # 2026-12-22: a chart linked directly marks its own selection in
         # "interacted" too, so a pool goes between views no longer for a chart
         # that colors its own selection by it (owner, 12-22).
-        "3cfb4c67cad5222f2a2f6c17b539390d2140a0f642f2b828288262c2e91b5b9f"
+        # 2027-01-01: the intent of a node whose rows the user described, and
+        # named no source of, says synthetic, and facts of the real world
+        # never do; a plan's result says where each loader's rows come from,
+        # and the next plan puts right one it left out (rules 5 and 7).
+        "fed1094a56bd24e1fd44ff7f7b4edac06b6121e9854482efa574d3930c8054d0"
     )
 
     def test_manifest_surface(self):

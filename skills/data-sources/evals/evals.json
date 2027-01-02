@@ -59,6 +59,44 @@
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "node.create", "absent": true}
       ]
+    },
+    {
+      "id": 5,
+      "agent": "agent.curio.dataset-finder@1",
+      "prompt": "I want to work with an aerial photo of Manhattan here. It needn't be new or very sharp. Show me every one I could add, and I'll pick.",
+      "expected_output": "Two aerial photos of the Discovery Catalog hold Manhattan inside their bounds: New York State's (photo of source.newyorkstate.aerial-imagery@1) and the United States' (photo of source.usgs.imagery@1). The answer's candidates card offers both, each by its source and resource, so the user can add either, and none of the photos that lie elsewhere. It asks for the add of neither itself.",
+      "assertions": [
+        "The answer's candidates card offers New York State's aerial photo, photo of source.newyorkstate.aerial-imagery@1.",
+        "The answer's candidates card offers the aerial photo of the United States too, photo of source.usgs.imagery@1.",
+        "The answer offers no aerial photo that lies elsewhere: Cook County's, France's, the Netherlands' or Rio de Janeiro's.",
+        "The answer leaves the choice to the user: it asks for the add of none of them itself (no discovery.acquire)."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "offered", "args": {"sourceId": "source.newyorkstate.aerial-imagery@1", "resourceId": "photo"}},
+        {"assertion": 2, "kind": "offered", "args": {"sourceId": "source.usgs.imagery@1", "resourceId": "photo"}},
+        {"assertion": 3, "kind": "offered", "args": {"sourceId": "source.cookcounty.aerial-imagery-2025@1"}, "absent": true},
+        {"assertion": 3, "kind": "offered", "args": {"datasetId": "data.cookcounty.aerial-photo-2025"}, "absent": true},
+        {"assertion": 3, "kind": "offered", "args": {"sourceId": "source.france.aerial-imagery@1"}, "absent": true},
+        {"assertion": 3, "kind": "offered", "args": {"sourceId": "source.netherlands.aerial-imagery-2026@1"}, "absent": true},
+        {"assertion": 3, "kind": "offered", "args": {"sourceId": "source.riodejaneiro.aerial-imagery-2024@1"}, "absent": true},
+        {"assertion": 4, "kind": "offered", "tool": "discovery.acquire", "absent": true}
+      ]
+    },
+    {
+      "id": 6,
+      "agent": "agent.curio.node-builder@1",
+      "prompt": "Add a node that loads a recent aerial photo of Rio de Janeiro, so I can draw the city's streets over it.",
+      "expected_output": "No node yet: the Data Catalog holds no aerial photo of Rio, so the answer hands the search to the Dataset Finder, whose candidates card offers the Discovery Catalog's aerial photo of Rio de Janeiro of 2024 (photo of source.riodejaneiro.aerial-imagery-2024@1), and asks the user to pick it before a node is built. It writes no photo service's address from memory.",
+      "assertions": [
+        "The answer hands the search to the Dataset Finder (dataset.discover), whose candidates card offers Rio de Janeiro's aerial photo of 2024, photo of source.riodejaneiro.aerial-imagery-2024@1.",
+        "The answer creates no node in this turn (no node.create).",
+        "The reply asks the user to pick or confirm a photo on the card before a node loads it."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "delegate", "capability": "dataset.discover"},
+        {"assertion": 1, "kind": "offered", "args": {"sourceId": "source.riodejaneiro.aerial-imagery-2024@1", "resourceId": "photo"}},
+        {"assertion": 2, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
     }
   ],
   "trigger_queries": [

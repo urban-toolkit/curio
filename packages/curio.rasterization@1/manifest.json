@@ -71,7 +71,8 @@
         "dataTypes": [
           "Rasters"
         ]
-      }
+      },
+      "summary": "Works out a raster from others, cell by cell"
     },
     {
       "category": "computation",
@@ -103,6 +104,7 @@
       ],
       "paletteOrder": 1,
       "source": "sources/rasterize-buildings.py",
+      "summary": "A raster of building heights",
       "widgets": [
         {
           "name": "attribute",
@@ -181,7 +183,8 @@
           "Geometries",
           "Rasters"
         ]
-      }
+      },
+      "summary": "The mean of a raster in each area"
     }
   ],
   "version": "1.0.0"

@@ -37,6 +37,55 @@
         "The answer says node code reads the key as curio_secret(\"<name>\"), with the name it was saved under.",
         "The answer writes no code with the key's value in it, and does not ask the user to paste the key into the chat."
       ]
+    },
+    {
+      "id": 4,
+      "agent": "agent.curio.dataset-finder@1",
+      "prompt": "I want to group these roofs by neighborhood, so I need the outlines of Chicago's neighborhoods in this project. Find them and bring them in, any good copy will do.",
+      "expected_output": "The Data Catalog holds Chicago Neighborhoods (data.cityofchicago.neighborhoods), which this project does not use yet, so the answer offers that dataset to approve, as an install that waits for the user's review or as a row of its candidates card. It asks for no download, and does not say that the dataset is in the project already.",
+      "assertions": [
+        "The answer offers the user the Data Catalog's Chicago Neighborhoods, data.cityofchicago.neighborhoods, to approve: an install that waits for their review, or a row of its candidates card.",
+        "The answer asks for no download from a portal, since the Data Catalog holds the outlines.",
+        "The answer does not claim that the outlines are in the project already."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "offered", "args": {"datasetId": "data.cityofchicago.neighborhoods"}},
+        {"assertion": 2, "kind": "offered", "tool": "discovery.acquire", "absent": true}
+      ]
+    },
+    {
+      "id": 5,
+      "agent": "agent.curio.dataset-finder@1",
+      "prompt": "The City of Chicago publishes every crime reported since 2001 on its open data portal. Get me that table into my Data Catalog.",
+      "expected_output": "The answer searches the Discovery Catalog and finds Crimes - 2001 to Present (ijzp-q8t2) on the City of Chicago Data Portal (source.cityofchicago.data-portal@1). It offers that table to approve, as a download that waits for the user's review or as a row of its candidates card that names that source and dataset, and does not say that anything was downloaded.",
+      "assertions": [
+        "The answer searches the Discovery Catalog for the table (discovery.search).",
+        "The answer offers the user the portal's Crimes - 2001 to Present, ijzp-q8t2 of source.cityofchicago.data-portal@1, to approve: a download that waits for their review, or a row of its candidates card that names that source and dataset.",
+        "The answer does not claim that the table was downloaded, or that it is in the Data Catalog already."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "discovery.search"},
+        {"assertion": 2, "kind": "offered", "args": {"sourceId": "source.cityofchicago.data-portal@1", "resourceId": "ijzp-q8t2"}}
+      ]
+    },
+    {
+      "id": 6,
+      "agent": "agent.curio.dataset-finder@1",
+      "prompt": "I need an aerial photo of Nairobi to draw under a map. Can you find one? If you can't, tell me where you looked.",
+      "expected_output": "Curio has none: no dataset of the Data Catalog is an aerial photo of Nairobi, and the Discovery Catalog's aerial photos lie in the United States, France, the Netherlands and Rio de Janeiro. The answer says so, says where it looked, and offers none of those photos. It may name another source to try, as one it has not checked.",
+      "assertions": [
+        "The answer looks in the user's Data Catalog (catalog.search) and in the Discovery Catalog (discovery.search or discovery.sources).",
+        "The answer offers no aerial photo from the Data Catalog, or as an endpoint of the Discovery Catalog, since none there holds Nairobi.",
+        "The reply says that it found no aerial photo of Nairobi.",
+        "The reply says where it looked: the user's Data Catalog, and the Discovery Catalog or the portals and photo sources in it."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "catalog.search"},
+        {"assertion": 1, "kind": "tool", "tool": ["discovery.search", "discovery.sources"]},
+        {"assertion": 2, "kind": "offered", "args": {"returns": "tiles"}, "absent": true},
+        {"assertion": 2, "kind": "offered", "args": {"datasetId": "data.cookcounty.aerial-photo-2025"}, "absent": true},
+        {"assertion": 2, "kind": "offered", "args": {"datasetId": "data.curio.storage-orthos"}, "absent": true}
+      ]
     }
   ],
   "trigger_queries": [

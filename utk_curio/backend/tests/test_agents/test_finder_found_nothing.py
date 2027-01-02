@@ -63,6 +63,7 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import dataset_resolution as dr
 from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.repositories import sessions
+from utk_curio.backend.tests._support import candidate_blocks
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import (
     _a_dataset,
@@ -217,6 +218,31 @@ class TestWhatTheSecondAskNames:
         why = delegates._candidates_block_error("Found one.\n```curio.v1\n" + EMPTY[:30])
         assert why, why
 
+    @pytest.mark.parametrize("place", candidate_blocks.PLACES)
+    @pytest.mark.parametrize("form", candidate_blocks.READ)
+    def test_a_list_is_read_in_every_form_a_chat_makes_a_card_of(self, form, place):
+        """One that another agent's Finder wrote and this reader did not know
+        read as found nothing, and the person was told that there was none.
+        ``test_content.py`` holds the chat's reader to the same forms."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        body = candidate_blocks.listed("Rio de Janeiro aerial photo 2024")
+        reply, _words = candidate_blocks.said(candidate_blocks.READ[form](body), place)
+
+        assert delegates._extract_candidates_reply(reply) == json.loads(body)["datasetCandidates"]
+        assert delegates._candidates_block_error(reply) is None
+
+    @pytest.mark.parametrize("form, place", candidate_blocks.UNREAD_PLACES)
+    def test_a_list_in_any_other_form_is_asked_for_once_more_with_what_is_wrong_named(self, form, place):
+        """It lists candidates, so the Finder found some."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        make, why = candidate_blocks.UNREAD[form]
+        reply, _words = candidate_blocks.said(make(candidate_blocks.listed("A photo")), place)
+
+        assert delegates._extract_candidates_reply(reply) is None
+        assert why in (delegates._candidates_block_error(reply) or "")
+
     def test_the_error_named_is_the_answers_not_an_example_block_before_it(self):
         """The reply shows a broken example of the block, then its own
         answer, which does not parse either: the second ask names the
@@ -252,13 +278,59 @@ class TestWhatTheSecondAskNames:
         EMPTY,
         "Here.\n```curio.v1\n" + EMPTY + "\n```",
         'An aside.\n```json\n{"answer": "no datasets"}\n```',
-    ], ids=["prose", "bare-block", "fenced-block", "other-json"])
+        'Nothing covers it. A road of that file reads {"highway": "primary", "lanes": "2"}.',
+    ], ids=["prose", "bare-block", "fenced-block", "other-json", "the-lanes-of-a-road"])
     def test_a_reply_whose_block_parses_or_that_holds_none_names_nothing(self, reply):
         """Prose, a block that parses, and JSON that names no candidates are
         no block that fails to parse: the Finder is not asked again for them."""
         from utk_curio.backend.app.agents.application.turns import delegates
 
         assert delegates._candidates_block_error(reply) is None
+
+
+class TestEveryListOfAReplyIsOnTheCard:
+    """A Finder another agent asked may write a list for each lane, or for
+    each kind of data. A chat makes a card of each, and a node waits for the
+    pick of one, so one card holds them all. Only the last was read."""
+
+    LISTING = [{"id": f"data.{at}", "name": f"Dataset {at}", "installed": False} for at in range(12)]
+
+    def _card(self, *lists) -> dict:
+        """The card of a reply that writes *lists*, each ``{lane: [(id, fit), ...]}``."""
+        from utk_curio.backend.app.agents.application.turns import delegates
+
+        def row(lane, which, fit):
+            known = {"datasetId": f"data.{which}"} if lane == "catalog" else {}
+            return {"name": f"Row {which} at {fit}", "sourceType": "catalog" if known else "portal", **known,
+                    "fit": {"score": fit, "rationale": "It covers it"}}
+
+        bodies = [json.dumps({"datasetCandidates": {"lanes": {
+            lane: [row(lane, *one) for one in rows] for lane, rows in one_list.items()}}}) for one_list in lists]
+        reply = "\n\nAnd:\n\n".join(candidate_blocks.fenced(body, tag) for body, tag in zip(bodies, ("curio.v1", "json") * 2))
+        part, _text, outcome = delegates._mint_candidates_from_delegate({}, reply, list(self.LISTING))
+        assert outcome == "ok", reply
+        return {lane: [(one["name"], one["fit"]["score"]) for one in rows] for lane, rows in part["lanes"].items()}
+
+    def test_a_list_for_each_lane(self, app):
+        card = self._card({"catalog": [(1, 90), (2, 80)]}, {"external": [("a", 70)], "catalog": []})
+
+        assert card == {"catalog": [("Row 1 at 90", 90), ("Row 2 at 80", 80)], "external": [("Row a at 70", 70)]}
+
+    def test_a_row_two_lists_name_is_there_once_as_the_last_has_it(self, app):
+        assert self._card({"catalog": [(1, 60), (2, 80)]}, {"catalog": [(1, 95)]}) == {
+            "catalog": [("Row 1 at 95", 95), ("Row 2 at 80", 80)], "external": []}
+
+    def test_each_lists_fits_are_read_by_themselves(self, app):
+        """One writes shares of 1, the other of 100."""
+        for lists in (({"catalog": [(1, 0.9)]}, {"catalog": [(2, 80)]}), ({"catalog": [(2, 80)]}, {"catalog": [(1, 0.9)]})):
+            assert self._card(*lists)["catalog"] == [("Row 1 at 0.9", 90), ("Row 2 at 80", 80)], lists
+
+    def test_a_lane_holds_as_many_rows_as_a_list_may(self, app):
+        """The last list keeps all its rows, and the one before fills what is left."""
+        names = [name for name, _fit in self._card({"catalog": [(at, 99) for at in range(4, 9)]},
+                                                   {"catalog": [(at, 60) for at in range(4)]})["catalog"]]
+
+        assert names == [*(f"Row {at} at 99" for at in range(4, 8)), *(f"Row {at} at 60" for at in range(4))]
 
 
 # ── 2. Nothing usable and nothing tied: no rounds, one pause ─────────────────
@@ -826,6 +898,67 @@ class TestAChatsDelegationAsksOnceMoreToo:
         assert "discoveryReplyContract" in again and "Expecting ',' delimiter" in again, again[-1500:]
         part = next(p for p in body["content"] if p["type"] == "datasetCandidates")
         assert [row["datasetId"] for row in part["lanes"]["catalog"]] == [dataset_id]
+
+    def test_a_delegated_finder_that_answers_in_prose_alone_is_asked_for_its_block(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """It named the dataset and wrote no block, which read as found
+        nothing. The second ask says that one that found nothing answers with
+        a block too, so no row is made up to fill it."""
+        from utk_curio.backend.tests.test_agents.test_source_grounding_routes import (
+            _attach,
+            _delegate_tail,
+            _run,
+            _script,
+        )
+
+        user, token = user_and_token
+        project = _a_node_builders_project(client, user, token)
+        att = _attach(client, token, project, NB)
+        dataset_id = _a_dataset(user, "Peak depths")
+        prose = "Your catalog's Peak depths holds them."
+        calls = _script(monkeypatch, [
+            _delegate_tail("dataset.discover", {"intent": "the peak depths of the storms"}),
+            prose,
+            _catalog_reply((dataset_id, "Peak depths", 95, "the storms' peak depths")),
+            "Please select the source you want and confirm.",
+        ])
+        body = _run(client, token, project, att, "build a node that loads the peak depths of the storms")
+
+        again = calls[2][-1]["content"]
+        assert "discoveryReplyContract" in again and prose in again, again[-1500:]
+        assert "holds no datasetCandidates block" in again and "both lanes are empty lists" in again, again[-1500:]
+        assert [[row["datasetId"] for row in part["lanes"]["catalog"]] for part in body["content"]
+                if part["type"] == "datasetCandidates"] == [[dataset_id]], body["content"]
+
+    @pytest.mark.parametrize("form", ["no-fence", "no-last-bracket"])
+    def test_a_delegated_finders_list_is_the_turns_card_at_its_first_ask(
+        self, client, user_and_token, tmp_curio, monkeypatch, form
+    ):
+        """Its list after its words in no fence, which read as found nothing,
+        or short of a bracket, which cost another ask."""
+        from utk_curio.backend.tests.test_agents.test_source_grounding_routes import (
+            _attach,
+            _delegate_tail,
+            _run,
+            _script,
+        )
+
+        user, token = user_and_token
+        project = _a_node_builders_project(client, user, token)
+        att = _attach(client, token, project, NB)
+        dataset_id = _a_dataset(user, "Peak depths")
+        found = _catalog_reply((dataset_id, "Peak depths", 95, "the storms' peak depths"))
+        calls = _script(monkeypatch, [
+            _delegate_tail("dataset.discover", {"intent": "the peak depths of the storms"}),
+            f"The catalog holds them.\n\n{candidate_blocks.READ[form](found)}",
+            "Please select the source you want and confirm.",
+        ])
+        body = _run(client, token, project, att, "build a node that loads the peak depths of the storms")
+
+        assert [[row["datasetId"] for row in part["lanes"]["catalog"]] for part in body["content"]
+                if part["type"] == "datasetCandidates"] == [[dataset_id]], body["content"]
+        assert len(calls) == 3, [call[-1]["content"][:200] for call in calls]
 
 
 # ── 6. A reply in the Finder's own chat is asked once more too ──────────────

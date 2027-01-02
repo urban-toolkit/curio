@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/views-of-a-city.json",
-    "sha256": "eef4cc436f9bb22f217ee25650356b65f7b9ada7ea1f5a9bb661cba79a74a4a8",
+    "sha256": "eefaeca74263f05b9f7523ddfda334c811dd21268ebb42183ddf2e67a72f57e8",
     "walkthrough": null
   },
   "prompt": "What can be seen from thousands of places of a city? Measure it for Lower Manhattan, from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf, as a table that a network can learn from. Load the ground, water, streets, sidewalks and trees with Autark, in UTM zone 18N, and the buildings one by one, and make ground whose pieces do not overlap, each with the class it is seen as. Then choose where to look from: places in the open at several heights, points on the walls, and more from where people stand in the street, in random directions. The steps that load those buildings and choose those places are not part of the standard node set, so whatever provides them needs installing first. Let Autark draw each view on the graphics card, through a lens of 35 degrees, and count what share of it is building, tree, water, road, sidewalk, other ground, past the data or sky. Give each share a column of its own, and hand the table on as a file.",

@@ -30,7 +30,7 @@ Each row is a look: a point whose third coordinate is the height of the eye in m
 3. **An Autark node** measures them: a `render` pass whose `viewpoints` name the looks and have `"direction": {"bearing": "bearing", "pitch": "pitch"}`, whose layers each have `"classProperty": "class"`, and whose `aggregation` is `{"type": "classes", "by": "class", "includeBackground": true, "backgroundLayerType": "sky"}`. Its document draws nothing. It runs in the browser, on the reader's graphics card: about 1,500 looks a second. So the views are measured once, exported, and kept as a dataset.
 4. **A Python step** takes each row's shares out of its column `compute` (a dict, or its JSON text: `["render"]["classes"]`) and names them `share_<class>`.
 5. **Train View Field**, `train-view-field`, learns the views and hands on a dict: `views` (those held out), `errors`, `loss`, `classes`, `weights` and `settings`.
-6. **Estimate Views**, `estimate-views`, takes that dict on its first circle and places or windows on its second. The windows come from a `windows` pass of an Autark node whose `outputTableName` is `windows`.
+6. **Estimate Views**, `estimate-views`, takes that dict, places or windows, and the buildings, one circle each in that order. The windows come from a `windows` pass of an Autark node whose `outputTableName` is `windows`.
 7. **Find Views**, `find-views`, takes the dict, a layer of areas or lines to look in, and the buildings, one circle each in that order.
 
 - To ask about a field that is trained already, add the nodes of steps 6 and 7 to the same Train View Field node. Do not train twice.
@@ -45,7 +45,7 @@ Each row is a look: a point whose third coordinate is the height of the eye in m
 |---|---|---|---|
 | Sample Views | `spacing` | 30 | Metres between places in the open. Halving it gives four times as many |
 | Sample Views | `lowest` | 1.7 | The lowest height of the eye, a person's |
-| Sample Views | `walls`, `street` | 10,000 each | Looks out of walls, and more from where people stand |
+| Sample Views | `walls`, `street` | 10,000 each | Looks out of walls, and more at the lowest height, from anywhere outside the buildings |
 | Train View Field | `passes` | 20 | More of them learn the views better and the places held out worse |
 | Estimate Views | `points` | 10 | Points asked on each window |
 | Find Views | `look_for`, `share` | none, 30 to 100% | The class, and how much of the view it fills |
@@ -56,14 +56,14 @@ Each row is a look: a point whose third coordinate is the height of the eye in m
 
 ### What they return
 
-- Sample Views and Estimate Views: the table of views. Estimate Views adds the shares, which add up to 1.
-- `errors`: `class`, `field` and `nearest`, a row for each class and one for `all`. They are root mean squares: 0.08 means a share is off by about 8 points.
+- Sample Views and Estimate Views: the table of views. Estimate Views adds the shares, which add up to 1. A window with a building less than a metre in front of it keeps its row and has no shares, so count only the rows that have some.
+- `errors`: `class`, `field` and `nearest`, a row for each class and one for `all`. They are root mean squares over all the places held out: 0.08 means a share is off by about 8 points. At a person's height between buildings it is off by more.
 - Find Views: places, the best first, with `view_id`, `bearing`, `pitch`, `eye` (the height), the estimated shares, `steps`, `latent_1` and `latent_2`, and `wanted`, the ranges asked for as JSON: `{"water": [0.3, null]}` is 30% or more.
 
 ### How to read them
 
 - **They are estimates.** Say how far off the field is when you give a number, from `errors`.
-- **A field knows its own area and heights alone.** Estimate Views leaves other places out and says how many. When all are, it stops with the area it knows. For another place, measure views there and train again.
+- **A field knows its own area, heights and tilts alone, outside the buildings.** Estimate Views leaves other places out and says how many. When all are, it stops with what it knows. For another area, measure views there and train again. A search for a building's name gives a place inside it: ask from in front of its wall, or from a window.
 - **A search ends where the field is too hopeful.** Check its places with a render pass and say how many it confirms. On Lower Manhattan nine in ten with a view of the river hold, and about half of those with a view of trees.
 - When nothing is found, the node says by how much the nearest misses. Ask for less, for a larger area, or for other heights.
 - Another machine trains another network, as good and not the same. Compare numbers of one training only.

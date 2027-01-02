@@ -1,6 +1,7 @@
 {
-  "about": "List prices in US dollars per million tokens of the models CURIO_EVAL_MODELS names that are billed by the token. The skill-evals report prices each run's tokens with them, the grader's among them (scripts/skill_evals_report.py). A model not listed here is not priced. claude-haiku-5-5: Anthropic's list prices for prompts up to 100K tokens, as of 2026-10-06; past 100K tokens they are 0.50 and 2.50.",
+  "about": "List prices in US dollars per million tokens of the models CURIO_EVAL_MODELS names that are billed by the token. The skill-evals report prices each run's tokens with them, the grader's among them (scripts/skill_evals_report.py), and the builds report each build's (scripts/builds_report.py), which prices the input tokens a cache answered at cachedRead. A model not listed here is not priced. claude-haiku-5-5: Anthropic's list prices for prompts up to 100K tokens, as of 2026-10-06; past 100K tokens they are 0.50 and 2.50. claude-opus-5-6: as of 2027-01-01.",
   "prices": {
-    "claude-haiku-5-5": {"input": 0.10, "output": 0.50}
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
+    "claude-opus-5-6": {"input": 4.00, "output": 20.00, "cachedRead": 0.20}
   }
 }

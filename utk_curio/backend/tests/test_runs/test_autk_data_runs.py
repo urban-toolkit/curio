@@ -459,6 +459,19 @@ def test_a_heatmap_of_an_upstream_python_nodes_table_runs_on_that_table(client, 
     assert (saved.filename, saved.data_type) == (LAYERS, "list")
 
 
+def test_a_layer_chip_of_the_one_table_it_bins_runs_as_that_table(client, user_and_token, sandbox, recorded):
+    """The page reads the chip so on a circle that holds one table. The run
+    looked for a table of the layer's name, which the input does not carry."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    _user, token = user_and_token
+    chip = json.loads(json.dumps(HEATMAP_OF_THE_INPUT).replace("input_0", "[!! input_0:readings !!]"))
+    run = _run(client, token, _create(client, token, _points_and_heatmap(chip)))
+    assert run["status"] == "succeeded", run
+    (load,) = sandbox.bodies("/execJs")
+    assert load["code"] == compile_data_spec(json.dumps(HEATMAP_OF_THE_INPUT))
+
+
 def test_a_data_node_that_reads_no_table_of_its_input_still_runs_on_no_input(client, user_and_token, sandbox, recorded):
     """guard: a data section that loads what it bins reads no input, wired or not."""
     _user, token = user_and_token

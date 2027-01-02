@@ -59,7 +59,7 @@ def find_views(field, area, buildings=None, *, look_for=None, share=(0, 100), co
     rng, many = np.random.default_rng(seed), int(count) * STARTS
     starts = np.c_[_spots_in(area, many, rng), rng.uniform(lowest, highest, many), rng.uniform(-1, 1, many) * tilt, rng.uniform(-180, 180, many)]
     size, center = settings["size"], np.asarray(settings["center"])
-    aims = {text: _inside(*ends, margin / 100) for text, ends in wanted.items()}
+    aims = {text: _inside(*ends, margin / 100, text in classes) for text, ends in wanted.items()}
 
     def miss(said):
         said = (said + 1) / 2
@@ -154,9 +154,9 @@ def _ranges_brushed(views, brushed):
     """The ranges that a brush on a plot of *views* means, by the ``view_id`` of those it picked: of the fewest classes whose
     ranges alone pick the same views, which are the axes brushed. The plot draws the views of the lowest ``sample``, so one
     past the last of those picked may not have been there to pick."""
-    picked = views["view_id"].isin(brushed).to_numpy()
-    if not picked.any():
-        raise ValueError("The views brushed are not among those held out now. Brush again, or clear the brush.")
+    picked, many = views["view_id"].isin(brushed).to_numpy(), len(set(brushed))
+    if picked.sum() < many:
+        raise ValueError(f"{many - picked.sum():,} of the {many:,} views brushed are not among those held out now. Brush again, or clear the brush.")
     there = views["sample"].to_numpy() <= views.loc[picked, "sample"].max()
     ranges = {name.removeprefix(SHARE): (float(views.loc[picked, name].min()), float(views.loc[picked, name].max())) for name in views if name.startswith(SHARE)}
     inside = {name: views[f"{SHARE}{name}"].between(*ends).to_numpy() for name, ends in ranges.items()}
@@ -178,6 +178,8 @@ def _condition(text, classes):
         end = float(right)
     except ValueError:
         raise ValueError(f"{text!r} needs a number on its right.") from None
+    if left in classes and not 0 <= end <= 1:
+        raise ValueError(f"{text!r} asks for a share that no view has. In a condition a share goes from 0 to 1, so 10% is 0.1.")
     if left not in classes:
         left = ast.unparse(_parsed(left, classes))  # two ways to space a formula are one
     return (left, end, None) if sign == ">" else (left, None, end)
@@ -215,9 +217,11 @@ def _formula(text, classes):
     return read(_parsed(text, classes))
 
 
-def _inside(low, high, margin):
-    """A range less *margin* at each end that is not open. A point of it is left at least, or the whole of a smaller one."""
-    step = margin if low is None or high is None else min(margin, max(0.0, (high - low) / 2 - 0.005))
+def _inside(low, high, margin, share):
+    """A range less *margin* at each end that is not open. A point of it is left at least, or the whole of a smaller one. An
+    open end of a *share* is 0 or 1, past which no view goes. A formula has none."""
+    least, most = 0.0 if share and low is None else low, 1.0 if share and high is None else high
+    step = margin if least is None or most is None else min(margin, max(0.0, (most - least) / 2 - 0.005))
     return None if low is None else low + step, None if high is None else high - step
 
 

@@ -1272,7 +1272,8 @@ class TestBuildAndValidate:
             [("CPL branches", "ran"), ("Branch points", "ran"), ("Library branch map", "valid")], "Node Builder",
         ) == (
             "Built all 3 nodes. CPL branches and Branch points ran in the sandbox, and Library branch map is "
-            "valid against its grammar. Each node's code and checks are in its Node Builder."
+            "valid against its grammar. Only a browser runs that document: run the dataflow to see it. "
+            "Each node's code and checks are in its Node Builder."
         )
         # Several of a kind, a node with no code to run, and nodes whose code
         # landed with different agents.
@@ -1280,7 +1281,8 @@ class TestBuildAndValidate:
             [("Load", "ran"), ("Map", "valid"), ("Chart", "valid"), ("Notes", "written")], None,
         ) == (
             "Built all 4 nodes. Load ran in the sandbox, Map and Chart are valid against their grammar, and "
-            "Notes was written, with no code to run. Each node's code and checks are in its own agent's chat."
+            "Notes was written, with no code to run. Only a browser runs those documents: run the dataflow to "
+            "see them. Each node's code and checks are in its own agent's chat."
         )
         # One node; a node whose check the ledger does not hold says none.
         assert built_sentence([("Load", None)], "Node Builder") == (

@@ -221,6 +221,18 @@ describe("the rail", () => {
       ).toEqual(["scenarios"]),
     );
   });
+
+  it("searches a skill by words in any order, of its description and of what it serves", async () => {
+    await renderPage();
+    fireEvent.change(screen.getByPlaceholderText("Search skills…"), { target: { value: "loading places widget" } });
+    await waitFor(() =>
+      expect(
+        Array.from(document.querySelectorAll("article[data-skill-name]")).map((card) =>
+          card.getAttribute("data-skill-name"),
+        ),
+      ).toEqual(["widgets"]),
+    );
+  });
 });
 
 describe("a skill's card and drawer", () => {

@@ -67,7 +67,8 @@ def _kept(value: object, keys: Mapping[str, str] | None = None, *, cut: bool = T
 
 
 def _dtype_of(values: list) -> str:
-    """A column's dtype, named from what the preview actually holds."""
+    """A column's dtype, named from what the preview actually holds:
+    ``unknown`` when no row it read holds a value."""
     for value in values:
         if value is None:
             continue
@@ -118,13 +119,13 @@ def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, st
     features."""
     features = data.get("features")
     features = features if isinstance(features, list) else []
-    props = {}
-    for feature in features[:MAX_SAMPLE_ROWS]:
-        if isinstance(feature, dict) and isinstance(feature.get("properties"), dict):
-            props.update(feature["properties"])
-    names = [str(k) for k in list(props.keys())[:MAX_COLUMNS]]
+    props: dict[str, list] = {}
+    for feature in features:
+        for name, value in ((feature.get("properties") if isinstance(feature, dict) else None) or {}).items():
+            props.setdefault(str(name), []).append(value)
+    names = list(props)[:MAX_COLUMNS]
     shown = {name: _kept(name, keys, cut=False) for name in names}
-    columns = [{"name": shown[name], "dtype": _dtype_of([props.get(name)])} for name in names]
+    columns = [{"name": shown[name], "dtype": _dtype_of(props[name])} for name in names]
     columns.append({"name": "geometry", "dtype": "geometry"})
     sample = []
     for feature in features[:most]:
@@ -177,18 +178,24 @@ def first_texts(texts: list, keys: Mapping[str, str] | None = None) -> list[str]
     return shown
 
 
+def _elided(held: int) -> dict:
+    """How many of the *held* parts of an output a summary leaves out."""
+    return {"partsElided": held - MAX_PARTS} if held > MAX_PARTS else {}
+
+
 def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: int = MAX_SAMPLE_ROWS) -> dict | None:
     """The smallest honest description of a ``/get`` preview payload, or None,
     with the first *most* rows of each table in it that fit (:func:`_fitted`),
     or the first texts of a list of texts (:func:`first_texts`) and how many it holds.
 
-    Handles the three shapes the sandbox's ``parseOutput`` produces for node
-    output: a dataframe (columns → lists), a geodataframe (GeoJSON), and
+    Handles the four shapes the sandbox's ``parseOutput`` produces for node
+    output: a dataframe (columns → lists), a geodataframe (GeoJSON),
     ``outputs``, a tuple/list, which is what a pool with several inputs hands
-    on: the list a node's one circle then holds. Anything else yields its
+    on: the list a node's one circle then holds, and a dict of tables, each
+    part of which says its ``key``. Anything else yields its
     ``dataType`` alone: honest
     absence beats a description of a shape this module does not know. Every
-    name, cell and CRS it keeps holds none of *keys* (:func:`_kept`).
+    name, key, cell and CRS it keeps holds none of *keys* (:func:`_kept`).
     """
     if not isinstance(preview, dict):
         return None
@@ -209,7 +216,14 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: i
             parts = [p for p in parts if p]
             if not parts:
                 return {"kind": data_type or "list", "parts": []}
-            return {"kind": "parts", "parts": parts}
+            return {"kind": "parts", "parts": parts, **_elided(len(data))}
+        if data_type == "dict" and isinstance(data, dict):
+            # The values of a dict of tables come as envelopes, a plain one's as they are.
+            held = [(key, value) for key, value in data.items() if isinstance(value, dict) and value.get("dataType")]
+            parts = [{"key": _kept(str(key), keys, cut=False), **told} for key, value in held[:MAX_PARTS]
+                     if (told := summarize(value, keys, most=most))]
+            if parts:
+                return {"kind": data_type, "parts": parts, **_elided(len(held))}
         if data_type:
             return {"kind": data_type}
     except Exception:  # noqa: BLE001
@@ -251,8 +265,8 @@ def describe(summary: object) -> str:
     """One line for a card or a log: ``table · 77 rows · area_numbe, community…``."""
     if not isinstance(summary, dict):
         return ""
-    if summary.get("kind") == "parts":
-        return " | ".join(describe(part) for part in summary.get("parts") or [])
+    if summary.get("parts"):
+        return " | ".join(describe(part) for part in summary["parts"])
     bits = [str(summary.get("kind") or "?")]
     if isinstance(summary.get("rowCount"), int):
         bits.append(f"{summary['rowCount']} rows")
@@ -262,9 +276,28 @@ def describe(summary: object) -> str:
     return " · ".join(bits)
 
 
-#: dev/134: how many column names a document's field check is given. A wide
-#: frame's whole header is not evidence, and the refusal names what it lists.
-MAX_KNOWN_COLUMNS = 200
+def leaves_out(schema: object) -> bool:
+    """Whether the summary of an input, or of a part of it, may not name every
+    column it brings: there is none, or it says it leaves some out."""
+    if not isinstance(schema, dict) or schema.get("columnsElided") or schema.get("partsElided"):
+        return True
+    return any(leaves_out(part) for part in schema.get("parts") or [])
+
+
+def columns_in(schema: dict) -> list[dict]:
+    """The columns a summary names, those of its parts, at any depth, among them."""
+    return [*(schema.get("columns") or []), *(each for part in schema.get("parts") or [] for each in columns_in(part))]
+
+
+def _kinds_of(upstream_outputs: list | None) -> dict[str, set]:
+    """The dtypes of each column of this node's inputs, by its name: none
+    once an input's summary leaves one out."""
+    schemas = [row.get("schema") for row in upstream_outputs or [] if isinstance(row, dict)]
+    kinds: dict[str, set] = {}
+    if not any(map(leaves_out, schemas)):
+        for column in (column for schema in schemas for column in columns_in(schema)):
+            kinds.setdefault(column["name"], set()).add(column.get("dtype"))
+    return kinds
 
 
 def columns_of(upstream_outputs: list | None) -> list[str]:
@@ -273,28 +306,10 @@ def columns_of(upstream_outputs: list | None) -> list[str]:
     Read from the same rows the generation request was handed — each carries
     the ``schema`` this module summarized — so the instruction and the check
     cannot disagree (``DEC-063``). An input whose artifact could not be
-    described contributes nothing rather than a guess, so an unknown shape
-    yields an EMPTY list, which callers must read as "do not check".
+    described, or is described in part, may have any, so it yields an EMPTY
+    list, which callers must read as "do not check".
     """
-    names: list[str] = []
-    for row in upstream_outputs or []:
-        if not isinstance(row, dict):
-            continue
-        schema = row.get("schema")
-        if not isinstance(schema, dict):
-            continue
-        for column in schema.get("columns") or []:
-            name = column.get("name") if isinstance(column, dict) else None
-            if isinstance(name, str) and name and name not in names:
-                names.append(name)
-        # Several inputs are a LIST of frames (``kind: "parts"``); each part's own
-        # columns are what a downstream document could read.
-        for part in schema.get("parts") or []:
-            for column in (part or {}).get("columns") or []:
-                name = column.get("name") if isinstance(column, dict) else None
-                if isinstance(name, str) and name and name not in names:
-                    names.append(name)
-    return names[:MAX_KNOWN_COLUMNS]
+    return list(_kinds_of(upstream_outputs))
 
 
 def geometry_columns_of(upstream_outputs: list | None) -> list[str]:
@@ -303,14 +318,4 @@ def geometry_columns_of(upstream_outputs: list | None) -> list[str]:
     ``_from_geojson`` lists), and of no other dtype in any input. The ``inputs``
     dataset stacks the rows without them (``stack_inputs`` in
     ``utk_curio/sandbox/util/scenario_stack.py``)."""
-    kinds: dict[str, set] = {}
-    for row in upstream_outputs or []:
-        schema = row.get("schema") if isinstance(row, dict) else None
-        if not isinstance(schema, dict):
-            continue
-        for frame in [schema, *(schema.get("parts") or [])]:
-            for column in (frame or {}).get("columns") or []:
-                name = column.get("name") if isinstance(column, dict) else None
-                if isinstance(name, str) and name:
-                    kinds.setdefault(name, set()).add(column.get("dtype") == "geometry")
-    return [name for name, geometry in kinds.items() if geometry == {True}]
+    return [name for name, kinds in _kinds_of(upstream_outputs).items() if kinds == {"geometry"}]

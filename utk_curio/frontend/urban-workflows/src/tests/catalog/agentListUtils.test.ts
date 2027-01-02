@@ -51,6 +51,12 @@ describe("matchesAgentSearch", () => {
   it("trims the query before matching", () => {
     expect(matchesAgentSearch(card(), "  explainer  ")).toBe(true);
   });
+
+  it("finds a card by words in any order, each in any field", () => {
+    expect(matchesAgentSearch(card(), "explainer my")).toBe(true); // the name's, turned around
+    expect(matchesAgentSearch(card(), "curio flow explainer")).toBe(true); // publisher, purpose, name
+    expect(matchesAgentSearch(card(), "curio flow finder")).toBe(false); // no field says finder
+  });
 });
 
 describe("sortAgentCards", () => {

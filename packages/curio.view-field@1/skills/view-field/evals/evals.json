@@ -51,10 +51,10 @@
       "id": 4,
       "agent": "agent.curio.dataflow-builder@1",
       "prompt": "Plan steps that say what someone sees from the middle of each street here, 1.7 m up and looking north, with the network that is trained already, and chart how much sky they see.",
-      "expected_output": "A dataflow plan with a Python node that makes a point in the middle of each street, 1.7 m up, with a bearing of 0, a node of type curio.view-field/estimate-views that takes the field of field-training on its first circle and those points on its second, and a Vega-Lite chart of share_sky, with no second node of type curio.view-field/train-view-field.",
+      "expected_output": "A dataflow plan with a Python node that makes a point in the middle of each street, 1.7 m up, with a bearing of 0, a node of type curio.view-field/estimate-views that takes the field of field-training on its first circle, those points on its second and the buildings of city-shapes on its third, and a Vega-Lite chart of share_sky, with no second node of type curio.view-field/train-view-field.",
       "assertions": [
         "The answer writes a dataflow plan with a new node of type curio.view-field/estimate-views.",
-        "The plan wires field-training into that node's first circle, and a step that makes the points into its second.",
+        "The plan wires field-training into that node's first circle, a step that makes the points into its second, and city-shapes, for the buildings, into its third.",
         "The step that makes the points gives each a height of 1.7 m and a bearing of 0.",
         "The plan adds no node of type curio.view-field/train-view-field.",
         "The plan charts share_sky with a Vega-Lite node."

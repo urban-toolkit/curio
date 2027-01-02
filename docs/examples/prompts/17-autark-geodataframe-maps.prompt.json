@@ -216,6 +216,14 @@
       "curio.builtin/autk-grammar",
       "curio.builtin/vis-vega"
     ],
+    "drawsNothing": {
+      "nodes": [
+        "08f7511f-03d0-5df3-b25e-1d7fbec33101",
+        "dbda2a2f-5ff1-5ce4-a88b-d4599ffa254f"
+      ],
+      "asked": true,
+      "reason": "The Autark map and the Vega-Lite map of the frame whose geometry was dropped both say there is nothing to draw."
+    },
     "notes": null
   },
   "capability": {

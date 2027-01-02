@@ -66,6 +66,8 @@ export interface TemplateDraft {
   loadsDataset?: boolean;
   /** The template's `dataIconRefs`: the icon of each type of data it can load. */
   dataIconRefs?: Record<string, string>;
+  /** The template's `summary`: what a node of it does, in a few words. */
+  summary?: string;
   /** The template's `opensOnControls`: a node of it shows only its controls
    *  on its Widgets tab, and opens there. */
   opensOnControls?: boolean;
@@ -242,6 +244,7 @@ export function toApiPayload(d: Draft): {
       if (k.widgets && k.widgets.length > 0) entry.widgets = k.widgets;
       if (k.loadsDataset) entry.loadsDataset = true;
       if (k.dataIconRefs) entry.dataIconRefs = k.dataIconRefs;
+      if (k.summary) entry.summary = k.summary;
       if (k.opensOnControls) entry.opensOnControls = true;
       if (k.grammarId) entry.grammarId = k.grammarId;
       if (k.bidirectional) entry.bidirectional = true;

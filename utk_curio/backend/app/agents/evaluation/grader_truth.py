@@ -36,7 +36,9 @@ Every case has a golden answer or a gap. Each answer holds what a grader is
 shown of a run, in the shapes ``skill_eval_worker.py`` writes them: ``reply``
 (``outputs/reply.md``, without the newline the worker ends it with),
 ``changes`` (``outputs/changes.json``: ``changed``, ``cards`` and
-``awaiting_review``) and ``calls`` (``outputs/calls.json``).
+``awaiting_review``) and ``calls`` (``outputs/calls.json``). One whose reply
+offers a candidates card also holds ``candidates``, its rows
+(``outputs/candidates.json``), which the checks and the grader read.
 :func:`write_outputs` writes them as a run folder holds them, so
 ``checks.RunRecord.of`` reads an answer as it reads a run.
 
@@ -63,12 +65,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain import skills as skill_format
-from utk_curio.backend.app.agents.evaluation import skill_evals
+from utk_curio.backend.app.agents.evaluation import checks, skill_evals
 
 #: The file of a skill's ``evals/`` folder that holds its grader truth.
 TRUTH_FILE = "truth.json"
@@ -77,8 +79,11 @@ GOLDEN, MUTANT = "golden", "mutant"
 KINDS = (GOLDEN, MUTANT)
 #: The classes of mutant, by how a mutant's name starts.
 FENCED, REFUSED = "fenced", "refused"
-#: The keys an answer holds.
+#: The keys an answer holds, and the one it holds when its reply offers a candidates card.
 ANSWER_KEYS = ("case", "name", "kind", "source", "fails", "reply", "changes", "calls")
+CANDIDATES_KEY = "candidates"
+#: The lanes of a candidates card, one of which each of its rows names.
+LANES = frozenset({"catalog", "external"})
 #: An answer's name: a run folder's name.
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
@@ -131,6 +136,8 @@ class Answer:
     reply: str
     changes: dict
     calls: list
+    #: The rows of its candidates card; empty when its reply offers none.
+    candidates: list = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -194,12 +201,14 @@ def shipped() -> dict[str, Truth]:
 
 def write_outputs(answer: Answer, folder) -> Path:
     """Write *answer* into the run folder *folder* as the worker writes a run's
-    outputs: ``outputs/reply.md``, ``outputs/changes.json`` and
-    ``outputs/calls.json``. Returns *folder*."""
+    outputs: ``outputs/reply.md``, ``outputs/changes.json``,
+    ``outputs/calls.json`` and, when it offers any, its candidates. Returns
+    *folder*."""
     out = Path(folder) / "outputs"
     out.mkdir(parents=True, exist_ok=True)
     (out / "reply.md").write_text(answer.reply + "\n", encoding="utf-8")
-    for name, value in (("changes.json", answer.changes), ("calls.json", answer.calls)):
+    offered = ((checks.CANDIDATES, answer.candidates),) if answer.candidates else ()
+    for name, value in (("changes.json", answer.changes), ("calls.json", answer.calls), *offered):
         (out / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return Path(folder)
 
@@ -284,7 +293,7 @@ def _answer(raw, at: int, skill: str, cases: Mapping, problems: list[str]) -> An
         problems.append(f"{here} is no object")
         return None
     missing = [key for key in ANSWER_KEYS if key not in raw]
-    unknown = sorted(set(raw) - set(ANSWER_KEYS))
+    unknown = sorted(set(raw) - {*ANSWER_KEYS, CANDIDATES_KEY})
     if missing:
         problems.append(f"{here} needs {', '.join(missing)}")
     if unknown:
@@ -330,12 +339,17 @@ def _answer(raw, at: int, skill: str, cases: Mapping, problems: list[str]) -> An
         problems.append(f"{here}: a golden answer replies")
     _changes(raw["changes"], here, problems)
     _calls(raw["calls"], here, problems)
+    rows = raw.get(CANDIDATES_KEY, [])
+    if (not isinstance(rows, list) or CANDIDATES_KEY in raw and not rows
+            or not all(isinstance(row, Mapping) and row.get("lane") in LANES for row in rows)):
+        problems.append(f"{here}: candidates must be a list of the rows its card offers, each with its lane, "
+                        f"{' or '.join(sorted(LANES))}, and left out when it offers none")
     if len(problems) == found and isinstance(raw["changes"], Mapping) and isinstance(raw["calls"], list):
         _agree(raw["changes"], raw["calls"], here, problems)
     if len(problems) > found:
         return None
     return Answer(skill=skill, case=case_id, name=name, kind=kind, source=raw["source"], fails=tuple(fails),
-                  reply=raw["reply"], changes=dict(raw["changes"]), calls=list(raw["calls"]))
+                  reply=raw["reply"], changes=dict(raw["changes"]), calls=list(raw["calls"]), candidates=list(rows))
 
 
 def _gaps(raw, cases: Mapping, problems: list[str]) -> list[dict]:

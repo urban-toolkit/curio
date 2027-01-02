@@ -199,6 +199,31 @@ def _prefixes(word: str) -> str:
     return pattern
 
 
+#: Where a block a round's stream holds back opens: Curio's fence, or a list of
+#: data on a line of its own, in a fence of any other tag or in none.
+_HELD = re.compile(re.escape(content.TAIL_FENCE) + r"|(?<=\n)[ \t]*(?:`{3,}[^`\n]*\n\s*)?\{\s*\"datasetCandidates\"")
+#: The end of a text that may still become one: a few characters, but for a
+#: fence's whole line.
+_MAY_BE_HELD = re.compile(
+    "(?:" + _prefixes(content.TAIL_FENCE) + r"|(?<=\n)[ \t]*(?:`{1,2}|`{3,}[^`\n]*(?:\n\s*)?)?(?:\{\s*(?:"
+    + _prefixes('"datasetCandidates"') + r")?)?)\Z"
+)
+
+
+def _closes_at(held: str) -> int | None:
+    """Where the block that begins *held*, which a round's stream holds back,
+    ends, once words come after it: a list of data where its reader has it
+    end (``content.candidates_blocks``), any other at the line that closes its
+    fence. None while it may go on."""
+    block = next(iter(content.candidates_blocks(held)), None)
+    if block is None or held[:block.start].strip():
+        end = held.find("\n```", 3) + 4
+        return end if end > 3 and held[end:].strip() else None
+    after = held[block.end:].strip()
+    unclosed = held.lstrip().startswith("`") and not held[:block.end].endswith("```")
+    return block.end if after and not (unclosed and "```".startswith(after[:3])) else None
+
+
 #: The end of a text that may still become the start of a call's markup: a
 #: token begun, or a header that may yet reach its ``<|message|>``.
 _MAY_BEGIN_A_CALL = re.compile(
@@ -363,6 +388,9 @@ class AttachmentTurn:
         self.tool_calls: list = []
         self.delegations: list = []
         self.minted: list = []
+        # Those of them a round's reply ended with beside its call or its plan
+        # (_keep_round), such as a list of data.
+        self.offered_cards: list = []
         # The changes that landed, which a blocking ask's answer carries.
         self.landed: list = []
         self.folded: list[str] = []
@@ -516,9 +544,11 @@ class AttachmentTurn:
                 yield from self._emit("usage", {"usage": dict(self.usage_total)})
             if result.get("stopped") or self._stopping():
                 # What the round showed stays; what it asked for does not run.
+                self._keep_cards(result)
                 self._stop_here(result["shown"] if result.get("stopped") else result["visible"])
                 break
             if result["turn"].cut_at_output_cap:
+                self._keep_cards(result)
                 self._cut(result)
                 break
             parts = result["parts"]
@@ -540,8 +570,7 @@ class AttachmentTurn:
                 if outcome == BREAK:
                     break
                 req = outcome  # a RECOVERED request (#245) takes the shared path below
-            if result["visible"].strip():
-                self.folded.append(result["visible"])
+            self._keep_round(result, result["visible"])
             # The turn runs it: a copy of it the words keep, as the model wrote
             # both, is no call that did not run (:meth:`settle_ok`).
             self.ran_calls.append(req)
@@ -584,6 +613,22 @@ class AttachmentTurn:
             self.reported = [one for one in self.reported if one["type"] == reports.TYPE]
         if f'"{reports.TYPE}"' in reply:
             self.reported = []
+
+    def _keep_cards(self, result: dict) -> None:
+        """Keep the cards of a round the turn ends on early, at Stop, at its
+        clock or at its server's cut: the words kept of it say nothing of
+        what a card shows, such as a list of data."""
+        self.final_parts = [part for part in result.get("parts") or () if part.get("type") in content.CARD_TYPES]
+
+    def _keep_round(self, result: dict, words: str) -> None:
+        """Keep the *words* of a round the turn goes on from, and the cards
+        its reply ends with beside its call or its plan, such as a list of
+        data, which a later round's may show again (:meth:`settle_ok`)."""
+        if words.strip():
+            self.folded.append(words)
+        cards = [part for part in result["parts"] if part.get("type") in content.CARD_TYPES]
+        self.offered_cards += cards
+        self.minted += cards
 
     def _judged(self) -> int:
         """How many of the turn's checks and tries ran so far."""
@@ -731,7 +776,7 @@ class AttachmentTurn:
         kept = _before_an_open_block(result["visible"])
         if kept:
             self.folded.append(kept)
-        thinking = turn.thinking and not kept
+        thinking = turn.thinking and not (kept or self.final_parts)
         limit = f"{turn.cut_at:,}" if turn.cut_at else None
         if turn.cut_at_context_window:
             line = agent_text.message("turn.cut-at-context-window")
@@ -774,8 +819,7 @@ class AttachmentTurn:
         self.conversation.add_unreadable_call_round(result["turn"], call_errors)
         if not self._unchanged(False):
             return CONTINUE
-        if result["visible"]:
-            self.folded.append(result["visible"])
+        self._keep_round(result, result["visible"])
         if not plan and agents_tool_rounds._is_mutate_call(native_calls[0], self.loop_ctx):
             self.final_parts = [agents_tool_rounds._tool_cap_card(call_errors)]
         self._end_unchanged()
@@ -898,9 +942,7 @@ class AttachmentTurn:
         Returns CONTINUE, or BREAK when the turn ends on rounds that changed
         nothing."""
         req, key, status, text = ran
-        visible = visible_override if visible_override is not None else result["visible"]
-        if visible.strip():
-            self.folded.append(visible)
+        self._keep_round(result, visible_override if visible_override is not None else result["visible"])
         landed = len(self.landed)
         yield from self._emit_landed()
         if status in agents_tool_rounds._NATIVE_OK_STATUSES:
@@ -1033,7 +1075,7 @@ class AttachmentTurn:
         reply, markup = _without_call_markup(turn.text)
         if markup is not None:
             turn = dataclasses.replace(turn, text=reply)
-        visible, parts = content.extract_content(reply)
+        visible, parts = content.extract_content(reply, calls=bool(self.conversation.native_calls(turn)))
         self._check_candidates(parts)
         result = {"reply": reply, "visible": visible, "parts": parts, "turn": turn}
         if markup is not None:
@@ -1051,20 +1093,10 @@ class AttachmentTurn:
         )
         agents_grounding._verify_candidate_parts(parts, self.loop_ctx)
 
-    @staticmethod
-    def _hold_split(buf: str) -> tuple[str, str]:
-        """Emit-now / keep split: retain the longest trailing suffix of *buf*
-        that could still be the start of the tail-fence marker (≤ ~16 chars
-        held back at any moment — imperceptible in the live transcript)."""
-        marker = content.TAIL_FENCE
-        for k in range(min(len(marker) - 1, len(buf)), 0, -1):
-            if marker.startswith(buf[-k:]):
-                return buf[:-k], buf[-k:]
-        return buf, ""
-
     def _streaming_round(self):
         """Stream one provider round: yields ("delta", text) with the dev/39
-        tail withholding, then returns {reply, visible, parts, turn}.
+        tail withholding, a list of data's in any form (:data:`_HELD`), then
+        returns {reply, visible, parts, turn}.
         ``heldPlanTail`` (dev/54): an INVALID tail that looks like a plan
         attempt is held instead of flushed — the correction round must not
         leak raw plan JSON to the user; the caller releases it when the turn
@@ -1084,7 +1116,6 @@ class AttachmentTurn:
         through :func:`_stream_without_call_markup`, which keeps it as
         ``callMarkup`` and never releases it, and the round's reply is what
         came before it, as a blocking round's is."""
-        marker = content.TAIL_FENCE
         granted = self.loop_ctx.get("granted", [])
         hold_plan_tail = "dataflow.plan.write" in granted
         mutating = agents_run_tools.mutating(self.loop_ctx)
@@ -1115,33 +1146,29 @@ class AttachmentTurn:
                 chunks.append(delta)
                 if withheld is not None:
                     withheld += delta
-                    close = withheld.find("\n```", len(marker))
-                    if close != -1 and withheld[close + 4 :].strip():
-                        # Closed fence followed by more content: not terminal,
-                        # so flush the closed block verbatim and rescan the
-                        # rest. A report's never shows: it is the turn's card.
-                        block = withheld[: close + 4]
-                        if not content.report_blocks(withheld[: close + 5]):
-                            shown.append(block)
-                            yield ("delta", block)
-                        buf = withheld[close + 4 :]
-                        withheld = None
-                    else:
+                    close = _closes_at(withheld)
+                    if close is None:
                         continue
+                    # A block followed by more content: not terminal, so it
+                    # goes, as what the stream shows of it, and the rest is
+                    # read anew. The rows of a list of data stay with a turn
+                    # that stops here, until their card shows them.
+                    block = content.shown_meanwhile(withheld[:close])
+                    if block:
+                        shown.append(block)
+                        yield ("delta", block)
+                    buf, withheld = withheld[close:], None
                 else:
                     buf += delta
-                idx = buf.find(marker)
-                if idx != -1:
-                    if buf[:idx]:
-                        shown.append(buf[:idx])
-                        yield ("delta", buf[:idx])
-                    withheld = buf[idx:]
-                    buf = ""
-                else:
-                    emit, buf = self._hold_split(buf)
-                    if emit:
-                        shown.append(emit)
-                        yield ("delta", emit)
+                # A list of data is held back from the start of a line alone.
+                lined = ("\n" if not shown or shown[-1].endswith("\n") else " ") + buf
+                opened = _HELD.search(lined)
+                found = opened or _MAY_BE_HELD.search(lined)
+                at = found.start() - 1 if found is not None else len(buf)
+                if buf[:at]:
+                    shown.append(buf[:at])
+                    yield ("delta", buf[:at])
+                withheld, buf = (buf[at:], "") if opened is not None else (None, buf[at:])
         except agents_providers.CallEnded:
             # Stop, or the clock, ended the call while the model wrote, or
             # before it sent anything: what the round showed stays.
@@ -1151,10 +1178,10 @@ class AttachmentTurn:
             if close_stream is not None:
                 close_stream()
         reply, called = _without_call_markup("".join(chunks) + "".join(markup))
-        visible, parts = content.extract_content(reply)
-        self._check_candidates(parts)
         turn = ChatTurn(text=reply, tool_calls=tuple(calls), stop_reason=str(finish.get("reason") or ""),
                         thinking=bool(finish.get("thinking")), output_limit=finish.get("limit") or None)
+        visible, parts = content.extract_content(reply, calls=bool(self.conversation.native_calls(turn)))
+        self._check_candidates(parts)
         result = {"reply": reply, "visible": visible, "parts": parts, "turn": turn}
         if called is not None:
             result["callMarkup"] = called
@@ -1176,8 +1203,8 @@ class AttachmentTurn:
             else:
                 # Invalid or non-terminal tail: fail-open (dev/39 §4.2), the
                 # withheld text is the model's, so it streams after all, but
-                # for a report in it.
-                yield ("delta", content.without_reports(withheld))
+                # for a report in it, and a list of data as its rows' lines.
+                yield ("delta", content.lists_as_lines(content.without_reports(withheld)))
         elif withheld is None and buf:
             yield ("delta", buf)  # stream ended on a partial fence prefix
         return result
@@ -1366,7 +1393,7 @@ class AttachmentTurn:
                     self.config, self.execution_id, self.delegations,
                 ),
             )
-            delegate_summary = text
+            delegate_summary = getattr(text, "reason", text)
             if draft_part is not None:
                 self.minted.append(draft_part)
                 delegate_summary = "reviewed package draft proposed: it awaits Apply"
@@ -1539,6 +1566,9 @@ class AttachmentTurn:
         final_parts = [*(part for part in kept if part["type"] not in ended_with), *self.final_parts]
         # proposals ride the turn (dev/41); a report holds what the turn checked and tried
         run_parts = self.minted + agents_reports.completed(final_parts, self.minted, self.loop_ctx)
+        # A card a round went on from gives way to a later one that shows it again.
+        run_parts = [part for at, part in enumerate(run_parts) if not (
+            any(part is card for card in self.offered_cards) and content.offered_again(part, run_parts[at + 1:]))]
         # A call the model wrote as text in Curio's own fence that the turn
         # did not run stays in its words, for the agents; the mark tells the
         # chat to leave it out and say it did not run (board F4).

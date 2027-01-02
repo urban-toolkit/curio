@@ -182,6 +182,18 @@ def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None, node=No
     return play_indent(code) if language == "python" else code
 
 
+def document_inputs(plan: "Plan", step: "Step", input_ref) -> dict:
+    """What an Autark document's layer chips go by, as on its page: the data
+    type of what each circle of *step* holds, ``{circle: {"dataType"}}``. One
+    of a circle that holds one table names that table, ``input_0``. Empty for
+    a step that holds no document."""
+    if not (step.autk_data or step.role == "browser"):
+        return {}
+    slots, held = plan.spec.input_slots(step.node_id), input_ref if isinstance(input_ref, dict) else {}
+    each = [held] if len(slots) == 1 else held.get("data") or []
+    return {slot: {"dataType": ref.get("dataType")} for slot, ref in zip(slots, each) if isinstance(ref, dict)}
+
+
 def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     """What *step*'s run reads of the circles a dataset widget of its node is
     picked by or a menu lists, before it writes the node's code: each one's
@@ -189,20 +201,22 @@ def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     the value ``read(step, input_ref, circle)`` gives (``workflow_spec.picked_inputs``),
     the caller's read as the step's own run would read that input. Several
     inputs on the node's one circle, as a Data Pool gathers them, pick a dataset
-    by the first, and a menu takes none of them. Empty
+    by the first, and a menu takes none of them. Beside them, what a document's
+    layer chips go by (:func:`document_inputs`). Empty
     for a node with no such widget. Raises ``CodeReferenceError`` when a read
     fails."""
     from utk_curio.backend.app.execution.workflow_spec import picked_inputs
 
     node = next(n for n in plan.spec.nodes if n.id == step.node_id)
+    types = document_inputs(plan, step, input_ref)
     if step.autk_data or not node.widgets:
-        return {}
+        return types
     refs = plan.spec.input_refs(step.node_id, input_ref)
     gathered = input_ref.get("data") if refs and input_ref.get("dataType") == "outputs" else None
     if len(refs) == 1 and isinstance(gathered, list) and len(gathered) > 1:
         refs = {slot: {**ref, "several": True} for slot, ref in refs.items() if isinstance(ref, dict)}
     reader = None if read is None else (lambda slot, _ref: read(step, input_ref, slot))
-    return picked_inputs(node.widgets, refs, reader)
+    return {**types, **picked_inputs(node.widgets, refs, reader)}
 
 
 #: The most choices told apart of a node whose data its inputs pick, a widget's

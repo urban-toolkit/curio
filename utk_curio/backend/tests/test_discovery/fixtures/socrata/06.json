@@ -1,0 +1,356 @@
+{
+  "id" : "hz9b-7nh8",
+  "name" : "Building Footprints - Map",
+  "assetType" : "map",
+  "attribution" : "City of Chicago",
+  "attributionLink" : "http://www.cityofchicago.org",
+  "averageRating" : 0,
+  "category" : "Buildings",
+  "createdAt" : 1439600545,
+  "description" : "Map of building footprints in Chicago.",
+  "diciBackend" : false,
+  "displayType" : "visualization_canvas_map",
+  "downloadCount" : 11211,
+  "hideFromCatalog" : false,
+  "hideFromDataJson" : false,
+  "licenseId" : "SEE_TERMS_OF_USE",
+  "locked" : false,
+  "modifyingViewUid" : "syp8-uezg",
+  "newBackend" : true,
+  "numberOfComments" : 0,
+  "oid" : 41376960,
+  "provenance" : "official",
+  "publicationAppendEnabled" : false,
+  "publicationDate" : 1749757818,
+  "publicationGroup" : 5828844,
+  "publicationStage" : "published",
+  "rowsUpdatedAt" : 1439602534,
+  "tableId" : 5828844,
+  "totalTimesRated" : 0,
+  "viewCount" : 80919,
+  "viewLastModified" : 1749757941,
+  "viewType" : "tabular",
+  "approvals" : [ {
+    "reviewedAt" : 1439602766,
+    "reviewedAutomatically" : true,
+    "state" : "approved",
+    "submissionId" : 6919724,
+    "submissionObject" : "public_audience_request",
+    "submissionOutcome" : "change_audience",
+    "submittedAt" : 1439602766,
+    "targetAudience" : "public",
+    "workflowId" : 2226,
+    "submissionDetails" : {
+      "permissionType" : "READ"
+    },
+    "submissionOutcomeApplication" : {
+      "failureCount" : 0,
+      "status" : "success"
+    },
+    "submitter" : {
+      "id" : "scy9-9wg4",
+      "displayName" : "cocadmin"
+    }
+  } ],
+  "clientContext" : {
+    "clientContextVariables" : [ ],
+    "inheritedVariables" : { }
+  },
+  "columns" : [ ],
+  "displayFormat" : {
+    "visualizationCanvasMetadata" : {
+      "vifs" : [ {
+        "configuration" : {
+          "viewSourceDataLink" : true,
+          "mapCenterAndZoom" : {
+            "center" : {
+              "lng" : -87.60705221951844,
+              "lat" : 41.84054179167126
+            },
+            "zoom" : 9.08502531896128
+          },
+          "showLegendForMap" : false,
+          "basemapOptions" : {
+            "searchBoundaryLowerRightLongitude" : -87.52420778609856,
+            "searchBoundaryUpperLeftLongitude" : -87.93981442043123,
+            "searchBoundaryUpperLeftLatitude" : 42.02299998848109,
+            "navigationControl" : true,
+            "basemapStyle" : "mapbox://styles/mapbox/streets-v9",
+            "geoCoderControl" : true,
+            "geoLocateControl" : true,
+            "searchBoundaryLowerRightLatitude" : 41.6445952533783
+          },
+          "mapPitchAndBearing" : {
+            "bearing" : 0,
+            "pitch" : 0
+          },
+          "datasetMetadata" : false,
+          "showLegendOpened" : false,
+          "panAndZoom" : true,
+          "locateUser" : false
+        },
+        "series" : [ {
+          "visible" : true,
+          "color" : {
+            "primary" : "#eb6900"
+          },
+          "mapOptions" : {
+            "shapeOutlineColor" : "#969696",
+            "colorByQuantificationMethod" : "category",
+            "mapFlyoutTitleColumnName" : "bldg_id",
+            "mapType" : "boundaryMap",
+            "shapeFillColor" : "#969696",
+            "additionalFlyoutColumns" : [ "bldg_statu", "f_add1", "t_add1", "pre_dir1", "st_name1", "st_type1", "unit_name", "non_standa", "bldg_name1", "bldg_name2", "comments", "stories", "no_of_unit", "no_stories", "year_built", "bldg_sq_fo", "shape_area", "shape_len" ]
+          },
+          "showLegend" : true,
+          "type" : "map",
+          "dataSource" : {
+            "measure" : {
+              "aggregationFunction" : "count"
+            },
+            "name" : "buildings",
+            "filters" : [ {
+              "dataTypeName" : "number",
+              "columns" : [ {
+                "fieldName" : "f_add1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "isDrilldown" : false,
+              "reactKey" : "181",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "number",
+              "columns" : [ {
+                "fieldName" : "t_add1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "isDrilldown" : false,
+              "reactKey" : "187",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "text",
+              "columns" : [ {
+                "fieldName" : "pre_dir1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "orderBy" : {
+                "parameter" : "alphabetical",
+                "sort" : "asc"
+              },
+              "isDrilldown" : false,
+              "reactKey" : "193",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "text",
+              "columns" : [ {
+                "fieldName" : "st_name1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "orderBy" : {
+                "parameter" : "alphabetical",
+                "sort" : "asc"
+              },
+              "isDrilldown" : false,
+              "reactKey" : "199",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "text",
+              "columns" : [ {
+                "fieldName" : "st_type1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "orderBy" : {
+                "parameter" : "alphabetical",
+                "sort" : "asc"
+              },
+              "isDrilldown" : false,
+              "reactKey" : "205",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "text",
+              "columns" : [ {
+                "fieldName" : "bldg_name1",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "orderBy" : {
+                "parameter" : "alphabetical",
+                "sort" : "asc"
+              },
+              "isDrilldown" : false,
+              "reactKey" : "211",
+              "isHidden" : false
+            }, {
+              "dataTypeName" : "text",
+              "columns" : [ {
+                "fieldName" : "bldg_name2",
+                "datasetUid" : "syp8-uezg"
+              } ],
+              "function" : "noop",
+              "orderBy" : {
+                "parameter" : "alphabetical",
+                "sort" : "asc"
+              },
+              "isDrilldown" : false,
+              "reactKey" : "217",
+              "isHidden" : false
+            } ],
+            "type" : "socrata.soql",
+            "datasetUid" : "syp8-uezg",
+            "dimension" : {
+              "columnName" : "the_geom"
+            }
+          },
+          "primary" : true
+        } ],
+        "format" : {
+          "type" : "visualization_interchange_format",
+          "version" : 8
+        },
+        "description" : "Building footprints in Chicago.\n\nThe dataset is in a format for spatial datasets that is inherently tabular but allows for creation of maps, such as this one, as derived views. \n\nTo export the data in either tabular or geographic format, please use the Export button in the dataset linked below (\"Based on\" or \"View Source Data\").  ",
+        "id" : "328c1d81-c206-4682-a673-a3232870e70a",
+        "title" : "Building Footprints - Map",
+        "currentMapLayerIndex" : 0
+      } ],
+      "filters" : [ {
+        "dataTypeName" : "number",
+        "columns" : [ {
+          "fieldName" : "f_add1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "isDrilldown" : false,
+        "reactKey" : "181",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "number",
+        "columns" : [ {
+          "fieldName" : "t_add1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "isDrilldown" : false,
+        "reactKey" : "187",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "text",
+        "columns" : [ {
+          "fieldName" : "pre_dir1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "orderBy" : {
+          "parameter" : "alphabetical",
+          "sort" : "asc"
+        },
+        "isDrilldown" : false,
+        "reactKey" : "193",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "text",
+        "columns" : [ {
+          "fieldName" : "st_name1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "orderBy" : {
+          "parameter" : "alphabetical",
+          "sort" : "asc"
+        },
+        "isDrilldown" : false,
+        "reactKey" : "199",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "text",
+        "columns" : [ {
+          "fieldName" : "st_type1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "orderBy" : {
+          "parameter" : "alphabetical",
+          "sort" : "asc"
+        },
+        "isDrilldown" : false,
+        "reactKey" : "205",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "text",
+        "columns" : [ {
+          "fieldName" : "bldg_name1",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "orderBy" : {
+          "parameter" : "alphabetical",
+          "sort" : "asc"
+        },
+        "isDrilldown" : false,
+        "reactKey" : "211",
+        "isHidden" : false
+      }, {
+        "dataTypeName" : "text",
+        "columns" : [ {
+          "fieldName" : "bldg_name2",
+          "datasetUid" : "syp8-uezg"
+        } ],
+        "function" : "noop",
+        "orderBy" : {
+          "parameter" : "alphabetical",
+          "sort" : "asc"
+        },
+        "isDrilldown" : false,
+        "reactKey" : "217",
+        "isHidden" : false
+      } ],
+      "version" : 1
+    }
+  },
+  "grants" : [ {
+    "inherited" : false,
+    "type" : "viewer",
+    "flags" : [ "public" ]
+  } ],
+  "license" : {
+    "name" : "See Terms of Use"
+  },
+  "metadata" : {
+    "custom_fields" : {
+      "Metadata" : {
+        "Time Period" : "See source dataset.",
+        "Frequency" : "See source dataset.",
+        "Data Owner" : "Buildings"
+      }
+    },
+    "availableDisplayTypes" : [ "visualization" ]
+  },
+  "owner" : {
+    "id" : "scy9-9wg4",
+    "displayName" : "cocadmin",
+    "profileImageUrlLarge" : "/api/users/scy9-9wg4/profile_images/LARGE",
+    "profileImageUrlMedium" : "/api/users/scy9-9wg4/profile_images/THUMB",
+    "profileImageUrlSmall" : "/api/users/scy9-9wg4/profile_images/TINY",
+    "screenName" : "cocadmin",
+    "type" : "interactive",
+    "flags" : [ "acceptedEula", "mayBeStoriesCoOwner" ]
+  },
+  "query" : { },
+  "rights" : [ "read" ],
+  "tableAuthor" : {
+    "id" : "scy9-9wg4",
+    "displayName" : "cocadmin",
+    "profileImageUrlLarge" : "/api/users/scy9-9wg4/profile_images/LARGE",
+    "profileImageUrlMedium" : "/api/users/scy9-9wg4/profile_images/THUMB",
+    "profileImageUrlSmall" : "/api/users/scy9-9wg4/profile_images/TINY",
+    "screenName" : "cocadmin",
+    "type" : "interactive",
+    "flags" : [ "acceptedEula", "mayBeStoriesCoOwner" ]
+  },
+  "tags" : [ "gis", "buildings" ],
+  "flags" : [ "ownerMayBeContacted", "restorable", "restorePossibleForType" ]
+}

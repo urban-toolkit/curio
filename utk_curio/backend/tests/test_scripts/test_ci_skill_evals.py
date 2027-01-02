@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -364,6 +365,211 @@ def test_a_capture_runs_once_with_no_model_and_no_key(tmp_path, monkeypatch, cap
     assert started == [("2", [])]
     assert (out / "curio-skill-evals-visual-report.html").is_file()
     assert not list((out / "summaries").iterdir()), "a capture left numbers for later runs to compare with"
+
+
+# --- whole builds ---------------------------------------------------------------------
+
+BUILDS = {"version": 1, "measure": "builds", "set": "builds", "measures": {}, "builds": ["widget", "image"]}
+
+
+def _drive(tmp_path, monkeypatch, scope: dict, probes: dict | None = None, *, exits: int = 0) -> tuple[int, Path, list]:
+    """``build`` of *scope*, each ``agent_eval.py`` it starts kept as its
+    arguments and its environment, and none of them run."""
+    started = []
+
+    class Driver:
+        def __init__(self, command, **kwargs):
+            started.append((command[command.index("run"):], kwargs["env"]))
+            self.stdout = io.StringIO("widget: works (3 s)\n")
+
+        def wait(self):
+            return exits
+
+    monkeypatch.setattr(node.subprocess, "Popen", Driver)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    (out / node.PROBES).write_text(json.dumps(probes or {}), encoding="utf-8")
+    code = node.main(["build", "--scope", str(_scope(tmp_path, scope)), "--out", str(out),
+                      "--backend", "http://localhost:5062", "--page", "http://localhost:8140"])
+    return code, out, started
+
+
+def test_a_capture_of_builds_runs_once_and_hands_on_nothing_that_asks_a_model(tmp_path, monkeypatch):
+    """The one scope that runs without the owner's word. Even where the
+    endpoint, the models and the word that lets a run ask one are all set,
+    its one process gets none of them, and no model is probed."""
+    from utk_curio.backend.app.agents.evaluation import live
+
+    assert node.LIVE == live.LIVE_ENV_FLAG
+    for name, value in ((node.ENV_BASE_URL, BASE_URL), (node.ENV_API_KEY, KEY), (node.LIVE, "1"),
+                        (node.ENV_MODELS, '["claude-opus-5-6"]'), (node.ENV_JOBS, "")):
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(node, "probe", lambda *args: pytest.fail("a capture probed a model"))
+    probes = {"claude-opus-5-6": {"ok": True, "seconds": 1.0}}
+    code, out, [(command, env)] = _drive(tmp_path, monkeypatch, {**BUILDS, "capture": True}, probes)
+    assert code == 0
+    assert "--shipped" in command and "--model" not in command and not any("opus" in word for word in command)
+    assert command[command.index("--only") + 1] == "widget,image" and command[command.index("--jobs") + 1] == "2"
+    assert command[command.index("--out") + 1] == str(out / "results" / node.NO_MODEL)
+    assert not {node.ENV_BASE_URL, node.ENV_API_KEY, node.ENV_MODELS, node.ENV_JOBS, node.LIVE} & set(env)
+    assert KEY not in json.dumps(env) and "models.example.invalid" not in json.dumps(env)
+
+
+def test_each_model_that_answered_builds_every_request_and_holds_no_key(tmp_path, monkeypatch, capsys):
+    for name, value in ((node.ENV_BASE_URL, BASE_URL), (node.ENV_API_KEY, KEY), (node.ENV_JOBS, '{"gemma4": 3, "default": 1}')):
+        monkeypatch.setenv(name, value)
+    probes = {"gemma4": {"ok": True, "seconds": 1.0}, "silent": {"ok": False, "error": "timeout"},
+              "openai/Qwen/Qwen3.8-27B": {"ok": True, "seconds": 2.0}}
+    code, out, started = _drive(tmp_path, monkeypatch, BUILDS, probes, exits=3)
+    assert code == 1
+    assert json.loads((out / node.EXITS).read_text(encoding="utf-8")) == {"gemma4": 3, "openai/Qwen/Qwen3.8-27B": 3}
+    assert [(command[command.index("--model") + 1], command[command.index("--jobs") + 1], Path(command[-1]).name)
+            for command, _ in started] == [("gemma4", "3", "gemma4"),
+                                           ("openai/Qwen/Qwen3.8-27B", "1", "openai-Qwen-Qwen3.8-27B")]
+    for command, env in started:
+        assert "--shipped" not in command and {"--sign-up", "--page", "--backend-url"} <= set(command)
+        assert env[node.LIVE] == "1" and not {node.ENV_BASE_URL, node.ENV_API_KEY} & set(env)
+    assert "[gemma4] widget: works (3 s)" in capsys.readouterr().out
+
+
+def test_a_scope_of_builds_runs_in_its_own_job_alone(tmp_path, monkeypatch, capsys):
+    """Neither job takes the other's scope, however the input was spelled: the
+    job of the skills holds the key in the container it runs agents' tools in."""
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    monkeypatch.setattr(node, "probe", lambda *args: pytest.fail("it probed a model"))
+    assert _run(tmp_path, _scope(tmp_path, BUILDS))[0] == 1
+    assert "whole builds run in the workflow's own job" in capsys.readouterr().err
+    for scope in ({"measure": "smoke", "measures": {"nodes": {}}}, {"version": 1, "error": "ValueError: nope is no request"}):
+        code, _, started = _drive(tmp_path, monkeypatch, scope)
+        assert (code, started) == (1, [])
+    assert "nope is no request" in capsys.readouterr().err
+
+
+def _endpoint(tmp_path, monkeypatch, answers: dict) -> tuple[int, Path, Path]:
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    monkeypatch.setenv(node.ENV_MODELS, json.dumps(list(answers)))
+    monkeypatch.setattr(node, "probe", lambda model, base_url, api_key, scrub: (
+        {"ok": True, "seconds": 1.0} if answers[model] else {"ok": False, "error": scrub(f"refused by {BASE_URL}")}))
+    out, to = tmp_path / "out", tmp_path / "curio-llm-endpoint"
+    return node.main(["endpoint", "--out", str(out), "--to", str(to)]), out, to
+
+
+def test_the_models_that_answered_go_into_a_file_its_owner_alone_reads(tmp_path, monkeypatch, capsys):
+    from utk_curio.common import llm_endpoint
+
+    code, out, to = _endpoint(tmp_path, monkeypatch, {"claude-opus-5-6": True, "silent": False, "gemma4": True})
+    assert code == 0 and to.stat().st_mode & 0o777 == 0o600
+    [held] = llm_endpoint.read_endpoint_file(to)
+    assert (held.base_url, held.api_key, held.models) == (BASE_URL.rstrip("/"), KEY, ("claude-opus-5-6", "gemma4"))
+    said = capsys.readouterr()
+    probes = (out / node.PROBES).read_text(encoding="utf-8")
+    assert json.loads(probes)["silent"]["ok"] is False
+    for text in (said.out, said.err, probes):
+        assert KEY not in text and "models.example.invalid" not in text
+    # A file an earlier step left is never written over, whoever may read it.
+    with pytest.raises(FileExistsError):
+        _endpoint(tmp_path, monkeypatch, {"gemma4": True})
+
+
+def test_no_model_that_answers_writes_no_file_and_ends_the_job(tmp_path, monkeypatch, capsys):
+    code, _, to = _endpoint(tmp_path, monkeypatch, {"silent": False})
+    assert code == 1 and not to.exists()
+    assert "no model answered its probe" in capsys.readouterr().err
+    monkeypatch.delenv(node.ENV_API_KEY)
+    assert node.main(["endpoint", "--out", str(tmp_path / "out"), "--to", str(to)]) == 1 and not to.exists()
+
+
+def _reported(tmp_path, monkeypatch, scope: dict, logs: str, ledgers: str = "grep: no such file\n") -> tuple[int, Path]:
+    """``builds-report`` of what ``tmp_path/out`` holds, on a stack whose every
+    log is *logs* and whose accounts' ledgers read as *ledgers*."""
+    asked = []
+
+    def run(command, **kwargs):
+        asked.append(command[:4])
+        return subprocess.CompletedProcess(command, 0, stdout=ledgers if "ledger" in command[-1] else logs)
+
+    monkeypatch.setattr(node.subprocess, "run", run)
+    out = tmp_path / "out"
+    code = node.main(["builds-report", "--scope", str(_scope(tmp_path, scope)), "--out", str(out), "--project", "curio-ci-x"])
+    assert asked == [["docker", "compose", "-p", "curio-ci-x"]] * 3
+    return code, out
+
+
+def _built(out: Path, model: str, name: str, **record) -> Path:
+    folder = out / "results" / model / "eval-1" / name
+    folder.mkdir(parents=True)
+    (folder / "build.json").write_text(json.dumps({
+        "fixtureId": name, "works": True, "parts": {"built": True, "ran": True, "drew": True}, "latencyMs": 60_000,
+        "problems": [], "request": "Show me.", **record}), encoding="utf-8")
+    return folder
+
+
+def test_curio_s_logs_are_kept_scrubbed_and_a_file_that_holds_the_endpoint_is_removed(tmp_path, monkeypatch, capsys):
+    """The report's step runs whatever the builds came to, and the uploads
+    after it take whatever is there: so a leak goes before they do, and fails."""
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    out = tmp_path / "out"
+    for name in BUILDS["builds"]:
+        _built(out, "gemma4", name)
+    (out / node.PROBES).write_text(json.dumps({"gemma4": {"ok": True, "seconds": 1.0}}), encoding="utf-8")
+    logs = f"turn failed: 502 from {BASE_URL}chat with {KEY}\nthe model's own server gpu-07.models.internal:8000 is down\n"
+    code, out = _reported(tmp_path, monkeypatch, BUILDS, logs)
+    assert code == 0, capsys.readouterr().err
+    for name in ("container.txt", "messages.txt"):
+        kept = (out / "logs" / name).read_text(encoding="utf-8")
+        assert "turn failed: 502 from" in kept and "is down" in kept
+        assert not any(held in kept for held in (KEY, "models.example.invalid", "gpu-07"))
+    leak = _built(out, "gemma4", "vega", request=f"Ask {BASE_URL}") / "build.json"
+    code, out = _reported(tmp_path, monkeypatch, BUILDS, logs)
+    assert code == 1 and not leak.exists()
+    assert "1 file(s) held the key, the base URL or its host, and are gone" in capsys.readouterr().err
+    assert (out / "results" / "gemma4" / "eval-1" / "widget" / "build.json").is_file()
+
+
+def test_each_build_s_tokens_are_all_its_account_s_ledger_holds(tmp_path, monkeypatch):
+    """Its own runs, the title no chat keeps a record of, and a run that was
+    cut short before its chat had it; never another build's."""
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    out = tmp_path / "out"
+    _built(out, "gemma4", "widget", runs=[{"executionId": "e1"}], usage={"inputTokens": 1, "outputTokens": 1})
+    _built(out, "gemma4", "image", runs=[{"executionId": "gone"}], usage={"inputTokens": 9, "outputTokens": 9})
+    (out / node.PROBES).write_text(json.dumps({"gemma4": {"ok": True, "seconds": 1.0}}), encoding="utf-8")
+    entries = [
+        (7, {"kind": "reserve", "reservationId": "e1"}),
+        (7, {"kind": "settle", "reservationId": "e1", "usage": {"inputTokens": 100, "outputTokens": 10, "cacheReadTokens": 40}}),
+        (7, {"kind": "usage", "note": "title", "usage": {"inputTokens": 20, "outputTokens": 2}}),
+        (7, {"kind": "settle", "reservationId": "e2", "usage": {"inputTokens": 5, "outputTokens": 1}}),
+        (8, {"kind": "settle", "reservationId": "e3", "usage": {"inputTokens": 1000, "outputTokens": 1000}}),
+    ]
+    ledgers = "".join(f".curio/users/{account}/agents/ledger/2027-01-01.jsonl:{json.dumps(entry)}\n"
+                      for account, entry in entries)
+    _reported(tmp_path, monkeypatch, BUILDS, "ready\n", ledgers)
+    used = {path.parent.name: json.loads(path.read_text(encoding="utf-8"))["usage"]
+            for path in (out / "results").glob("*/*/*/build.json")}
+    assert used == {"widget": {"inputTokens": 125, "outputTokens": 13, "cacheReadTokens": 40},
+                    "image": {"inputTokens": 9, "outputTokens": 9}}
+    assert "125 in (40 cached), 13 out" in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_capture_s_report_needs_no_endpoint_and_fails_for_a_shipped_dataflow_that_does_not_work(
+        tmp_path, monkeypatch, capsys):
+    for name in (node.ENV_BASE_URL, node.ENV_API_KEY):
+        monkeypatch.setenv(name, "")
+    capture, out = {**BUILDS, "capture": True}, tmp_path / "out"
+    _built(out, node.NO_MODEL, "widget")
+    _built(out, node.NO_MODEL, "image", works=False, parts={"built": True, "ran": True, "drew": False},
+           problems=[{"part": "drew", "name": "Image", "error": "it shows nothing: No rows"}])
+    code, out = _reported(tmp_path, monkeypatch, capture, "ready\n")
+    assert code == 1 and "1 of the dataflows Curio ships do not work: image" in capsys.readouterr().err
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert "| widget | yes | yes | yes | 1.0 |" in summary and "| image | no | yes | no | 1.0 |" in summary
+    (out / "results" / node.NO_MODEL / "eval-1" / "image" / "build.json").unlink()
+    code, _ = _reported(tmp_path, monkeypatch, capture, "ready\n")
+    assert code == 1 and "1 of 2 have no result: image" in capsys.readouterr().err
 
 
 def test_a_runner_s_lines_reach_the_log_scrubbed(capsys):

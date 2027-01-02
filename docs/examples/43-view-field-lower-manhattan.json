@@ -18,7 +18,7 @@
         "type": "curio.builtin/note",
         "x": 0,
         "y": 0,
-        "content": "**What does a window see, and where else could you stand to see the river?**\n\nA small network, the view field, learned from 74,020 looks what can be seen from anywhere here.\n\n- **Facades:** choose what to show, such as sky.\n- **Look from here:** choose a place, a height and a direction.\n- **Find Views:** choose what to look for. Autark then looks from each place found, and says which are as asked.\n\nWhat the field says is an estimate, off by about 8 points.\n",
+        "content": "**What does a window see, and where else could you stand to see the river?**\n\nA small network, the view field, learned from 74,020 looks what can be seen from anywhere here.\n\n- **Facades:** choose what to show, such as sky.\n- **Look from here:** choose a place, a height and a direction. In a building, you look out of its wall.\n- **Find Views:** choose what to look for. Autark then looks from each place found, and says which are as asked.\n\nWhat the field says is an estimate, off by about 8 points out of a window and 11 at street level.\n",
         "goal": "Say what this part shows.",
         "metadata": {
           "keywords": []
@@ -35,7 +35,7 @@
       {
         "id": "city-extract",
         "type": "curio.builtin/autk-grammar",
-        "x": 618,
+        "x": 600,
         "y": 0,
         "content": "{\n  \"workspaces\": [\n    {\n      \"coordinateFormat\": \"EPSG:32618\",\n      \"precisionGrid\": 0.01\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/lower_mnt.osm.pbf\",\n      \"queryArea\": {\n        \"bbox\": [\n          -74.0194,\n          40.6988,\n          -73.99,\n          40.719\n        ]\n      },\n      \"outputTableName\": \"city\",\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"water\",\n          \"roads\"\n        ]\n      },\n      \"tagSets\": [\n        {\n          \"name\": \"trees\",\n          \"type\": \"points\",\n          \"tags\": [\n            {\n              \"key\": \"natural\",\n              \"value\": \"tree\"\n            }\n          ]\n        },\n        {\n          \"name\": \"sidewalks\",\n          \"type\": \"polylines\",\n          \"tags\": [\n            {\n              \"key\": \"footway\",\n              \"value\": \"sidewalk\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}",
         "out": "DEFAULT",
@@ -49,7 +49,7 @@
       {
         "id": "extract-buildings",
         "type": "curio.openstreetmap/openstreetmap-buildings",
-        "x": 618,
+        "x": 600,
         "y": 430,
         "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
         "out": "DEFAULT",
@@ -84,7 +84,7 @@
       {
         "id": "city-shapes",
         "type": "curio.builtin/python-computation",
-        "x": 1280,
+        "x": 1245,
         "y": 0,
         "content": "import geopandas as gpd\nimport pandas as pd\nimport shapely\n\n# Meters from the middle of a street to its edge, by kind, as Autark draws them.\nHALF = {\"motorway\": 10, \"motorway_link\": 3.5, \"trunk\": 8, \"trunk_link\": 3.5, \"primary\": 6, \"primary_link\": 3, \"secondary\": 5, \"secondary_link\": 2.5, \"tertiary\": 4,\n        \"tertiary_link\": 2, \"unclassified\": 3.5, \"residential\": 3.5, \"service\": 2.5, \"living_street\": 2.5, \"road\": 3.5, \"track\": 1.5, \"path\": 0.75}\nland, streets = [!! input_0:city_surface !!], [!! input_0:city_roads !!]\n\n\ndef mapped(name):\n    # A city can have no water, or no trees or sidewalks on its map. Its load then hands on no such table.\n    try:\n        return curio_layer(input_0, name)\n    except LookupError:\n        return land.iloc[:0]\n\n\nwater, walks, trees = mapped(\"city_water\"), mapped(\"city_sidewalks_polylines\"), mapped(\"city_trees_points\")\n\n\ndef table(shapes, **columns):\n    # To a centimeter, without the slivers that are nothing then.\n    made = gpd.GeoDataFrame(columns, geometry=shapely.set_precision(list(shapes), 0.01), crs=land.crs)\n    return made[made.area >= 0.1].reset_index(drop=True)\n\n\n# A height OpenStreetMap does not give is 6 m, as an Autark map draws it. A building has one building_id and one name.\npieces = input_1.to_crs(land.crs)\nbase = pieces[\"min_height\"].fillna(0)\nnamed = pieces.groupby(\"building_id\")[\"name\"].transform(\"first\").fillna(\"Building \" + pieces[\"building_id\"].str.split(\"/\").str[-1])\nbuildings = table(pieces.geometry, part_id=(pieces[\"osm_type\"] + \"/\" + pieces[\"osm_id\"].astype(str)).to_numpy(), building_id=pieces[\"building_id\"].to_numpy(),\n                  name=named.to_numpy(), height=pieces[\"height\"].fillna(base + 6).to_numpy(), min_height=base.to_numpy())\n\n# A crown is 7 m wide, from 3 m up to its mapped height, or 9 m.\ntall = pd.to_numeric(trees[\"height\"], errors=\"coerce\").fillna(9).clip(lower=4) if \"height\" in trees else pd.Series(9.0, trees.index)\ncrowns = table(shapely.buffer(trees.geometry.to_numpy(), 3.5, quad_segs=2), tree_id=[f\"t{i}\" for i in range(len(trees))], height=tall.to_numpy(), min_height=3.0)\n\n# A sidewalk is 3 m wide and lies on a road, and both lie on the rest.\nif \"tunnel\" in streets:\n    streets = streets[streets[\"tunnel\"].isna() | (streets[\"tunnel\"] == \"no\")]\narea = shapely.box(*pd.concat([land.geometry, water.geometry]).total_bounds)\nsidewalk = shapely.union_all(walks.buffer(1.5, cap_style=\"flat\").to_numpy())\nroad = shapely.union_all(streets.buffer(streets[\"highway\"].map(HALF).fillna(3.5), cap_style=\"flat\").to_numpy()).difference(sidewalk)\nwet = shapely.union_all(water.geometry.make_valid().to_numpy()).difference(shapely.union(sidewalk, road))\nparts = {\"water\": wet, \"road\": road, \"sidewalk\": sidewalk, \"surface\": area.difference(shapely.union_all([sidewalk, road, wet]))}\nrows = [(name, part) for name, shape in parts.items() for part in shapely.get_parts(shape.intersection(area)) if part.geom_type == \"Polygon\"]\nground = table([part for _, part in rows], **{\"class\": [name for name, _ in rows]})\n# What lies past the area, up to 2.6 km away, is told apart from the sky.\nwest, south, east, north = area.bounds\nbeyond = table([shapely.box(*sides) for sides in ((west - 2600, south - 2600, east + 2600, south), (west - 2600, north, east + 2600, north + 2600),\n                                                  (west - 2600, south, west, north), (east, south, east + 2600, north))], **{\"class\": [\"beyond\"] * 4})\n# The line around the city, which a map loads first: Autark cuts what comes after to it.\ncity = shapely.box(*pd.concat([ground.geometry, buildings.geometry, crowns.geometry]).total_bounds).buffer(1, join_style=\"mitre\")\nedge = gpd.GeoDataFrame({\"name\": [\"Edge of the city\"]}, geometry=[city.boundary], crs=land.crs)\n\nbuildings[\"class\"], crowns[\"class\"] = \"building\", \"tree\"\nfor made, kind in ((edge, \"polylines\"), (ground, \"surface\"), (beyond, \"surface\"), (buildings, \"buildings\"), (crowns, \"buildings\")):\n    made.metadata = {\"layerType\": kind}\nprint(len(buildings), \"pieces of\", buildings[\"building_id\"].nunique(), \"buildings,\", len(crowns), \"trees,\", ground[\"class\"].value_counts().to_dict())\nreturn {\"edge\": edge, \"ground\": ground, \"beyond\": beyond, \"buildings\": buildings, \"trees\": crowns}\n",
         "out": "DEFAULT",
@@ -112,7 +112,7 @@
       {
         "id": "kept-views",
         "type": "curio.builtin/data-loading",
-        "x": 618,
+        "x": 600,
         "y": 924,
         "content": "# 74,020 looks from 22,701 places, as the dataflow \"Views of a city\" makes them.\nreturn curio_load_data(\"data.curio.lower-manhattan-views\")\n",
         "out": "DEFAULT",
@@ -126,7 +126,7 @@
       {
         "id": "field-training",
         "type": "curio.view-field/train-view-field",
-        "x": 1280,
+        "x": 1245,
         "y": 924,
         "content": "\"\"\"Train View Field: learn what can be seen from anywhere in an area.\n\nInput: views of the area, points with a bearing, a pitch and a column\nshare_<class> for each class of what is seen there, from 0 to 1.\nOutput: the field, which Estimate Views and Find Views read, with the views\nheld out, how far off a share is there, class by class, and the classes.\nThe Widgets tab sets how often it goes over the views, and the seed.\nThe network of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.training import train_view_field\n\nreturn train_view_field(input_0, passes=int([!! passes !!]), seed=int([!! seed !!]))\n",
         "out": "DEFAULT",
@@ -162,7 +162,7 @@
       {
         "id": "class-errors",
         "type": "curio.builtin/python-computation",
-        "x": 2072,
+        "x": 2038,
         "y": 1834,
         "content": "import pandas as pd\n\nerrors = [!! input_0:errors !!]\nreturn errors.rename(columns={\"field\": \"the field\", \"nearest\": \"the nearest views\"}).melt(\"class\", var_name=\"who\", value_name=\"error\")\n",
         "out": "DEFAULT",
@@ -176,7 +176,7 @@
       {
         "id": "field-closeness",
         "type": "curio.builtin/vis-vega",
-        "x": 3012,
+        "x": 2978,
         "y": 1404,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"How far off a share is, for each class, at places held out: the field beside the mean of the nearest views.\",\n  \"mark\": {\n    \"type\": \"bar\"\n  },\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"class\",\n      \"type\": \"nominal\",\n      \"sort\": null,\n      \"title\": null\n    },\n    \"yOffset\": {\n      \"field\": \"who\",\n      \"sort\": [\n        \"the field\",\n        \"the nearest views\"\n      ]\n    },\n    \"x\": {\n      \"field\": \"error\",\n      \"type\": \"quantitative\",\n      \"title\": \"Error at places held out\",\n      \"axis\": {\n        \"format\": \"%\",\n        \"tickCount\": 5\n      }\n    },\n    \"color\": {\n      \"field\": \"who\",\n      \"type\": \"nominal\",\n      \"title\": null,\n      \"sort\": [\n        \"the field\",\n        \"the nearest views\"\n      ],\n      \"scale\": {\n        \"range\": [\n          \"#7b61b3\",\n          \"#c9c4d6\"\n        ]\n      },\n      \"legend\": {\n        \"orient\": \"top\"\n      }\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"class\"\n      },\n      {\n        \"field\": \"who\"\n      },\n      {\n        \"field\": \"error\",\n        \"format\": \".1%\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -195,7 +195,7 @@
       {
         "id": "index-formulas",
         "type": "curio.builtin/python-computation",
-        "x": 2072,
+        "x": 2038,
         "y": 1404,
         "content": "import re\n\nimport pandas as pd\n\nviews = [!! input_0:views !!].copy()\nshares = pd.DataFrame(views.filter(like=\"share_\")).rename(columns=lambda name: name.removeprefix(\"share_\"))\n# Each line is a name and a formula of the shares. Nothing over nothing counts as 0, and so does a class that no view shows.\nfor line in [!! formulas !!]:\n    name, _, formula = line.partition(\"=\")\n    assert formula.strip(), f\"Write each index as a name and a formula, such as: openness = sky. This line has none: {line}\"\n    absent = sorted(set(re.findall(r\"[A-Za-z_]\\w*\", formula)) - set(shares))\n    if absent:\n        print(f\"{name.strip()}: no view shows {', '.join(absent)}, which counts as 0.\")\n    views[f\"index_{name.strip()}\"] = shares.assign(**dict.fromkeys(absent, 0.0)).eval(formula).fillna(0).round(4)\nreturn views\n",
         "out": "DEFAULT",
@@ -224,7 +224,7 @@
       {
         "id": "view-shares",
         "type": "curio.builtin/autk-grammar",
-        "x": 1925,
+        "x": 1890,
         "y": 924,
         "content": "{\n  \"plot\": {\n    \"title\": \"Each line is a view\",\n    \"filter\": [\n      {\n        \"attribute\": \"sample\",\n        \"op\": \"<\",\n        \"value\": [!! lines !!]\n      }\n    ],\n    \"dataRef\": \"[!! input_0:views !!]\",\n    \"mark\": \"parallel-coordinates\",\n    \"axis\": [\n      {\n        \"startsWith\": \"share_\",\n        \"domain\": [\n          0,\n          1\n        ],\n        \"except\": [!! hidden !!]\n      }\n    ],\n    \"color\": \"share_[!! colored !!]\",\n    \"colorMapInterpolator\": \"interpolateViridis\",\n    \"colorMapRange\": [\n      0,\n      1\n    ],\n    \"margins\": {\n      \"left\": 60,\n      \"right\": 60,\n      \"top\": 70,\n      \"bottom\": 20\n    },\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"view_id\"\n    ],\n    \"markColor\": \"#c6ccd6\",\n    \"highlightColor\": \"#ff7f0e\"\n  }\n}",
         "out": "DEFAULT",
@@ -290,7 +290,7 @@
       {
         "id": "index-plot",
         "type": "curio.builtin/autk-grammar",
-        "x": 2865,
+        "x": 2830,
         "y": 924,
         "content": "{\n  \"plot\": {\n    \"title\": \"Each line is a view\",\n    \"filter\": [\n      {\n        \"attribute\": \"sample\",\n        \"op\": \"<\",\n        \"value\": [!! lines !!]\n      }\n    ],\n    \"dataRef\": \"[!! input_0 !!]\",\n    \"mark\": \"parallel-coordinates\",\n    \"axis\": [\n      {\n        \"startsWith\": \"index_\",\n        \"domain\": [\n          0,\n          1\n        ]\n      }\n    ],\n    \"color\": \"share_[!! colored !!]\",\n    \"colorMapInterpolator\": \"interpolateViridis\",\n    \"colorMapRange\": [\n      0,\n      1\n    ],\n    \"margins\": {\n      \"left\": 60,\n      \"right\": 60,\n      \"top\": 70,\n      \"bottom\": 20\n    },\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"view_id\"\n    ],\n    \"markColor\": \"#c6ccd6\",\n    \"highlightColor\": \"#ff7f0e\"\n  }\n}",
         "out": "DEFAULT",
@@ -338,7 +338,7 @@
         "type": "curio.builtin/note",
         "x": 30,
         "y": 2328,
-        "content": "Pick a building on **City map**, or take one by its height in **Picked buildings**. Then run the steps below it.\n\nEach window is asked for ten points on it, straight out.\n",
+        "content": "Pick a building on **City map**, or take one by its height in **Picked buildings**. Then run the steps below it.\n\nEach window is asked for ten points on it, straight out. One with a wall right in front of it has no view, and stays gray.\n",
         "goal": "Say what this part shows.",
         "metadata": {
           "keywords": []
@@ -350,7 +350,7 @@
       {
         "id": "city-map",
         "type": "curio.builtin/autk-grammar",
-        "x": 1985,
+        "x": 1950,
         "y": 2758,
         "content": "{\n  \"map\": {\n    \"camera\": {\n      \"zoom\": 14.9,\n      \"pitch\": 55,\n      \"bearing\": 29\n    },\n    \"highlightColor\": \"#ff7f0e\",\n    \"showUi\": {\n      \"legend\": false\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0:edge !!]\",\n        \"title\": \"Edge of the city\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_0:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_0:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      },\n      {\n        \"dataRef\": \"[!! input_0:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -366,7 +366,7 @@
       {
         "id": "chosen-buildings",
         "type": "curio.builtin/python-computation",
-        "x": 2072,
+        "x": 2038,
         "y": 2328,
         "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\n\nbuildings = [!! input_0:buildings !!]\nstand = set(buildings[\"building_id\"])\npicked = [one for one in [!! selection buildings !!] if one in stand]\nif not picked:\n    # Until someone picks: one by its height, the tallest first.\n    tallest = buildings.groupby(\"building_id\")[\"height\"].max().sort_values(ascending=False)\n    picked = [tallest.index[min(int([!! rank !!]), len(tallest)) - 1]]\npicked = buildings[buildings[\"building_id\"].isin(picked)].reset_index(drop=True)\npicked.metadata = {\"layerType\": \"buildings\"}\n# Where a map of them opens: from the southwest, far enough to hold them whole, and the lower they are the more from above.\nwest, south, east, north = picked.total_bounds\ntall = picked[\"height\"].max()\nway, down, far = np.radians(60), np.radians(max(15, 45 - tall / 10)), 1.3 * max(tall, east - west, north - south) + 60\neye = shapely.Point((west + east) / 2 - far * np.cos(down) * np.sin(way), (south + north) / 2 - far * np.cos(down) * np.cos(way), tall / 2 + far * np.sin(down))\nreturn {\"picked\": picked, \"eye\": gpd.GeoDataFrame({\"bearing\": [60.0], \"pitch\": [-np.degrees(down)]}, geometry=[eye], crs=picked.crs)}\n",
         "out": "DEFAULT",
@@ -400,7 +400,7 @@
       {
         "id": "facade-windows",
         "type": "curio.builtin/autk-grammar",
-        "x": 3012,
+        "x": 2978,
         "y": 2328,
         "content": "{\n  \"compute\": [\n    {\n      \"type\": \"windows\",\n      \"dataRef\": \"[!! input_0:picked !!]\",\n      \"rowHeight\": 3.5,\n      \"columns\": [\n        \"building_id\",\n        \"name\"\n      ],\n      \"outputTableName\": \"windows\"\n    }\n  ]\n}",
         "out": "DEFAULT",
@@ -414,9 +414,9 @@
       {
         "id": "window-estimates",
         "type": "curio.view-field/estimate-views",
-        "x": 3822,
+        "x": 3788,
         "y": 2328,
-        "content": "\"\"\"Estimate Views: what is seen from places, or out of windows, as a trained field says.\n\nInputs: what Train View Field gives, and the places: points whose third\ncoordinate is the eye's height, with a bearing and a pitch, or the windows of a\nwindows pass of an Autark node, in a table named windows.\nOutput: the same rows, with a column share_<class> for each class of what is\nseen, from 0 to 1. A window counts as the mean of a few points on it.\nThe Widgets tab sets how many.\nThe direct query of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.estimates import estimate_views\n\nreturn estimate_views(input_0, [!! input_1:windows !!], points=int([!! points !!]))\n",
+        "content": "\"\"\"Estimate Views: what is seen from places, or out of windows, as a trained field says.\n\nInputs: what Train View Field gives; the places: points whose third coordinate\nis the eye's height, with a bearing and a pitch, or the windows of a windows\npass of an Autark node, in a table named windows; and the buildings.\nOutput: the same rows, with a column share_<class> for each class of what is\nseen, from 0 to 1. A window counts as the mean of a few points on it. The\nWidgets tab sets how many. A place in a building is left out, and a window with\na building right in front of it has no shares.\nThe direct query of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.estimates import estimate_views\n\nreturn estimate_views(input_0, [!! input_1:windows !!], [!! input_2:buildings !!], points=int([!! points !!]))\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Ask the field what each window sees, straight out, as the mean of a few points on it.",
@@ -440,9 +440,9 @@
       {
         "id": "window-facades",
         "type": "curio.builtin/autk-grammar",
-        "x": 4485,
+        "x": 4450,
         "y": 2328,
-        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": {\n    \"id\": \"facade-map\",\n    \"highlightColor\": \"#ff7f0e\",\n    \"camera\": {\n      \"standAt\": {\n        \"dataRef\": \"[!! input_2:eye !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      }\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"windows\",\n        \"replaces\": \"building_id\",\n        \"title\": \"Share of the view: [!! shown !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"windowId\"\n        ],\n        \"getFnv\": \"share_[!! shown !!]\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateViridis\",\n        \"colorMapRange\": [\n          0,\n          [!! top !!]\n        ],\n        \"legend\": true\n      }\n    ]\n  },\n  \"plot\": {\n    \"id\": \"facade-plot\",\n    \"title\": \"Each line is a window\",\n    \"dataRef\": \"[!! input_0 !!]\",\n    \"mark\": \"parallel-coordinates\",\n    \"axis\": [\n      {\n        \"startsWith\": \"share_\",\n        \"domain\": [\n          0,\n          1\n        ],\n        \"except\": [\n          \"beyond\"\n        ]\n      }\n    ],\n    \"color\": \"share_[!! shown !!]\",\n    \"colorMapInterpolator\": \"interpolateViridis\",\n    \"colorMapRange\": [\n      0,\n      [!! top !!]\n    ],\n    \"margins\": {\n      \"left\": 60,\n      \"right\": 60,\n      \"top\": 70,\n      \"bottom\": 20\n    },\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"windowId\"\n    ],\n    \"markColor\": \"#c6ccd6\",\n    \"highlightColor\": \"#ff7f0e\"\n  },\n  \"links\": [\n    {\n      \"source\": \"facade-plot\",\n      \"target\": \"facade-map\",\n      \"layer\": \"Share of the view: [!! shown !!]\"\n    }\n  ]\n}",
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": {\n    \"id\": \"facade-map\",\n    \"highlightColor\": \"#ff7f0e\",\n    \"camera\": {\n      \"standAt\": {\n        \"dataRef\": \"[!! input_2:eye !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      }\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"windows\",\n        \"replaces\": \"building_id\",\n        \"title\": \"Share of the view: [!! shown !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"windowId\"\n        ],\n        \"getFnv\": \"share_[!! shown !!]\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateViridis\",\n        \"colorMapRange\": [\n          0,\n          [!! top !!]\n        ],\n        \"legend\": true\n      }\n    ]\n  },\n  \"plot\": {\n    \"id\": \"facade-plot\",\n    \"title\": \"Each line is a window\",\n    \"filter\": [\n      {\n        \"attribute\": \"share_[!! shown !!]\",\n        \"op\": \"!=\",\n        \"value\": \"null\"\n      }\n    ],\n    \"dataRef\": \"[!! input_0 !!]\",\n    \"mark\": \"parallel-coordinates\",\n    \"axis\": [\n      {\n        \"startsWith\": \"share_\",\n        \"domain\": [\n          0,\n          1\n        ],\n        \"except\": [\n          \"beyond\"\n        ]\n      }\n    ],\n    \"color\": \"share_[!! shown !!]\",\n    \"colorMapInterpolator\": \"interpolateViridis\",\n    \"colorMapRange\": [\n      0,\n      [!! top !!]\n    ],\n    \"margins\": {\n      \"left\": 60,\n      \"right\": 60,\n      \"top\": 70,\n      \"bottom\": 20\n    },\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"windowId\"\n    ],\n    \"markColor\": \"#c6ccd6\",\n    \"highlightColor\": \"#ff7f0e\"\n  },\n  \"links\": [\n    {\n      \"source\": \"facade-plot\",\n      \"target\": \"facade-map\",\n      \"layer\": \"Share of the view: [!! shown !!]\"\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Color each window by how much of a class it sees. A brush on an axis lights the windows inside it.",
@@ -494,7 +494,7 @@
         "type": "curio.builtin/note",
         "x": 30,
         "y": 3362,
-        "content": "Choose a place, a height and a direction. The field says at once how much of the view each class fills.\n",
+        "content": "Choose a place, a height and a direction. In a building, you look out of its wall. The field says at once how much of the view each class fills.\n",
         "goal": "Say what this part shows.",
         "metadata": {
           "keywords": []
@@ -506,9 +506,9 @@
       {
         "id": "one-place",
         "type": "curio.builtin/python-computation",
-        "x": 600,
+        "x": 2020,
         "y": 3362,
-        "content": "import geopandas as gpd\n\nhere = [!! place !!]\nreturn gpd.GeoDataFrame({\"view_id\": [\"here\"], \"bearing\": [float([!! bearing !!])], \"pitch\": [float([!! pitch !!])]},\n                        geometry=gpd.points_from_xy([here[\"lon\"]], [here[\"lat\"]], [[!! height !!]]), crs=4326)\n",
+        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\n\nbuildings, here, height, toward = [!! input_0:buildings !!], [!! place !!], float([!! height !!]), float([!! bearing !!])\neye = gpd.GeoSeries.from_xy([here[\"lon\"]], [here[\"lat\"]], crs=4326).to_crs(buildings.crs).iloc[0]\n# A search for a building's name gives a place inside it. From there one looks out of its wall: the eye goes ahead to a meter in front of it.\nthere = buildings[(buildings[\"min_height\"] <= height) & (buildings[\"height\"] >= height)]\nif there.contains(eye).any():\n    ahead = shapely.LineString([eye, (eye.x + 9999 * np.sin(np.radians(toward)), eye.y + 9999 * np.cos(np.radians(toward)))])\n    walls = there[there.intersects(ahead)].buffer(1).union_all()\n    eye = shapely.get_point(shapely.shortest_line(ahead.difference(walls), eye), 0)\n    print(\"This place lies in a building, so the eye stands a meter in front of its wall.\")\nreturn gpd.GeoDataFrame({\"view_id\": [\"here\"], \"bearing\": [toward], \"pitch\": [float([!! pitch !!])]}, geometry=[shapely.force_3d(eye, height)], crs=buildings.crs)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Choose a place, a height and a direction to ask about.",
@@ -573,9 +573,9 @@
       {
         "id": "one-estimate",
         "type": "curio.view-field/estimate-views",
-        "x": 2072,
+        "x": 2978,
         "y": 3362,
-        "content": "\"\"\"Estimate Views: what is seen from places, or out of windows, as a trained field says.\n\nInputs: what Train View Field gives, and the places: points whose third\ncoordinate is the eye's height, with a bearing and a pitch, or the windows of a\nwindows pass of an Autark node, in a table named windows.\nOutput: the same rows, with a column share_<class> for each class of what is\nseen, from 0 to 1. A window counts as the mean of a few points on it.\nThe Widgets tab sets how many.\nThe direct query of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.estimates import estimate_views\n\nreturn estimate_views(input_0, [!! input_1:windows !!], points=int([!! points !!]))\n",
+        "content": "\"\"\"Estimate Views: what is seen from places, or out of windows, as a trained field says.\n\nInputs: what Train View Field gives; the places: points whose third coordinate\nis the eye's height, with a bearing and a pitch, or the windows of a windows\npass of an Autark node, in a table named windows; and the buildings.\nOutput: the same rows, with a column share_<class> for each class of what is\nseen, from 0 to 1. A window counts as the mean of a few points on it. The\nWidgets tab sets how many. A place in a building is left out, and a window with\na building right in front of it has no shares.\nThe direct query of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.estimates import estimate_views\n\nreturn estimate_views(input_0, [!! input_1:windows !!], [!! input_2:buildings !!], points=int([!! points !!]))\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Ask the field what is seen from there.",
@@ -599,7 +599,7 @@
       {
         "id": "one-answer",
         "type": "curio.builtin/vis-vega",
-        "x": 2995,
+        "x": 3770,
         "y": 3362,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"How much of the view from one place each class fills, as the field says.\",\n  \"transform\": [\n    {\n      \"fold\": [\n        \"share_building\",\n        \"share_tree\",\n        \"share_water\",\n        \"share_road\",\n        \"share_sidewalk\",\n        \"share_surface\",\n        \"share_beyond\",\n        \"share_sky\"\n      ],\n      \"as\": [\n        \"column\",\n        \"share\"\n      ]\n    },\n    {\n      \"filter\": \"isValid(datum.share)\"\n    },\n    {\n      \"calculate\": \"slice(datum.column, 6)\",\n      \"as\": \"class\"\n    }\n  ],\n  \"layer\": [\n    {\n      \"mark\": \"bar\"\n    },\n    {\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": 4\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"share\",\n          \"format\": \".0%\"\n        },\n        \"color\": {\n          \"value\": \"#45454F\"\n        }\n      }\n    }\n  ],\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"class\",\n      \"type\": \"nominal\",\n      \"sort\": null,\n      \"title\": null\n    },\n    \"x\": {\n      \"field\": \"share\",\n      \"type\": \"quantitative\",\n      \"title\": \"Share of the view\",\n      \"axis\": {\n        \"format\": \"%\",\n        \"tickCount\": 5\n      }\n    },\n    \"color\": {\n      \"field\": \"class\",\n      \"type\": \"nominal\",\n      \"legend\": null,\n      \"scale\": {\n        \"domain\": [\n          \"building\",\n          \"tree\",\n          \"water\",\n          \"road\",\n          \"sidewalk\",\n          \"surface\",\n          \"beyond\",\n          \"sky\"\n        ],\n        \"range\": [\n          \"#b9b1a5\",\n          \"#4f9d5d\",\n          \"#4a90c2\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#dfe3cf\",\n          \"#eef0f3\",\n          \"#a9d3ee\"\n        ]\n      }\n    }\n  }\n}",
         "out": "DEFAULT",
@@ -634,7 +634,7 @@
       {
         "id": "search-area",
         "type": "curio.builtin/edit-features",
-        "x": 1995,
+        "x": 1960,
         "y": 3926,
         "content": "return curio_edit_features(input_0, [\n    {\"op\": \"add\", \"layer\": \"area\", \"id\": \"new-1\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[583130, 4506230], [583420, 4506110], [583900, 4506260], [584330, 4506690], [584500, 4506900], [584180, 4507090], [583760, 4506700], [583330, 4506560], [583130, 4506230]]]}, \"crs\": \"EPSG:32618\", \"values\": {\"name\": \"Along the East River\"}},\n], key=\"part_id\", layer=\"buildings\", keys={\"trees\": \"tree_id\"}, new_layers=[{\"name\": \"area\", \"geometry\": \"Polygon\", \"properties\": [{\"name\": \"name\", \"type\": \"text\"}]}], crs=\"EPSG:32618\")\n",
         "out": "DEFAULT",
@@ -650,7 +650,7 @@
       {
         "id": "search-map",
         "type": "curio.builtin/autk-grammar",
-        "x": 2965,
+        "x": 2930,
         "y": 4356,
         "content": "{\n  \"map\": {\n    \"camera\": {\n      \"zoom\": 14.6\n    },\n    \"highlightColor\": \"#ff7f0e\",\n    \"showUi\": {\n      \"legend\": false\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0:edge !!]\",\n        \"title\": \"Edge of the city\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_0:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_0:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\",\n        \"layerType\": \"polygons\",\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_0:area !!]\",\n        \"title\": \"Where to look\",\n        \"color\": \"#7b61b3\",\n        \"opacity\": 0.35\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -666,7 +666,7 @@
       {
         "id": "ground-to-stand",
         "type": "curio.builtin/python-computation",
-        "x": 3012,
+        "x": 2978,
         "y": 3926,
         "content": "ground, area = [!! input_0:ground !!], [!! input_0:area !!].union_all()\nground = ground[ground[\"class\"].isin([!! standing !!]) & ground.intersects(area)].reset_index(drop=True)\nreturn ground.set_geometry(ground.intersection(area))\n",
         "out": "DEFAULT",
@@ -700,7 +700,7 @@
       {
         "id": "view-search",
         "type": "curio.view-field/find-views",
-        "x": 3805,
+        "x": 3770,
         "y": 3926,
         "content": "\"\"\"Find Views: from where, in an area, can such a view be had?\n\nInputs: what Train View Field gives, the areas or lines to look in, and the\nbuildings, so that no place lies in one.\nOutput: places, the best first, with a bearing, a pitch and what the field says\nis seen from there. A render pass of an Autark node says what really is.\nThe Widgets tab sets what to look for and how much of the view it fills, and\nfrom what height. To look for what a brush on a plot of the field's views\npicked, add a selection tag there, with view_id as its column, and hand it on\nhere as brushed.\nThe inverse query of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.search import find_views\n\nreturn find_views(\n    input_0,\n    input_1,\n    [!! input_2:buildings !!],\n    look_for=[!! look_for !!],\n    share=[!! share !!],\n    brushed=[!! selection brushed !!],\n    conditions=[!! conditions !!],\n    heights=[!! heights !!],\n    tilt=float([!! tilt !!]),\n    count=int([!! count !!]),\n    apart=float([!! apart !!]),\n    margin=float([!! margin !!]),\n    seed=int([!! seed !!]),\n)\n",
         "out": "DEFAULT",
@@ -825,7 +825,7 @@
       {
         "id": "search-check",
         "type": "curio.builtin/autk-grammar",
-        "x": 4922,
+        "x": 4888,
         "y": 3926,
         "content": "{\n  \"compute\": [\n    {\n      \"type\": \"render\",\n      \"outputTableName\": \"seen\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_1:buildings !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"trees\",\n          \"dataRef\": \"[!! input_1:trees !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"ground\",\n          \"dataRef\": \"[!! input_1:ground !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"beyond\",\n          \"dataRef\": \"[!! input_1:beyond !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      },\n      \"camera\": {\n        \"fov\": 35,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 2500\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"by\": \"class\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ]\n}",
         "out": "DEFAULT",
@@ -839,7 +839,7 @@
       {
         "id": "estimate-and-truth",
         "type": "curio.builtin/python-computation",
-        "x": 6005,
+        "x": 5970,
         "y": 3926,
         "content": "import json\n\nimport geopandas as gpd\nimport numpy as np\nimport pandas as pd\nimport shapely\n\n# What Autark saw from each place, beside what the field said, for what was asked.\nseen = [!! input_0:seen !!].reset_index(drop=True)\nread = lambda cell: json.loads(cell) if isinstance(cell, str) else cell\nof = lambda table, text: table[text] if text in table else table.eval(text)\nshares = pd.DataFrame([read(cell)[\"render\"][\"classes\"] for cell in seen[\"compute\"]]).fillna(0.0)\nsaid = pd.DataFrame(seen.filter(like=\"share_\")).rename(columns=lambda name: name.removeprefix(\"share_\"))\nfound, deep = seen.drop(columns=[\"compute\", \"wanted\"]), np.full(len(seen), np.inf)\nfor text, (low, high) in read(seen[\"wanted\"].iloc[0]).items():\n    true = of(shares.reindex(columns=said.columns, fill_value=0.0), text)\n    found[f\"field_{text}\"], found[f\"autark_{text}\"] = of(said, text).round(3), true.round(3)\n    # How far inside what was asked a view lies, by the nearer end of its range.\n    for depth in ([] if low is None else [true - low]) + ([] if high is None else [high - true]):\n        deep = np.minimum(deep, depth)\nfound[\"check\"] = np.where(deep >= 0, \"as asked\", \"not quite\")\n# The best first, by whole points. Those alike stay in the field's own order.\nfound = found.iloc[np.argsort(-np.round(deep, 2), kind=\"stable\")].reset_index(drop=True)\nfound[\"rank\"] = np.arange(1, len(found) + 1)\n# A small block at each eye, for the map.\nblocks = gpd.GeoDataFrame(found[[\"view_id\", \"check\"]].assign(height=found[\"eye\"] + 24, min_height=found[\"eye\"] + 6),\n                          geometry=found.geometry.buffer(9, cap_style=\"square\"), crs=found.crs)\nblocks.metadata = {\"layerType\": \"buildings\"}\n# Where the map of them opens: from the southeast, 35 degrees above them, far enough to hold them all in a square tile.\nwest, south, east, north = blocks.total_bounds\nfar, down, way = 1.25 * np.hypot(east - west, north - south) + 120, np.radians(35), np.radians(320)\neye = shapely.Point((west + east) / 2 - far * np.cos(down) * np.sin(way), (south + north) / 2 - far * np.cos(down) * np.cos(way), found[\"eye\"].mean() + far * np.sin(down))\nreturn {\"found\": found, \"blocks\": blocks, \"eye\": gpd.GeoDataFrame({\"bearing\": [320.0], \"pitch\": [-35.0]}, geometry=[eye], crs=found.crs)}\n",
         "out": "DEFAULT",
@@ -853,7 +853,7 @@
       {
         "id": "found-places",
         "type": "curio.builtin/autk-grammar",
-        "x": 6650,
+        "x": 6615,
         "y": 4816,
         "content": "{\n  \"map\": {\n    \"camera\": {\n      \"standAt\": {\n        \"dataRef\": \"[!! input_1:eye !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      }\n    },\n    \"highlightColor\": \"#ff7f0e\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_0:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\",\n        \"opacity\": 0.55\n      },\n      {\n        \"dataRef\": \"[!! input_0:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:blocks !!]\",\n        \"title\": \"Places found\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"view_id\"\n        ],\n        \"getFnv\": \"check\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"as asked\",\n          \"not quite\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#7b61b3\",\n          \"#d9b3c9\"\n        ],\n        \"legend\": true\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -874,7 +874,7 @@
       {
         "id": "found-table",
         "type": "curio.builtin/autk-grammar",
-        "x": 6680,
+        "x": 6645,
         "y": 4356,
         "content": "{\n  \"plot\": {\n    \"title\": \"The best first, by what Autark sees\",\n    \"dataRef\": \"[!! input_0:found !!]\",\n    \"mark\": \"table\",\n    \"axis\": [\n      \"rank\",\n      \"check\",\n      {\n        \"startsWith\": \"field_\"\n      },\n      {\n        \"startsWith\": \"autark_\"\n      },\n      \"eye\",\n      \"bearing\"\n    ],\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"view_id\"\n    ],\n    \"highlightColor\": \"#ff7f0e\",\n    \"markColor\": \"#c6ccd6\"\n  }\n}",
         "out": "DEFAULT",
@@ -895,7 +895,7 @@
       {
         "id": "standing-view",
         "type": "curio.builtin/autk-grammar",
-        "x": 6720,
+        "x": 6685,
         "y": 5376,
         "content": "{\n  \"map\": {\n    \"showUi\": {\n      \"legend\": false\n    },\n    \"camera\": {\n      \"standAt\": {\n        \"dataRef\": \"[!! input_0:found !!]\",\n        \"key\": \"view_id\",\n        \"picked\": [!! selection place !!],\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        },\n        \"fov\": 35\n      }\n    },\n    \"style\": {\n      \"background\": \"#a9d3ee\",\n      \"surface\": \"#dfe3cf\",\n      \"parks\": \"#4f9d5d\",\n      \"water\": \"#4a90c2\",\n      \"roads\": \"#77777f\",\n      \"buildings\": \"#b9b1a5\",\n      \"points\": \"#7b61b3\",\n      \"polylines\": \"#7b61b3\",\n      \"polygons\": \"#dfe3cf\"\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:beyond !!]\",\n        \"title\": \"Past the data\",\n        \"layerType\": \"surface\",\n        \"color\": \"#eef0f3\",\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -924,7 +924,7 @@
       {
         "id": "stored-and-found",
         "type": "curio.builtin/python-computation",
-        "x": 6768,
+        "x": 6732,
         "y": 3926,
         "content": "import pandas as pd\n\ncolumns = [\"view_id\", \"latent_1\", \"latent_2\"]\nstored = pd.DataFrame([!! input_0:views !!][columns]).assign(view=\"stored\")\nreturn pd.concat([stored, pd.DataFrame([!! input_1:found !!][columns]).assign(view=\"found\")], ignore_index=True)\n",
         "out": "DEFAULT",
@@ -938,7 +938,7 @@
       {
         "id": "latent-map",
         "type": "curio.builtin/vis-vega",
-        "x": 7530,
+        "x": 7495,
         "y": 3926,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The network's own order of the views: views that look alike lie near each other. Stored views and the ones found.\",\n  \"params\": [\n    {\n      \"name\": \"move\",\n      \"select\": {\n        \"type\": \"interval\"\n      },\n      \"bind\": \"scales\"\n    },\n    {\n      \"name\": \"pick\",\n      \"select\": {\n        \"type\": \"point\",\n        \"fields\": [\n          \"view_id\"\n        ]\n      }\n    }\n  ],\n  \"transform\": [\n    {\n      \"filter\": {\n        \"field\": \"view\",\n        \"oneOf\": [!! kinds !!]\n      }\n    }\n  ],\n  \"mark\": {\n    \"type\": \"point\",\n    \"filled\": true,\n    \"cursor\": \"pointer\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"latent_1\",\n      \"type\": \"quantitative\",\n      \"title\": \"First direction\",\n      \"axis\": {\n        \"grid\": false\n      }\n    },\n    \"y\": {\n      \"field\": \"latent_2\",\n      \"type\": \"quantitative\",\n      \"title\": \"Second direction\",\n      \"axis\": {\n        \"grid\": false\n      }\n    },\n    \"size\": {\n      \"condition\": {\n        \"test\": \"datum.view === 'found'\",\n        \"value\": 45\n      },\n      \"value\": 9\n    },\n    \"opacity\": {\n      \"condition\": {\n        \"test\": \"datum.view === 'found' || datum.interacted === '1'\",\n        \"value\": 0.95\n      },\n      \"value\": 0.35\n    },\n    \"color\": {\n      \"condition\": [\n        {\n          \"param\": \"pick\",\n          \"empty\": false,\n          \"value\": \"#ff7f0e\"\n        },\n        {\n          \"test\": \"datum.interacted === '1'\",\n          \"value\": \"#ff7f0e\"\n        }\n      ],\n      \"field\": \"view\",\n      \"type\": \"nominal\",\n      \"title\": null,\n      \"scale\": {\n        \"domain\": [\n          \"stored\",\n          \"found\"\n        ],\n        \"range\": [\n          \"#7b61b3\",\n          \"#2ca02c\"\n        ]\n      },\n      \"legend\": {\n        \"orient\": \"top\"\n      }\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"view_id\",\n        \"title\": \"View\"\n      },\n      {\n        \"field\": \"view\",\n        \"title\": \"Kind\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
@@ -1062,6 +1062,13 @@
         "targetHandle": "in_1"
       },
       {
+        "id": "reactflow__edge-city-shapesout-window-estimatesin_2",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "window-estimates",
+        "targetHandle": "in_2"
+      },
+      {
         "id": "reactflow__edge-window-estimatesout-window-facadesin",
         "source": "window-estimates",
         "sourceHandle": "out",
@@ -1083,6 +1090,13 @@
         "targetHandle": "in_2"
       },
       {
+        "id": "reactflow__edge-city-shapesout-one-placein",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "one-place",
+        "targetHandle": "in"
+      },
+      {
         "id": "reactflow__edge-field-trainingout-one-estimatein",
         "source": "field-training",
         "sourceHandle": "out",
@@ -1095,6 +1109,13 @@
         "sourceHandle": "out",
         "target": "one-estimate",
         "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-shapesout-one-estimatein_2",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "one-estimate",
+        "targetHandle": "in_2"
       },
       {
         "id": "reactflow__edge-one-estimateout-one-answerin",
