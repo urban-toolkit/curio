@@ -147,6 +147,27 @@ def as_stored(
     return stored.code if same else None
 
 
+def codes_sent_now(user_key: str, project_id: str, spec: dict, node_id: str) -> list[str]:
+    """The code a run of *node_id* sends with the dataflow *project_id* as
+    *spec* has it, from the store *user_key*: the node's own with the values of
+    its chips written in, or the JavaScript of an Autark document that only
+    loads data. Of a node whose data an input picks, the code of each choice,
+    since nothing here reads an input. Empty for one whose code does not
+    resolve, and for one that runs nothing."""
+    from utk_curio.backend.app.execution.code_references import CodeReferenceError
+    from utk_curio.backend.app.execution.run_engine import codes_to_pick, sent_code
+
+    plan = _planned(user_key, project_id, spec)
+    step = plan.steps.get(node_id)
+    if step is None or step.role not in ("run", "missing"):
+        return []
+    try:
+        codes = [sent_code(plan, step)]
+    except CodeReferenceError:
+        codes = codes_to_pick(plan, step)
+    return [kept.step_call(plan, step, code, None).code for code in codes]
+
+
 class _Steps:
     """The nodes of *project_id*'s dataflow, *spec*, that show a result, each
     told as a run of it now would be from *owner*'s store (*user_key*), those

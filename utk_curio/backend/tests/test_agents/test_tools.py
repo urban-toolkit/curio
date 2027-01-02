@@ -669,6 +669,34 @@ class TestNodeRuntimeRead:
         _, text = self._read({"nodeId": "n1"})
         assert json.loads(text)["contentChangedSinceRun"] is True
 
+    @pytest.mark.parametrize(("kind", "sent"), [
+        ("curio.builtin/python-computation", "    return 24\n"), ("curio.builtin/js-computation", "return 24"),
+    ], ids=["python", "javascript"])
+    def test_a_node_with_a_chip_changed_once_its_text_or_the_chips_value_did(self, tmp_curio, kind, sent):
+        """Its run sent the widget's value in the place of the chip, and is
+        known by that code, which the node's own text is not."""
+        from utk_curio.backend.app.execution import runtime_journal
+        from utk_curio.backend.app.projects import storage as projects_storage
+
+        def changed(content: str, hours: int) -> bool:
+            widget = {"name": "hours", "type": "number", "default": 6, "value": hours}
+            projects_storage.write_spec(self.UKEY, self.PID, {"dataflow": {"nodes": [
+                {"id": "n1", "type": kind, "content": content, "metadata": {"widgets": [widget]}},
+            ], "edges": []}})
+            return json.loads(self._read({"nodeId": "n1"})[1])["contentChangedSinceRun"]
+
+        runtime_journal.record_execution(
+            self.UKEY, self.PID, "n1", code=sent, stdout=[], stderr="", output={"path": "art-1", "dataType": "int"},
+            started_at="2026-08-05T00:00:00Z", duration_ms=5,
+        )
+        chip = "return [!! hours !!]"
+        assert changed(chip, 24) is False
+        assert changed(chip, 12) is True
+        assert changed(f"{chip} * 2", 24) is True
+        # A chip that names nothing any more: the node cannot run as it did.
+        assert changed("return [!! days !!]", 24) is True
+        assert changed(chip, 24) is False
+
     @pytest.mark.parametrize("content", ["", "{}"])
     def test_a_map_nobody_has_written_did_not_change_since_it_drew(self, tmp_curio, content):
         """It drew the document Curio starts it with, which its content does not
