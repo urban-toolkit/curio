@@ -1,0 +1,7 @@
+# The queue with programs that stand in for WRF and WPS (stand_in_model.py). STAND_IN is the folder that containers.py makes.
+services:
+  queue:
+    volumes:
+      - ${STAND_IN}/WRF:/opt/WRF:ro
+      - ${STAND_IN}/WPS:/opt/WPS:ro
+      - ${STAND_IN}/made:/opt/made:ro
