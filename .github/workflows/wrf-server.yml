@@ -1,0 +1,28 @@
+name: WRF server
+
+# A first look at what the server's two images can do on a GitHub machine. This branch is not for main.
+on:
+  push:
+    branches: ['tmp/wrf-docker-*']
+
+permissions:
+  contents: read
+
+jobs:
+  queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build --progress plain -q -f docker/wrf-server/Dockerfile --target queue --build-arg MODEL=tools -t wrf-queue .
+      - run: bash docker/wrf-server/explore/queue.sh
+
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          docker build --progress plain -q -f docker/wrf-server/Dockerfile --target service -t wrf-service .
+          docker build --progress plain -q -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
+      - run: bash docker/wrf-server/explore/service.sh
