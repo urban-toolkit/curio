@@ -611,6 +611,10 @@ class TestABlankColumnOfAnInputTooLargeToDescribe:
     layer most are blank in its first rows: code that hands them on emptied
     none, and code that brings two tables together may have."""
 
+    CITY = json.dumps({"data": [{
+        "type": "osm", "outputTableName": "table_osm", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
+        "queryArea": {"bbox": [-74.0125, 40.7032, -74.005, 40.7085]}, "autoLoadLayers": {"layers": ["roads"]},
+    }]})
     HANDS_ON = 'streets = curio_layer(input_0, "table_osm_roads")\nreturn streets[["osm_id", "name"]]'
     JOINS = HANDS_ON.replace("return streets", "return input_1.merge(streets, on='osm_id', how='left')")
 
@@ -620,7 +624,7 @@ class TestABlankColumnOfAnInputTooLargeToDescribe:
         node leaves it to."""
         node = {"id": "n1", "type": CA, "goal": "name the streets", "content": code}
         spec = {"dataflow": {
-            "nodes": [{"id": "up", "type": CA, "goal": "the city", "content": "return load_the_city()"}, node],
+            "nodes": [{"id": "up", "type": "curio.builtin/autk-grammar", "goal": "the city", "content": self.CITY}, node],
             "name": "wf", "task": "streets",
             "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
         }}
@@ -629,7 +633,7 @@ class TestABlankColumnOfAnInputTooLargeToDescribe:
 
         class _Exec2(_Exec):
             def __call__(self, endpoint, payload):
-                above = "load_the_city" in payload["code"]
+                above = endpoint == "/execJs"  # the load, which the page's compiler writes
                 return {"stdout": [], "stderr": "", "output": {
                     "path": "art-up" if above else "art-n1", "dataType": "list" if above else "dataframe"}}
 

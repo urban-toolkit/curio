@@ -528,7 +528,7 @@ class TestTheBoardsWords:
         driver._say_built(spec, {"attachmentId": "dfb", "sessionId": "s1"}, session, proposal)
         assert [turn["text"] for turn in said] == [
             "Built all 2 nodes. CPL branches ran in the sandbox, and the chart of Library branch map is valid. "
-            "Each node's code and checks are in its own agent's chat."
+            "Only a browser runs that document: run the dataflow to see it. Each node's code and checks are in its own agent's chat."
         ]
 
     def test_the_checks_line_says_none_on_the_kind_of_node_it_does_not_attach_to(self):

@@ -60,6 +60,8 @@ NO_AREA = (
     'table_osm_buildings (osm: No area boundary found in PBF for: "Lower Manhattan". Verify names and include the '
     "requested boundaries in the extract.)\n    at [stdin]:254:15"
 )
+#: What the load of a file that is not there says.
+NOT_THERE = "Error: osm: Failed to fetch PBF file: 404 NOT FOUND\n    at [stdin]:254:15"
 ROADS = {"map": {"layerRefs": [{"dataRef": "table_osm_roads"}]}}
 
 
@@ -85,18 +87,18 @@ KINDS = {
 
 class _Sandbox:
     """A stand-in for the sandbox: a load of :data:`NOWHERE` fails with what a
-    real one says, and anything else gives what its kind of run gives."""
+    real one *says*, and anything else gives what its kind of run gives."""
 
-    def __init__(self, *, down: bool = False):
+    def __init__(self, *, down: bool = False, says: str = NO_AREA):
         self.calls: list[tuple[str, dict]] = []
-        self.down = down
+        self.down, self.says = down, says
 
     def __call__(self, endpoint, payload):
         self.calls.append((endpoint, payload))
         if self.down:
             raise ConnectionError("the sandbox is down")
         if "Lower Manhattan" in payload["code"]:
-            return {"stdout": [], "stderr": NO_AREA, "output": {"path": "", "dataType": "str"}}
+            return {"stdout": [], "stderr": self.says, "output": {"path": "", "dataType": "str"}}
         kind = "list" if endpoint == "/execJs" else "dataframe"
         return {"stdout": [], "stderr": "", "output": {"path": f"art-{len(self.calls)}", "dataType": kind}}
 
@@ -149,6 +151,18 @@ class TestALoadIsPartOfTheTry:
         _events, outcome, _asked = _rounds(app, _node(), replies=[VALID_AUTK], exec_fn=sandbox)
         assert outcome["verdict"] == "not-executable" and "dataLoaded" not in outcome["evidence"], outcome
         assert sandbox.calls == []
+
+    def test_a_file_that_is_not_there_is_asked_for_once_a_try(self, app, tmp_curio):
+        """In a Solve, whose other nodes' outputs are at hand: "not found" is
+        the load's own word here, not that of an output that is gone, after
+        which the nodes above would be run again."""
+        sandbox = _Sandbox(says=NOT_THERE)
+        made = {"other": {"path": "art-other", "dataType": "dataframe"}}
+        _events, outcome, asked = _rounds(
+            app, _node(), replies=[_doc(LOADS, area=NOWHERE), _doc(LOADS)], exec_fn=sandbox,
+            prior_outputs_fn=lambda: made)
+        assert "404 NOT FOUND" in asked[1]["validationError"], asked[1]
+        assert (outcome["verdict"], outcome["rounds"], len(sandbox.loads())) == ("pass", 2, 2), outcome["attempts"]
 
     def test_a_sandbox_that_is_down_leaves_the_node_as_it_was(self, app, tmp_curio):
         """As it leaves a node that holds code: nobody checked the document."""
@@ -209,8 +223,8 @@ class TestAMapDrawsTablesThatAreThere:
         first = outcome["attempts"][0]
         assert (first["verdict"], first["kind"]) == ("fail", "document-invalid"), outcome["attempts"]
         told = asked[1]["validationError"]
-        assert "table_osm_buildings, table_osm_roads, table_road_sky in the workspace 'wall-street'" in told, told
-        assert f"It draws {', '.join(drawn)}" in told, told
+        assert "in the workspace 'wall-street': table_osm_buildings, table_osm_roads, table_road_sky" in told, told
+        assert f"It draws in the default workspace: {', '.join(drawn)}" in told, told
         assert (outcome["verdict"], outcome["candidate"]) == ("not-executable", there), outcome["attempts"]
         assert sandbox.calls == []
 
@@ -233,6 +247,17 @@ class TestAMapDrawsTablesThatAreThere:
             app, spec["dataflow"]["nodes"][-1], replies=[document], exec_fn=_Sandbox(), spec=spec)
         assert (outcome["verdict"], outcome["candidate"]) == ("not-executable", document), outcome["attempts"]
 
+    def test_the_way_out_is_told_whole_of_two_cities_in_workspaces_of_their_own(self):
+        """A refusal is kept to a length: each workspace is named before its
+        tables, and what to do before what the document drew."""
+        arriving = {(city, f"table_osm_{layer}_of_the_extract") for city in ("back-bay", "chicago-loop")
+                    for layer in ("surface", "parks", "water", "roads", "buildings", "coastline", "rail")}
+        said = document_validation.validate(AUTK, json.dumps({"map": {"layerRefs": [{"dataRef": "roads"}]}}),
+                                            arriving=arriving)["detail"]
+        for words in ("in the workspace 'back-bay': ", "in the workspace 'chicago-loop': ",
+                      'give each map or plot the "workspace" its tables are in'):
+            assert words in said, said
+
     def test_no_map_curio_ships_is_refused(self):
         """Over every dataflow Curio ships, each Autark document is checked as
         Solve checks one, with the tables the documents above it give."""
@@ -253,6 +278,34 @@ class TestAMapDrawsTablesThatAreThere:
                 checked += 1
                 known += bool(arriving)
         assert checked > 100 and known > 10, (checked, known)
+
+
+class TestALoadThatReadsItsInput:
+    """A heatmap bins a table of its node's input, so its load runs the nodes
+    above it, as a run on the server does."""
+
+    def _binned(self, app, table: str, **above: str):
+        document = json.dumps({"data": [{
+            "type": "heatmap", "outputTableName": "bins", "joinDataRef": table, "near": {"distance": 100},
+            "grid": {"rows": 4, "columns": 4}}]})
+        sandbox, spec = _Sandbox(), _below("", **above)
+        _events, outcome, _asked = _rounds(
+            app, spec["dataflow"]["nodes"][-1], replies=[document], exec_fn=sandbox, spec=spec)
+        assert outcome["candidate"] == document, outcome["attempts"]
+        return outcome, sandbox
+
+    def test_it_is_handed_what_the_load_above_it_gave(self, app, tmp_curio):
+        outcome, sandbox = self._binned(app, "table_osm_roads", city=_doc(LOADS))
+        assert outcome["verdict"] == "pass", outcome
+        assert [load["file_path"] for load in sandbox.loads()] == ["", "art-1"]
+
+    def test_one_that_reads_what_a_gpu_pass_wrote_is_not_made(self, app, tmp_curio):
+        """Only a browser writes that table. Loaded here, on the pass's input
+        in its place, the right document failed in every try: "a table ... the
+        node's input does not carry"."""
+        outcome, sandbox = self._binned(app, "table_road_sky", city=_doc(LOADS), sky=SKY)
+        assert (outcome["verdict"], sandbox.calls) == ("not-executable", []), outcome
+        assert outcome["evidence"]["documentValidated"] and "dataLoaded" not in outcome["evidence"]
 
 
 class _Flow:

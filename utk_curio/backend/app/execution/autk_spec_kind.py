@@ -251,6 +251,15 @@ def loads_data(spec_text) -> bool:
         isinstance(source, dict) and "after" not in source for source in spec["data"])
 
 
+def only_a_browser_makes(spec_text) -> bool:
+    """Whether what an Autark node hands on, its document given as text, only
+    a browser makes: it computes, or it draws and loads data of its own. One
+    that only loads is run on the server, and one that only draws hands on its
+    input (:func:`only_draws_its_input`)."""
+    spec = _parsed(spec_text)
+    return classify_autk_spec(spec) in ("render", "compute") and not only_draws_its_input(spec)
+
+
 def tables_drawn(spec: dict) -> list[Table]:
     """The tables the layers of a parsed document's maps and its plots read,
     each in the workspace of its map or plot, in the document's order."""

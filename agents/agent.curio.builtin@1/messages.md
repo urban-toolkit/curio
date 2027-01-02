@@ -1407,7 +1407,7 @@ the document has nothing for Autark to run; it must be {shape}
 
 ## document.autk-tables-not-there
 
-its maps and plots draw none of the tables that are there. A map or a plot reads the tables of its own "workspace", the default one when it names none: draw tables that are there, and give each map or plot the "workspace" they are in. It draws {asked}; there are {there}
+its maps and plots draw none of the tables that are there ({there}). Draw those, and give each map or plot the "workspace" its tables are in: it reads the default one when it names none. It draws {asked}
 
 ## document.autk-shape-fallback
 

@@ -365,7 +365,7 @@ _MAX_SCHEMA_ERRORS = 5
 #: or in one of them, ``input_1_2``, rather than by a name of its own.
 _BY_NUMBER_RE = re.compile(r"input_\d+(?:_\d+)?")
 #: The most tables of a workspace a refusal names.
-_MOST_TABLES_NAMED = 8
+_MOST_TABLES_NAMED = 6
 
 
 def _draws_no_table_there(payload: dict, arriving: set | None) -> str | None:
@@ -387,7 +387,8 @@ def _draws_no_table_there(payload: dict, arriving: set | None) -> str | None:
         for workspace, name in tables:
             places.setdefault(workspace, []).append(name)
         return "; ".join(
-            ", ".join(names[:_MOST_TABLES_NAMED]) + (f" in the workspace {workspace!r}" if workspace else "")
+            f"in {f'the workspace {workspace!r}' if workspace else 'the default workspace'}: "
+            + ", ".join(names[:_MOST_TABLES_NAMED])
             for workspace, names in places.items())
 
     return agent_text.message(

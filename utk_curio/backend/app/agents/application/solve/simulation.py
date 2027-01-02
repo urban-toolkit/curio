@@ -71,11 +71,12 @@ def built_sentence(nodes: list[tuple], agent: str | None) -> str:
     built, for people and the agents alike: how each node's code was checked,
     from *nodes*, each its title, its check (``validate.check_of``, None
     when the ledger holds none) and, for a document, what it draws
-    (:func:`document_noun`, None else), and where each node's code and checks
-    are, the chat of *agent* when every node's code landed with one agent,
-    such as "Built all 3 nodes. CPL branches and Branch points ran in the
-    sandbox, and the chart of Library branch map is valid. Each node's code
-    and checks are in its Node Builder." (board S06)."""
+    (:func:`document_noun`, None else), that only a browser runs a document,
+    and where each node's code and checks are, the chat of *agent* when every
+    node's code landed with one agent, such as "Built all 3 nodes. CPL branches
+    and Branch points ran in the sandbox, and the chart of Library branch map
+    is valid. Only a browser runs that document: run the dataflow to see it.
+    Each node's code and checks are in its Node Builder." (board S06)."""
     one = len(nodes) == 1
     by_check: dict[tuple, list[str]] = {}
     for title, check, *noun in nodes:
@@ -101,6 +102,10 @@ def built_sentence(nodes: list[tuple], agent: str | None) -> str:
     if said:
         checks = said[0] if len(said) == 1 else ", ".join(said[:-1]) + ", and " + said[-1]
         text += f" {checks[:1].upper()}{checks[1:]}."
+    unrun = sum(len(titles) for (check, _drawn), titles in by_check.items() if check == agents_validate.CHECK_VALID)
+    if unrun:
+        text += (" Only a browser runs that document: run the dataflow to see it." if unrun == 1
+                 else " Only a browser runs those documents: run the dataflow to see them.")
     where = f"its {agent}" if agent else "its own agent's chat"
     text += f" Its code and checks are in {where}." if one else f" Each node's code and checks are in {where}."
     return text

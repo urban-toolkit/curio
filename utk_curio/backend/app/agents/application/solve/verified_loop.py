@@ -64,6 +64,7 @@ from utk_curio.backend.app.agents.domain import validation as agents_validation
 from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import autk_spec_kind
 from utk_curio.backend.app.execution import node_names
+from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.code_references import node_run_code, widget_names_in
 from utk_curio.backend.app.packages import service as packages_services
@@ -1281,6 +1282,15 @@ class VerifiedRounds:
             log.warning("The tables above node %s were not read", self.node_id, exc_info=True)
             return None
 
+    def _below_a_browsers_work(self) -> bool:
+        """Whether a node above this one hands on what only a browser makes: an
+        Autark document that computes, or draws and loads. A run through the
+        node stands that node's input in for it."""
+        graph = workflow_spec.parse_workflow_dict(self.spec or {}, templates=self.loop_templates)
+        above = run_plan.ancestors(self.node_id, graph.edges) - {self.node_id}
+        return any(node.id in above and self._holds_autark(node.raw_type)
+                   and autk_spec_kind.only_a_browser_makes(node.content) for node in graph.nodes)
+
     def _load_check(self):
         """A valid Autark document's own data, loaded before its node is called
         solved, once a round, as its page has the server load it
@@ -1289,13 +1299,15 @@ class VerifiedRounds:
         that fails is a failed round, with its reason. A document that only
         loads data ran, then, and what it loads is its node's output, which
         the nodes below it are run on. One that also draws or computes stays
-        one only a browser runs, its data known to load. A server that cannot
-        compile such a load, as its page's runs then cannot, makes none."""
+        one only a browser runs, its data known to load. A load that reads
+        what only a browser makes above it is not made, nor is any on a server
+        that cannot compile one, as its page's runs then cannot."""
         evidence = self.verdict_result.get("evidence") or {}
         if not document_validated(self.verdict_result.get("verdict"), evidence) or not self._holds_autark(self.node_type):
             return None
         resolved, _unresolved = self._resolved_document()
-        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here():
+        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here() or (
+                autk_spec_kind.reads_input_tables({"content": resolved}) and self._below_a_browsers_work()):
             return None
         loaded = yield from self._attempt(load_data=True)
         if loaded["verdict"] == "pass" and autk_spec_kind.classify_autk_spec_string(resolved) != "data":
@@ -1477,14 +1489,15 @@ class VerifiedRounds:
             return None
 
     def _inputs_read(self) -> list[dict]:
-        """A row of each input of the node with its ``schema``, None when
-        nothing says it: those the loop was handed, else read from the outputs
-        the round's own run made, since Solve this node hands it none."""
+        """A row of each input of the node, with its ``schema`` when something
+        says it: those the loop was handed, else those of the outputs the
+        round's own run made, since Solve this node hands it none. Both are
+        looked for through the nodes that hand on what they get, and an Autark
+        load above the node is one of them (``session._upstream_outputs_for``)."""
         handed = [row for row in (self.extra_inputs or {}).get("upstreamOutputs") or () if isinstance(row, dict)]
-        if handed or self.arg_contract.get("kind") == input_contract.KIND_NONE:
-            return handed
-        return [{"schema": self._summary_of(self.round_outputs.get(slot.get("upstreamNodeId")))}
-                for slot in self.arg_contract.get("slots") or [self.arg_contract]]
+        return handed or agents_session._upstream_outputs_for(
+            self.spec, self.node_id, {nid: {"output": output} for nid, output in self.round_outputs.items()},
+            schema_fn=self.result_summary_fn)
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first
