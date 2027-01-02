@@ -666,12 +666,13 @@ def _opened_after_a_reset(arguments: dict) -> dict:
     reset that deleted, its record clock, its LLM endpoints and its servers for
     runs are put back first: a clock a failed test left set would date the next
     test's records, and a stand-in endpoint would offer the next test Curio's
-    models."""
+    models. ``run_server`` false leaves the servers for runs."""
     if arguments.get("restore"):
         record_clock.set_now(None)
         _restore_llm_deployment()
-        _run_servers_here({})
-        _stop_run_server()
+        if arguments.get("run_server", True):
+            _run_servers_here({})
+            _stop_run_server()
     agent_jobs.a_reset_ends()
     _in_flight().open()
     return {}
@@ -688,11 +689,12 @@ def _merged_waits(answers: dict) -> dict:
     return merged
 
 
-def _open_after_a_reset(restore: bool) -> str | None:
+def _open_after_a_reset(restore: bool, *, run_server: bool = True) -> str | None:
     """Every process's door open again (``reset.open``): None, or why some
     process's may not be."""
+    arguments = {"restore": restore, **({} if run_server else {"run_server": False})}
     try:
-        every_process.everywhere("reset.open", {"restore": restore})
+        every_process.everywhere("reset.open", arguments)
     except every_process.NotEveryProcess as exc:
         log.error("reset-db could not open every backend process after it: %s", exc)
         return str(exc)
@@ -717,6 +719,9 @@ def reset_db():
         ``.curio/test/``, which the truncate would otherwise orphan onto the
         ids it is about to free. Pass ``false`` only to inspect what a previous
         test left behind; a test that skips it is asking to inherit it.
+      * ``run_server``: default ``true``. Also stop the server of runs a test
+        started (:func:`run_server`). With ``false`` it goes on, as a real one
+        does while Curio is emptied, until the next reset.
 
     Curio's own account stays, with the dataflows it ships and their files,
     which a start of the rig made and every account's gallery lists: making
@@ -833,7 +838,7 @@ def reset_db():
             restore = True
             answer = {"truncated": truncated, "stores_cleared": stores_cleared, **waited}
     finally:
-        unopened = _open_after_a_reset(restore)
+        unopened = _open_after_a_reset(restore, run_server=body.get("run_server", True) is not False)
     if unopened:
         return jsonify({**answer, "error": f"Not every backend process opened after the reset: {unopened}"}), 502
     return jsonify(answer), status
@@ -1095,11 +1100,16 @@ def run_server():
 
     Body (POST), all optional and done in this order: ``start``, true to start
     every run that waits on hold, as the server's owner does; ``hours``, how many
-    hours the started runs have by now; ``silent``, whether it gives no answer.
-    Response: ``{"address", "asked"}``: what a person types for it, and each
-    request about runs it got.
+    hours the started runs have by now; ``runs``, how single runs stand, by the
+    name each came under: any of ``state``, ``hours``, ``done``, ``left_s``,
+    ``says`` and ``files``, each file in base64 by its name; ``silent``, whether
+    it gives no answer.
+    Response: ``{"address", "asked", "runs"}``: what a person types for it, each
+    request about runs it got, and the name and the state of each run it has.
     """
     global _run_server
+    import base64
+
     from utk_curio.backend.tests._support import run_server as of_the_tests
 
     body = request.get_json(silent=True) or {}
@@ -1109,7 +1119,7 @@ def run_server():
         if request.method == "DELETE":
             every_process.everywhere("run-servers", {})
             _stop_run_server()
-            return jsonify({"address": None, "asked": []}), 200
+            return jsonify({"address": None, "asked": [], "runs": []}), 200
         if _run_server is None:
             _run_server = of_the_tests.RunServer().listen()
             every_process.everywhere("run-servers", {"file": _run_server.section})
@@ -1119,9 +1129,13 @@ def run_server():
         _run_server.start()
     if "hours" in body:
         _run_server.compute(body["hours"])
+    for name, now in (body.get("runs") or {}).items():
+        if "files" in now:
+            now = {**now, "files": {file: base64.b64decode(data) for file, data in now["files"].items()}}
+        _run_server.stands(name, **now)
     if "silent" in body:
         _run_server.instead = of_the_tests.silent if body["silent"] else None
-    return jsonify({"address": _run_server.name, "asked": _run_server.asked}), 200
+    return jsonify({"address": _run_server.name, "asked": _run_server.asked, "runs": _run_server.every_run()}), 200
 
 
 @every_process.step("monitor-flush")

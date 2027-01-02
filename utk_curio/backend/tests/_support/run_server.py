@@ -3,13 +3,14 @@
 it starts and never kept, and computes nothing.
 
 Its model is made up. A document is ``{"hours": 3, "runs": [{"name": "wet",
-"rain": 2}]}``: a run is what the hours and its settings say, whatever it is
-called, and each hour of it is one small file. A run that somebody sends waits on
-hold until the test starts it (:meth:`RunServer.start`), and has as many hours as
-the test gives it (:meth:`RunServer.compute`). As a real one does, it keeps the
-runs that each asker's last request named, by asker and run name, and drops a run
-on hold that no asker names any more. :class:`RunServer` can be derived from, to
-read another document or to write other files.
+"rain": 2}]}``: a run is what the document says for all and its own settings,
+whatever it is called, and each hour of it is one small file. A run that somebody
+sends waits on hold until the test starts it (:meth:`RunServer.start`), and has as
+many hours as the test gives it (:meth:`RunServer.compute`), or stands as the test
+says, with files of the test's own (:meth:`RunServer.stands`), so it takes the
+document of any package. As a real one does, it keeps the runs that each asker's
+last request named, by asker and run name, and drops a run on hold that no asker
+names any more. :class:`RunServer` can be derived from.
 
 ``instead`` has it do something else than answer: :func:`silent`,
 :func:`dripping` or :func:`saying`. :func:`asked_by_this_curio` has this process
@@ -27,7 +28,7 @@ import secrets
 import ssl
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -55,10 +56,17 @@ def asked_by_this_curio(monkeypatch, server: "RunServer | None" = None):
 
 @dataclass
 class _Run:
+    #: What it was called when it came.
+    name: str
     settings: dict
-    hours: int
+    #: How many hours it takes, None when its document does not say.
+    hours: int | None
     state: str = "on hold"
     done: int = 0
+    left_s: int | None = None
+    says: str | None = None
+    #: Its files by name, or None for one of each finished hour (:meth:`RunServer.hour_of`).
+    files: dict[str, bytes] | None = None
 
 
 class RunServer:
@@ -128,6 +136,18 @@ class RunServer:
                     run.done = min(hours, run.hours)
                     run.state = "done" if run.done == run.hours else "running"
 
+    def stands(self, name: str, **now) -> None:
+        """Have the one run that came as *name* stand as the test says, by the
+        words of :class:`_Run`."""
+        with self._lock:
+            [run] = [run for run, held in self._runs.items() if held.name == name]
+            self._runs[run] = replace(self._runs[run], **now)
+
+    def every_run(self) -> list[dict]:
+        """Each run it has: what it was called when it came, and its state."""
+        with self._lock:
+            return [{"name": held.name, "state": held.state} for held in self._runs.values()]
+
     def has(self, document: dict) -> dict[str, str | None]:
         """The state of each run of *document* by its name, None for one that is
         not here."""
@@ -137,25 +157,21 @@ class RunServer:
 
     # -- its model -------------------------------------------------------------
 
-    def runs_of(self, document: dict) -> list[tuple[str, str | None, dict, int]]:
-        """Each run of *document*: its name, the run it comes from, its settings
-        and its hours."""
-        return [
-            (run["name"], run.get("from"), {word: run[word] for word in run if word not in ("name", "from")},
-             document["hours"])
-            for run in document["runs"]
-        ]
-
     def hour_of(self, settings: dict, hour: int) -> tuple[str, bytes]:
         """The file of one hour of a run: its name and what it holds."""
         return f"d01/{hour:02d}.txt", json.dumps([settings, hour], sort_keys=True).encode("utf-8")
 
-    def _told(self, document: dict) -> list[tuple[str, str | None, str, dict, int]]:
-        return [
-            (name, come_from, hashlib.sha256(json.dumps([settings, hours], sort_keys=True).encode()).hexdigest()[:16],
-             settings, hours)
-            for name, come_from, settings, hours in self.runs_of(document)
-        ]
+    def _told(self, document: dict) -> list[tuple[str, str | None, str, dict, int | None]]:
+        """Each run of *document*: its name, the run it comes from, its id, its
+        settings and its hours."""
+        for_all, told = {word: document[word] for word in document if word != "runs"}, []
+        for run in document["runs"]:
+            settings = {word: run[word] for word in run if word not in ("name", "from")}
+            said = json.dumps([settings, for_all], sort_keys=True).encode()
+            told.append((
+                run["name"], run.get("from"), hashlib.sha256(said).hexdigest()[:16], settings, document.get("hours"),
+            ))
+        return told
 
     # -- what it answers -------------------------------------------------------
 
@@ -178,10 +194,10 @@ class RunServer:
         for run in [run for run, held in self._runs.items() if held.state == "on hold" and run not in pointed]:
             del self._runs[run]
         new = set()
-        for _, _, run, settings, hours in told:
+        for name, _, run, settings, hours in told:
             waiting = sum(held.state == "on hold" for held in self._runs.values())
             if run not in self._runs and waiting < self.room:
-                self._runs[run] = _Run(settings, hours)
+                self._runs[run] = _Run(name, settings, hours)
                 new.add(run)
         return new
 
@@ -191,15 +207,17 @@ class RunServer:
             says = f"You have {self.room} runs waiting on {self.name}." if sends else None
             return {"name": name, "from": come_from, "id": run, "state": "unknown", "new": False, "step": None,
                     "hours": None, "done": None, "left_s": None, "says": says, "files": []}
-        for hour in range(held.done):
-            called, data = self.hour_of(held.settings, hour)
+        hours = (self.hour_of(held.settings, hour) for hour in range(held.done))
+        for called, data in hours if held.files is None else held.files.items():
             sha256 = hashlib.sha256(data).hexdigest()
             self._files[sha256] = data
             files.append({"name": called, "sha256": sha256, "size": len(data)})
-        running = held.state == "running"
+        running, left_s = held.state == "running", held.left_s
+        if running and left_s is None and held.hours is not None:
+            left_s = 60 * (held.hours - held.done)
         return {"name": name, "from": come_from, "id": run, "state": held.state, "new": new,
                 "step": "model" if running else None, "hours": held.hours, "done": held.done,
-                "left_s": 60 * (held.hours - held.done) if running else None, "says": None, "files": files}
+                "left_s": left_s, "says": held.says, "files": files}
 
     def file(self, sha256: str) -> bytes | None:
         with self._lock:
