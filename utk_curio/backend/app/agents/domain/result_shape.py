@@ -154,6 +154,20 @@ def null_columns(summary: dict | None) -> list[str]:
     return empty
 
 
+#: The kinds of value that may hold tables their summary names no column of.
+_HOLDS_ANY = frozenset({"parts", "list", "tuple", "outputs", "dict"})
+
+
+def says_its_columns(schema: object) -> bool:
+    """Whether an input's summary says which columns it brings: a table's
+    does, and a raster or a number brings none. One with no summary, or a list
+    or a dict of things no column of which is named, may bring any: what an
+    Autark node loads is one list of layers, more than a preview holds."""
+    if not isinstance(schema, dict):
+        return False
+    return bool(column_names(schema)) or "texts" in schema or schema.get("kind") not in _HOLDS_ANY
+
+
 #: The calls that can blank a column they do not name: those that bring tables
 #: together, and those that rewrite the whole table they are called on.
 _BRINGS_TOGETHER = frozenset({
@@ -209,9 +223,9 @@ def columns_written(code: object) -> set[str] | None:
     (``df["x"] = ...``, ``df.x = ...``), and those a dict or a call that makes
     columns names.
     None when it may blank one it does not name: it computes a column's name,
-    brings tables together, rewrites a whole one, reads an input of its node
-    (``input_0``), which may hold any, or is no Python this can read. A column
-    it only looks at, drops, selects or renames is none of them."""
+    brings tables together, rewrites a whole one, or is no Python this can
+    read. A column it only looks at, drops, selects or renames is none of
+    them."""
     from utk_curio.backend.app.execution.code_references import REFERENCE_RE
 
     try:
@@ -236,8 +250,7 @@ def columns_written(code: object) -> set[str] | None:
             written = _texts_in(*keys) if all(isinstance(key, ast.Constant) for key in keys) else None
         elif isinstance(node, ast.Call):
             written = _written_by_call(node, in_a_column=id(node) in in_columns)
-        elif isinstance(node, ast.DictComp) or _is_such_a_query(node) or (
-                isinstance(node, ast.Name) and node.id.partition("input_")[2].isdigit()):
+        elif isinstance(node, ast.DictComp) or _is_such_a_query(node):
             written = None
         else:
             continue
@@ -267,13 +280,15 @@ def created_null_columns(
     code's. With no input described and no dataset read, every all-null column
     counts: a loader that read nothing useful is the loader's problem.
 
-    *code* is that of a node that loads its data, whose columns are what it
-    read and what it made. One it neither writes values under nor may have
-    blanked unnamed (:func:`columns_written`) came so with what it read,
-    which no first rows need say: one file of a bundle, such as the Chicago
-    Loop's trees with no species, a collection's photos with no sound, a path
-    or a URL. Such a node's rows that are null in every column hold nothing,
-    whatever it read.
+    *code* is that of a node that reads what says nothing of its columns: one
+    that loads its data, or an input of which :func:`says_its_columns` is
+    false. A column no described input holds is then one it read there or one
+    it made. One the code neither writes values under nor may have blanked
+    unnamed (:func:`columns_written`) came so with what it read, which no
+    first rows need say: one file of a bundle, such as the Chicago Loop's
+    trees with no species, a collection's photos with no sound, a path, a URL
+    or a layer of streets few of which have a name. Such a node's rows that
+    are null in every column hold nothing, whatever it read.
     """
     nulls = null_columns(summary)
     if not nulls:
@@ -282,6 +297,7 @@ def created_null_columns(
         return nulls
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     arrived_empty: set = set()
+    described = {name for schema in inputs for name in column_names(schema)}
     for schema in [*inputs, *(sources or [])]:
         upstream_nulls = set(null_columns(schema))
         present = set(column_names(schema))
@@ -289,7 +305,8 @@ def created_null_columns(
             if name in present and name in upstream_nulls:
                 arrived_empty.add(name)
     written = None if code is None else columns_written(code)
-    return [name for name in nulls if name not in arrived_empty and (written is None or name in written)]
+    return [name for name in nulls
+            if name not in arrived_empty and (written is None or name in written or name in described)]
 
 
 def null_refusal_text(

@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import queue as _queue
+import re
 import threading
 import time
 
@@ -1423,21 +1424,8 @@ class VerifiedRounds:
         # keeps its rows and fills the other side with nulls — the row
         # count passes, the field check passes (the column exists), and
         # every plot below is empty. An all-null column this node CREATED
-        # is the same verdict as no rows at all. A node with no input is
-        # judged by its code too: a column it only read came so with its data.
-        loads = not upstream_rows and self.arg_contract.get("kind") == input_contract.KIND_NONE
-        code = node_run_code({**self.node, "content": self.candidate}) if loads else None
-        null_created = (
-            result_shape.created_null_columns(summary, upstream_rows, code=code)
-            if not result_shape.is_empty(summary) else []
-        )
-        if null_created:
-            # A column the datasets this node's code reads hold null in their
-            # own first rows is the data's, not the code's: example 01's
-            # loader returns the labels' empty ``description`` whole.
-            null_created = result_shape.created_null_columns(
-                summary, upstream_rows, sources=[*self._inputs_read(), *self._datasets_read()], code=code,
-            )
+        # is the same verdict as no rows at all.
+        null_created = self._columns_emptied(summary)
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
                 columns=null_created,
@@ -1462,6 +1450,25 @@ class VerifiedRounds:
             return CONTINUE
         return None
 
+    def _columns_emptied(self, summary: dict | None) -> list[str]:
+        """The all-null columns of a result with rows that are the round's
+        doing (``result_shape.created_null_columns``). One an input holds null
+        came so, and so did one the datasets its code reads hold null in
+        their own first rows: example 01's loader returns the labels' empty
+        ``description`` whole. Of what says nothing of its columns, which a
+        loader reads and an Autark load is, the code answers for the columns
+        it wrote or may have emptied. Code that reads an input the dataflow
+        does not show answers for every one."""
+        if result_shape.is_empty(summary) or not result_shape.null_columns(summary):
+            return []
+        inputs, code = self._inputs_read(), None
+        if not inputs or not all(result_shape.says_its_columns(row.get("schema")) for row in inputs):
+            code = node_run_code({**self.node, "content": self.candidate})
+            code = code if inputs or not re.search(r"\binput_\d", code) else None
+        emptied = result_shape.created_null_columns(summary, inputs, code=code)
+        return emptied and result_shape.created_null_columns(
+            summary, inputs, sources=self._datasets_read(), code=code)
+
     def _summary_of(self, output: dict | None) -> dict | None:
         """What the stored *output* of a node holds, None when nothing says."""
         try:
@@ -1470,14 +1477,14 @@ class VerifiedRounds:
             return None
 
     def _inputs_read(self) -> list[dict]:
-        """What each input of the node holds, read from the outputs the
-        round's own run made, when the loop was handed no rows of them, as
-        Solve this node hands it none."""
-        if (self.extra_inputs or {}).get("upstreamOutputs"):
-            return []
-        slots = self.arg_contract.get("slots") or [self.arg_contract]
-        read = [self._summary_of(self.round_outputs.get(slot.get("upstreamNodeId"))) for slot in slots]
-        return [summary for summary in read if summary]
+        """A row of each input of the node with its ``schema``, None when
+        nothing says it: those the loop was handed, else read from the outputs
+        the round's own run made, since Solve this node hands it none."""
+        handed = [row for row in (self.extra_inputs or {}).get("upstreamOutputs") or () if isinstance(row, dict)]
+        if handed or self.arg_contract.get("kind") == input_contract.KIND_NONE:
+            return handed
+        return [{"schema": self._summary_of(self.round_outputs.get(slot.get("upstreamNodeId")))}
+                for slot in self.arg_contract.get("slots") or [self.arg_contract]]
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first

@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from utk_curio.backend.app.agents.application.solve import rounds as services_mod
 from utk_curio.backend.tests.test_agents.test_verified_rounds import CA, KEY, _Exec, _rounds
 
@@ -601,3 +603,75 @@ class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
         first = outcome["attempts"][0]
         assert first["kind"] == "empty-result", outcome["attempts"]
         assert "every sampled value of species is NULL" in first["detail"], first["detail"]
+
+
+class TestABlankColumnOfAnInputTooLargeToDescribe:
+    """What an Autark node loads is one list of layers, more than a preview
+    holds, so nothing says what a layer's columns held. Of an OpenStreetMap
+    layer most are blank in its first rows: code that hands them on emptied
+    none, and code that brings two tables together may have."""
+
+    HANDS_ON = 'streets = curio_layer(input_0, "table_osm_roads")\nreturn streets[["osm_id", "name"]]'
+    JOINS = HANDS_ON.replace("return streets", "return input_1.merge(streets, on='osm_id', how='left')")
+
+    def _round(self, app, code: str, *, handed: bool):
+        """One round of a node below such a load, its inputs' rows *handed*
+        to the loop, as a Solve of a plan does, or read by it, as Solve this
+        node leaves it to."""
+        node = {"id": "n1", "type": CA, "goal": "name the streets", "content": code}
+        spec = {"dataflow": {
+            "nodes": [{"id": "up", "type": CA, "goal": "the city", "content": "return load_the_city()"}, node],
+            "name": "wf", "task": "streets",
+            "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
+        }}
+        result = {"kind": "table", "rowCount": 3, "columns": [{"name": "osm_id"}, {"name": "name"}],
+                  "sampleRows": [{"osm_id": n, "name": None} for n in range(3)]}
+
+        class _Exec2(_Exec):
+            def __call__(self, endpoint, payload):
+                above = "load_the_city" in payload["code"]
+                return {"stdout": [], "stderr": "", "output": {
+                    "path": "art-up" if above else "art-n1", "dataType": "list" if above else "dataframe"}}
+
+        rows = [{"upstreamNodeId": "up", "goal": "the city", "circle": 0, "outputDataType": "list"}]
+        return _rounds(
+            app, node, replies=[], exec_fn=_Exec2(), start_from_current=True, spec=spec,
+            result_summary_fn=lambda artifact: result if artifact == "art-n1" else None,
+            **({"extra_inputs": {"upstreamOutputs": rows}} if handed else {}),
+        )[1]
+
+    @pytest.mark.parametrize("handed", [True, False])
+    def test_code_that_hands_a_layer_on_passes(self, app, tmp_curio, handed):
+        outcome = self._round(app, self.HANDS_ON, handed=handed)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+
+    @pytest.mark.parametrize("handed", [True, False])
+    def test_a_left_join_that_matched_nothing_is_refused(self, app, tmp_curio, handed):
+        outcome = self._round(app, self.JOINS, handed=handed)
+        assert outcome["attempts"][0]["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of name is NULL" in outcome["attempts"][0]["detail"]
+
+    def test_beside_a_table_each_column_is_asked_of_what_may_have_held_it(self):
+        """Of the load's columns the code answers; of the table's, which its
+        summary says it held values under, the node does, as it did."""
+        from utk_curio.backend.app.agents.domain import result_shape
+
+        table = {"kind": "table", "rowCount": 3, "columns": [{"name": "osm_id"}, {"name": "score"}],
+                 "sampleRows": [{"osm_id": 1, "score": 0.5}]}
+        result = {"kind": "geotable", "rowCount": 3, "columns": [{"name": n} for n in ("osm_id", "name", "score")],
+                  "sampleRows": [{"osm_id": 1, "name": None, "score": None}]}
+        code = 'return scored(curio_layer(input_0, "table_osm_roads"), input_1)'
+        rows = [{"schema": None}, {"schema": table}]
+        assert result_shape.created_null_columns(result, rows, code=code) == ["score"]
+
+    @pytest.mark.parametrize("schema, says", [
+        (None, False), ({"kind": "list"}, False), ({"kind": "parts", "parts": [{"kind": "dict"}]}, False),
+        ({"kind": "raster"}, True), ({"kind": "int"}, True), (BOUNDARIES, True),
+        ({"kind": "parts", "parts": [BOUNDARIES]}, True), ({"kind": "list", "texts": ["a"], "count": 1}, True),
+    ])
+    def test_an_input_that_has_no_columns_says_so(self, schema, says):
+        """A raster brings none, so the means a zonal node leaves blank are
+        its own doing, as before."""
+        from utk_curio.backend.app.agents.domain import result_shape
+
+        assert result_shape.says_its_columns(schema) is says
