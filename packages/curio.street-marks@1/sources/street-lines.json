@@ -1,0 +1,57 @@
+{
+  "map": {
+    "basemap": {"source": "osmLight"},
+    "camera": {"pitch": [!! tilt !!]},
+    "layerRefs": [
+      {"dataRef": "[!! input_1:*surface !!]"},
+      {"dataRef": "[!! input_1:*parks !!]"},
+      {"dataRef": "[!! input_1:*water !!]"},
+      {"dataRef": "[!! input_1:*roads !!]"},
+      {"dataRef": "[!! input_1:*buildings !!]", "layerType": "[!! buildings_as !!]"},
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Under: width [!! under !!]",
+        "color": "#9aa1ab",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "width": {"column": "[!! under !!]", "range": [0, 4]}
+        }
+      },
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Middle: width [!! middle !!], color [!! middle_color !!]",
+        "color": "[!! middle_color !!]",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "width": {"column": "[!! middle !!]", "domain": [0, [!! full !!]], "range": [0, [!! widest !!]]}
+        }
+      },
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Left: width [!! left !!], color [!! left_color !!]",
+        "color": "[!! left_color !!]",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "alignment": "left",
+          "offset": [!! apart !!],
+          "width": {"column": "[!! left !!]", "domain": [0, [!! full !!]], "range": [0, [!! widest !!]]}
+        }
+      },
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Right: width [!! right !!], color [!! right_color !!]",
+        "color": "[!! right_color !!]",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "alignment": "right",
+          "offset": [!! apart !!],
+          "width": {"column": "[!! right !!]", "domain": [0, [!! full !!]], "range": [0, [!! widest !!]]}
+        }
+      }
+    ]
+  }
+}

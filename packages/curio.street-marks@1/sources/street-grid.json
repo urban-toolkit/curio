@@ -1,0 +1,26 @@
+{
+  "map": {
+    "basemap": {"source": "osmLight"},
+    "camera": {"pitch": [!! tilt !!]},
+    "layerRefs": [
+      {"dataRef": "[!! input_1:*surface !!]"},
+      {"dataRef": "[!! input_1:*parks !!]"},
+      {"dataRef": "[!! input_1:*water !!]"},
+      {"dataRef": "[!! input_1:*roads !!]"},
+      {"dataRef": "[!! input_1:*buildings !!]", "layerType": "[!! buildings_as !!]"},
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Cells: share of each column's highest",
+        "getFnv": "level",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "method": "matrix",
+          "cells": [!! cells !!],
+          "rows": [!! rows !!],
+          "height": [!! height !!]
+        }
+      }
+    ]
+  }
+}

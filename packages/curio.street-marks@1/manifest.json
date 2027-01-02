@@ -1,0 +1,1253 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-29T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {}
+  },
+  "description": "Ten nodes that cut streets, count what lies along them, and draw it on Autark's map. Cut Streets, Add Nearby and Street Corners make tables: pieces of street, what is near each, and the corners where they meet. Street Lines, Street Bristles, Street Bars, Street Patterns, Street Grid, Street Charts and Corner Rings draw them, over map tiles or in a city, flat or in 3D. Each holds a document that its widgets fill in.",
+  "id": "curio.street-marks",
+  "license": "MIT",
+  "name": "Street Marks",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "category": "computation",
+      "description": "Cuts streets where they meet, then into pieces as long as you ask, or shorter where a column is higher. Input: a table of lines in any coordinate system, such as the roads of a city; or pieces, to cut them again. Its widgets say how many pieces to make for each 200 m of street, where empty gives whole blocks, and a column makes 100 where it is greatest and none where it is 0; the share of each block that its pieces take, around its middle, which keeps what is drawn on them off the corners; and whether a street is cut at its corners alone or at each of its bends too. Output: one table, pieces: a line for each, with the columns of its street, piece_id, street_id, bearing (degrees clockwise from north) and length (meters).",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:scissors",
+      "id": "cut-streets",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Cut Streets",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "paletteOrder": 0,
+      "source": "sources/cut-streets.json",
+      "starterIsContent": true,
+      "summary": "Streets cut at their corners, and into pieces",
+      "widgets": [
+        {
+          "name": "density",
+          "type": "text",
+          "label": "Pieces for each 200 m",
+          "default": ""
+        },
+        {
+          "name": "middle",
+          "type": "slider",
+          "label": "Share of each block",
+          "default": 1,
+          "options": {
+            "min": 0.1,
+            "max": 1,
+            "step": 0.05
+          }
+        },
+        {
+          "name": "at",
+          "type": "choice",
+          "label": "Cut at",
+          "default": "corners",
+          "options": {
+            "choices": [
+              "corners",
+              "bends"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "category": "computation",
+      "description": "Gives each piece the sum, the mean, the least or the greatest of what lies within so many meters of it. Inputs, from the top circle: the pieces, the blocks or the corners; and the points, such as complaints, trees or sensors, a row for each, with its numbers in columns. Each can be in a coordinate system of its own. Its widgets say which points a street takes, all within so many meters (distance) or so many of the nearest (nearest); whether the distance is measured from the whole street or from halfway along it; and the columns to add up, to average, and to take the least or the greatest of. 2020_* is every column whose name starts with 2020_. Output: the table of the top circle, with a column of the same name for each one taken.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:bullseye",
+      "id": "add-nearby",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Add Nearby",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "paletteOrder": 1,
+      "source": "sources/add-nearby.json",
+      "starterIsContent": true,
+      "summary": "Sums and means of what lies near each street",
+      "widgets": [
+        {
+          "name": "take",
+          "type": "choice",
+          "label": "Take the points by",
+          "default": "distance",
+          "options": {
+            "choices": [
+              "distance",
+              "nearest"
+            ]
+          }
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "label": "Meters, or how many points",
+          "default": 20,
+          "options": {
+            "min": 1
+          }
+        },
+        {
+          "name": "around",
+          "type": "choice",
+          "label": "Measure from",
+          "default": "street",
+          "options": {
+            "choices": [
+              "street",
+              "middle"
+            ]
+          }
+        },
+        {
+          "name": "sum",
+          "type": "text-list",
+          "label": "Sum of these columns",
+          "default": []
+        },
+        {
+          "name": "mean",
+          "type": "text-list",
+          "label": "Mean of these columns",
+          "default": []
+        },
+        {
+          "name": "min",
+          "type": "text-list",
+          "label": "Least of these columns",
+          "default": []
+        },
+        {
+          "name": "max",
+          "type": "text-list",
+          "label": "Greatest of these columns",
+          "default": []
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "category": "computation",
+      "description": "Makes a point for each corner, with the mean of the streets that meet there. Input: streets cut into whole blocks, as Cut Streets gives them, with or without what Add Nearby gave them. Pieces that take less than all of each block do not reach their corners, and meet at none. Its widget names the columns to average over the blocks that meet at a corner. Output: one table, corners: a point for each, with corner_id, pieces (how many meet there) and the means.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:circle-nodes",
+      "id": "street-corners",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Corners",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "paletteOrder": 2,
+      "source": "sources/street-corners.json",
+      "starterIsContent": true,
+      "summary": "Each corner, with the mean of its streets",
+      "widgets": [
+        {
+          "name": "mean",
+          "type": "text-list",
+          "label": "Columns to average",
+          "default": []
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "A line in the middle of the street, at its left and at its right, each as wide as a column of yours. A thin gray line under the others can show where somebody looked and found nothing. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. A size is the name of a column or a number of meters, and an empty one is none. A color is #rrggbb or the name of a column. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:grip-lines-vertical",
+      "id": "street-lines",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Lines",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 3,
+      "source": "sources/street-lines.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "middle",
+          "type": "text",
+          "label": "Width of the middle line",
+          "default": "4"
+        },
+        {
+          "name": "middle_color",
+          "type": "text",
+          "label": "Color of the middle line",
+          "default": "#0072b2"
+        },
+        {
+          "name": "left",
+          "type": "text",
+          "label": "Width of the left line",
+          "default": ""
+        },
+        {
+          "name": "left_color",
+          "type": "text",
+          "label": "Color of the left line",
+          "default": "#d55e00"
+        },
+        {
+          "name": "right",
+          "type": "text",
+          "label": "Width of the right line",
+          "default": ""
+        },
+        {
+          "name": "right_color",
+          "type": "text",
+          "label": "Color of the right line",
+          "default": "#882255"
+        },
+        {
+          "name": "under",
+          "type": "text",
+          "label": "Gray line under the others",
+          "default": ""
+        },
+        {
+          "name": "widest",
+          "type": "number",
+          "label": "Widest line",
+          "default": 12,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "full",
+          "type": "number",
+          "label": "Value of the widest",
+          "default": 0,
+          "options": {
+            "min": 0
+          }
+        },
+        {
+          "name": "apart",
+          "type": "number",
+          "label": "From the middle to a side line",
+          "default": 15,
+          "options": {
+            "min": 0,
+            "units": "m"
+          }
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "A short stroke on each piece, longer where a column is higher. Cut finer, they stand closer together. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. A size is the name of a column or a number of meters, and an empty one is none. A color is #rrggbb or the name of a column. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:bars-staggered",
+      "id": "street-bristles",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Bristles",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 4,
+      "source": "sources/street-bristles.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "length",
+          "type": "text",
+          "label": "Length of the bristles",
+          "default": "10"
+        },
+        {
+          "name": "longest",
+          "type": "number",
+          "label": "Longest bristle",
+          "default": 15,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "full",
+          "type": "number",
+          "label": "Value of the longest",
+          "default": 0,
+          "options": {
+            "min": 0
+          }
+        },
+        {
+          "name": "side",
+          "type": "choice",
+          "label": "Side of the street",
+          "default": "left",
+          "options": {
+            "choices": [
+              "left",
+              "center",
+              "right"
+            ]
+          }
+        },
+        {
+          "name": "stand",
+          "type": "choice",
+          "label": "Orientation",
+          "default": "perpendicular",
+          "options": {
+            "choices": [
+              "perpendicular",
+              "upright"
+            ]
+          }
+        },
+        {
+          "name": "color",
+          "type": "text",
+          "label": "Color of the bristles",
+          "default": "#882255"
+        },
+        {
+          "name": "kinds",
+          "type": "text-list",
+          "label": "Kinds in the color column",
+          "default": []
+        },
+        {
+          "name": "colors",
+          "type": "text-list",
+          "label": "Colors of the kinds",
+          "default": []
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "Bars at one side, in the color of a second column. Bristles at the other side if you want them. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. A size is the name of a column or a number of meters, and an empty one is none. A color is #rrggbb or the name of a column. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:chart-simple",
+      "id": "street-bars",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Bars",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 5,
+      "source": "sources/street-bars.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "height",
+          "type": "text",
+          "label": "Height of the bars",
+          "default": "10"
+        },
+        {
+          "name": "highest",
+          "type": "number",
+          "label": "Highest bar",
+          "default": 22,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "full",
+          "type": "number",
+          "label": "Value of the highest",
+          "default": 0,
+          "options": {
+            "min": 0
+          }
+        },
+        {
+          "name": "side",
+          "type": "choice",
+          "label": "Side of the bars",
+          "default": "right",
+          "options": {
+            "choices": [
+              "left",
+              "center",
+              "right"
+            ]
+          }
+        },
+        {
+          "name": "stand",
+          "type": "choice",
+          "label": "Orientation",
+          "default": "perpendicular",
+          "options": {
+            "choices": [
+              "perpendicular",
+              "upright"
+            ]
+          }
+        },
+        {
+          "name": "color",
+          "type": "text",
+          "label": "Color of the bars",
+          "default": "#d55e00"
+        },
+        {
+          "name": "kinds",
+          "type": "text-list",
+          "label": "Kinds in the color column",
+          "default": []
+        },
+        {
+          "name": "colors",
+          "type": "text-list",
+          "label": "Colors of the kinds",
+          "default": []
+        },
+        {
+          "name": "bristles",
+          "type": "text",
+          "label": "Length of the bristles",
+          "default": ""
+        },
+        {
+          "name": "bristles_side",
+          "type": "choice",
+          "label": "Side of the bristles",
+          "default": "left",
+          "options": {
+            "choices": [
+              "left",
+              "center",
+              "right"
+            ]
+          }
+        },
+        {
+          "name": "bristles_color",
+          "type": "text",
+          "label": "Color of the bristles",
+          "default": "#0072b2"
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "Dashes that are longer, or waves that are denser, where a column is higher. Good for how sure a number is. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:wave-square",
+      "id": "street-patterns",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Patterns",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 6,
+      "source": "sources/street-patterns.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "pattern",
+          "type": "choice",
+          "label": "Pattern",
+          "default": "dash",
+          "options": {
+            "choices": [
+              "dash",
+              "squiggle"
+            ]
+          }
+        },
+        {
+          "name": "column",
+          "type": "text",
+          "label": "Column to show",
+          "default": "length"
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "label": "Width of the line",
+          "default": 1.5,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "color",
+          "type": "text",
+          "label": "Color of the line",
+          "default": "#882255"
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "Each block as a band of cells, one cell for each column you pick. A cell is darker the closer its value is to the greatest of its column. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:table-cells",
+      "id": "street-grid",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Grid",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 7,
+      "source": "sources/street-grid.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "cells",
+          "type": "text-list",
+          "label": "Columns, one for each cell",
+          "default": []
+        },
+        {
+          "name": "rows",
+          "type": "number",
+          "label": "Rows of cells",
+          "default": 1,
+          "options": {
+            "min": 1,
+            "step": 1
+          }
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "label": "Height of the band",
+          "default": 10,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "A small chart on each block: a line for each series, such as the months of five years. It reads from west to east or from north to south, and 2020_* is one series, called 2020, of every column whose name starts with 2020_. Inputs, from the top circle: the pieces of street, as Cut Streets or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:chart-line",
+      "id": "street-charts",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Street Charts",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 8,
+      "source": "sources/street-charts.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "draw",
+          "type": "choice",
+          "label": "Draw as",
+          "default": "lines",
+          "options": {
+            "choices": [
+              "lines",
+              "dots"
+            ]
+          }
+        },
+        {
+          "name": "lines",
+          "type": "text-list",
+          "label": "Lines, such as 2020_*",
+          "default": []
+        },
+        {
+          "name": "colors",
+          "type": "text-list",
+          "label": "Colors of the lines",
+          "default": []
+        },
+        {
+          "name": "side",
+          "type": "choice",
+          "label": "Side of the street",
+          "default": "center",
+          "options": {
+            "choices": [
+              "left",
+              "center",
+              "right"
+            ]
+          }
+        },
+        {
+          "name": "length",
+          "type": "number",
+          "label": "Length of a chart",
+          "default": 55,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "label": "Height of a chart",
+          "default": 18,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "description": "A ring at each corner, with a part for each column. Or a circle, as wide as one. A part is wider and reaches farther where its column is higher. Inputs, from the top circle: the corners, as Street Corners or Add Nearby gives them; and a city, which can stay out: the layers of an Autark node that loads OpenStreetMap, found by their kind whatever the city is called, which then lie under the marks, its buildings flat or in 3D. With no city, the map shows tiles. A size is the name of a column or a number of meters, and an empty one is none. A color is #rrggbb or the name of a column. Its other widgets name the columns by which a click lights up the same streets in linked views, tilt the map, and draw the city's buildings in 3D (buildings) or flat (polygons). Output: its inputs, as they came.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:circle-notch",
+      "id": "corner-rings",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        },
+        {
+          "cardinality": "[0,1]",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "label": "Corner Rings",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 9,
+      "source": "sources/corner-rings.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      },
+      "widgets": [
+        {
+          "name": "parts",
+          "type": "text-list",
+          "label": "Columns, one for each part",
+          "default": []
+        },
+        {
+          "name": "colors",
+          "type": "text-list",
+          "label": "Colors of the parts",
+          "default": []
+        },
+        {
+          "name": "inner",
+          "type": "number",
+          "label": "Inner radius",
+          "default": 8,
+          "options": {
+            "min": 0,
+            "units": "m"
+          }
+        },
+        {
+          "name": "outer",
+          "type": "number",
+          "label": "Outer radius",
+          "default": 20,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "scale",
+          "type": "choice",
+          "label": "Outer radius is the most of",
+          "default": "all",
+          "options": {
+            "choices": [
+              "all",
+              "each"
+            ]
+          }
+        },
+        {
+          "name": "circle",
+          "type": "text",
+          "label": "Width of the circle",
+          "default": "10"
+        },
+        {
+          "name": "circle_color",
+          "type": "text",
+          "label": "Color of the circle",
+          "default": "#882255"
+        },
+        {
+          "name": "widest",
+          "type": "number",
+          "label": "Widest circle",
+          "default": 16,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "link_by",
+          "type": "text-list",
+          "label": "Columns that link other views",
+          "default": []
+        },
+        {
+          "name": "tilt",
+          "type": "slider",
+          "label": "Tilt of the map",
+          "default": 0,
+          "options": {
+            "min": 0,
+            "max": 75,
+            "step": 5,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "buildings_as",
+          "type": "choice",
+          "label": "Draw the city's buildings as",
+          "default": "buildings",
+          "options": {
+            "choices": [
+              "buildings",
+              "polygons"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

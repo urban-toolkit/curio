@@ -1,0 +1,10 @@
+{
+  "data": [
+    {
+      "type": "corners",
+      "dataRef": "[!! input_0 !!]",
+      "outputTableName": "corners",
+      "mean": [!! mean !!]
+    }
+  ]
+}

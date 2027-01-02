@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "type": "nearby",
+      "dataRef": "[!! input_0 !!]",
+      "joinDataRef": "[!! input_1 !!]",
+      "[!! take !!]": [!! amount !!],
+      "around": "[!! around !!]",
+      "sum": [!! sum !!],
+      "mean": [!! mean !!],
+      "min": [!! min !!],
+      "max": [!! max !!]
+    }
+  ]
+}

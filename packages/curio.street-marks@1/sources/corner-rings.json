@@ -1,0 +1,34 @@
+{
+  "map": {
+    "basemap": {"source": "osmLight"},
+    "camera": {"pitch": [!! tilt !!]},
+    "layerRefs": [
+      {"dataRef": "[!! input_1:*surface !!]"},
+      {"dataRef": "[!! input_1:*parks !!]"},
+      {"dataRef": "[!! input_1:*water !!]"},
+      {"dataRef": "[!! input_1:*roads !!]"},
+      {"dataRef": "[!! input_1:*buildings !!]", "layerType": "[!! buildings_as !!]"},
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Circles: width [!! circle !!], color [!! circle_color !!]",
+        "color": "[!! circle_color !!]",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "width": {"column": "[!! circle !!]", "range": [0, [!! widest !!]]}
+        }
+      },
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Rings: a part for each column",
+        "getFnv": "column",
+        "colorMapCategoryColors": [!! colors !!],
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "chart": {"type": "ring", "columns": [!! parts !!], "inner": [!! inner !!], "outer": [!! outer !!], "scale": "[!! scale !!]"}
+        }
+      }
+    ]
+  }
+}

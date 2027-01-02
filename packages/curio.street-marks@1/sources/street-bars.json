@@ -1,0 +1,40 @@
+{
+  "map": {
+    "basemap": {"source": "osmLight"},
+    "camera": {"pitch": [!! tilt !!]},
+    "layerRefs": [
+      {"dataRef": "[!! input_1:*surface !!]"},
+      {"dataRef": "[!! input_1:*parks !!]"},
+      {"dataRef": "[!! input_1:*water !!]"},
+      {"dataRef": "[!! input_1:*roads !!]"},
+      {"dataRef": "[!! input_1:*buildings !!]", "layerType": "[!! buildings_as !!]"},
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Bristles: length [!! bristles !!], color [!! bristles_color !!]",
+        "color": "[!! bristles_color !!]",
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "orientation": "[!! stand !!]",
+          "alignment": "[!! bristles_side !!]",
+          "height": {"column": "[!! bristles !!]", "domain": [0, [!! full !!]], "range": [0, [!! highest !!]]}
+        }
+      },
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Bars: height [!! height !!], color [!! color !!]",
+        "color": "[!! color !!]",
+        "colorMapDomain": [!! kinds !!],
+        "colorMapCategoryColors": [!! colors !!],
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "method": "rect",
+          "orientation": "[!! stand !!]",
+          "alignment": "[!! side !!]",
+          "height": {"column": "[!! height !!]", "domain": [0, [!! full !!]], "range": [0, [!! highest !!]]}
+        }
+      }
+    ]
+  }
+}

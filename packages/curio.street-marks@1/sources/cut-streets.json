@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "type": "streets",
+      "dataRef": "[!! input_0 !!]",
+      "outputTableName": "pieces",
+      "at": "[!! at !!]",
+      "density": "[!! density !!]",
+      "middle": [!! middle !!]
+    }
+  ]
+}

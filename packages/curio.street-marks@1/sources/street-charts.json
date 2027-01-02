@@ -1,0 +1,25 @@
+{
+  "map": {
+    "basemap": {"source": "osmLight"},
+    "camera": {"pitch": [!! tilt !!]},
+    "layerRefs": [
+      {"dataRef": "[!! input_1:*surface !!]"},
+      {"dataRef": "[!! input_1:*parks !!]"},
+      {"dataRef": "[!! input_1:*water !!]"},
+      {"dataRef": "[!! input_1:*roads !!]"},
+      {"dataRef": "[!! input_1:*buildings !!]", "layerType": "[!! buildings_as !!]"},
+      {
+        "dataRef": "[!! input_0 !!]",
+        "title": "Charts: [!! draw !!]",
+        "getFnv": "series",
+        "colorMapCategoryColors": [!! colors !!],
+        "isPick": true,
+        "selectFields": [!! link_by !!],
+        "mark": {
+          "alignment": "[!! side !!]",
+          "chart": {"type": "[!! draw !!]", "series": [!! lines !!], "length": [!! length !!], "height": [!! height !!]}
+        }
+      }
+    ]
+  }
+}
