@@ -111,14 +111,15 @@ def write(path, *, time, hour, west, south, cell, rows, columns, levels=12, true
             variable[0] = values
 
 
-def write_run(folder, run, levels=12):
-    """Every file that the model leaves for *run*, which is its run.json: one for each domain and hour of output."""
+def write_run(folder, run, outputs=None):
+    """The files that the model leaves for *run*, which is its run.json: one for each output and domain. *outputs* are the
+    numbers of those to write, from 0 on, or None for all."""
     start = datetime.strptime(run["start"], "%Y-%m-%dT%H:%MZ")
-    for number, (e_we, e_sn) in enumerate(run["domains"], start=1):
-        for hour in range(0, run["hours"] + 1, run["everyHours"]):
-            time = start + timedelta(hours=hour)
+    for hour in [run["everyHours"] * number for number in (range(run["hours"] // run["everyHours"] + 1) if outputs is None else outputs)]:
+        time = start + timedelta(hours=hour)
+        for number, (e_we, e_sn) in enumerate(run["domains"], start=1):
             write(Path(folder) / f"{run['run']}_d{number:02d}_{time:%Y-%m-%d_%H:%M:%S}.nc", time=time, hour=hour, west=-45.0 + number,
-                  south=-24.0 + number / 2, cell=18000 / 3 ** (number - 1), rows=e_sn - 1, columns=e_we - 1, levels=levels)
+                  south=-24.0 + number / 2, cell=18000 / 3 ** (number - 1), rows=e_sn - 1, columns=e_we - 1)
 
 
 if __name__ == "__main__":
