@@ -19,7 +19,7 @@ from .domains import FINEST, boxes_of, layer_of, placed, problems_of_boxes, prob
 from .levels import LAID_BY, problems_of_levels
 from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, NO_SNOW, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
 
-__all__ = ["set_up"]
+__all__: list[str] = []
 
 #: The script of a run, which is a text here: its name is no module's.
 SCRIPT = Path(__file__).with_name("run-wrf.py")

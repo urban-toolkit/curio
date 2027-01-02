@@ -19,10 +19,13 @@ from wrf_settings.ensemble import Run, named, read, row_of
 
 from .hours import by_variable
 
-__all__ = ["runs_of"]
+__all__: list[str] = []
 
-#: The states that a count of runs has another word for.
-COUNTED = {"waits its turn": "waiting", "unknown": "not there"}
+#: The states of a run that is on the server, in the order that they are counted in, with the words for one run and for several.
+COUNTED = {
+    "done": ("is done", "are done"), "running": ("is running", "are running"), "waits its turn": ("waits its turn", "wait their turn"),
+    "on hold": ("is on hold", "are on hold"), "failed": ("failed", "failed"), "stopped": ("was stopped", "were stopped"),
+}
 #: The variables that do not go under a value.
 LOWEST = {"rain": 0, "humidity_850": 0, "humidity_700": 0}
 
@@ -52,15 +55,14 @@ def runs_of(folder, *, domain="finest", inner_box=False, output_file):
     ensemble = read(document)
     number = _number(domain, len(ensemble.domains))
     told = {one["name"]: one for one in answer["runs"]}
-    on_it = [name for name, one in told.items() if one["state"] == "running"]
+    said = [(run, told.get(run.name, {"state": "unknown"})) for run in ensemble.runs]
 
     rows, rasters = [], []
-    for run in ensemble.runs:
-        one = told.get(run.name, {"state": "unknown"})
+    for run, one in said:
         hours = _hours(folder, one, number)
-        rows.append(_row(run, one, on_it))
+        rows.append(_row(run, one))
         rasters.append(by_variable(hours, run.name, ensemble.clock, ensemble.domains[-1].outline if inner_box else None, output_file) if hours else {})
-    print(_printed(ensemble.runs, told, answer.get("server")))
+    print(_printed(said, answer.get("server")))
     units = {name: raster.units[0] for held in rasters for name, raster in held.items()}
     variables = pd.DataFrame([{"variable": name, "unit": unit, "lowest": LOWEST.get(name)} for name, unit in units.items()])
     return {"runs": pd.DataFrame(rows), "fields": [
@@ -88,10 +90,10 @@ def _hours(folder: Path, one: dict, number: int) -> dict[datetime, Path]:
     return dict(sorted(found.items()))
 
 
-def _row(run: Run, one: dict, on_it: list[str]) -> dict:
+def _row(run: Run, one: dict) -> dict:
     """A run's row: how far it is, by what the server says of it, *one*, and then its own settings."""
     row = {"run": run.name, "from": run.parent, "state": one["state"], "hours": f"{one.get('done') or 0} of {one.get('hours') or run.hours}",
-           "says": one.get("says") or _words(one, on_it)}
+           "says": one.get("says") or _words(one)}
     return {**row, **{word: value for word, value in row_of(run).items() if word not in row}}
 
 
@@ -100,36 +102,42 @@ def _about(row: dict) -> dict:
     return {**row, "says": row["says"] and row["says"].splitlines()[0]}
 
 
-def _words(one: dict, on_it: list[str]) -> str | None:
-    """What there is to say of a run that the server says nothing of, while the runs *on_it* are running."""
-    state, left = one["state"], one.get("left_s")
-    if state == "unknown":
+def _words(one: dict) -> str | None:
+    """What there is to say of a run of which the server says nothing itself."""
+    if one["state"] == "unknown":
         return "the server does not have it"
-    if state == "on hold":
+    if one["state"] == "on hold":
         return "waits for its start"
-    if state == "waits its turn" and on_it:
-        return f"starts after {on_it[0]}"
-    if state == "running" and left is not None:
-        return f"about {_long(left)} left"
-    return f"now at {one['step']}" if state == "running" and one.get("step") else None
+    if one["state"] != "running":
+        return None
+    if one.get("left_s") is None:
+        return f"now at {one['step']}" if one.get("step") else None
+    minutes = round(one["left_s"] / 60)
+    if one["left_s"] < 60:
+        return "less than a minute left"
+    return f"about {minutes} {'minute' if minutes == 1 else 'minutes'} left" if minutes < 90 else f"about {round(minutes / 60)} hours left"
 
 
-def _long(seconds: float) -> str:
-    minutes = round(seconds / 60)
-    if minutes < 2:
-        return "a minute"
-    return f"{minutes} minutes" if minutes < 120 else f"{round(minutes / 60)} hours"
-
-
-def _printed(runs: list[Run], told: dict[str, dict], server: str | None) -> str:
-    """The runs that are new on the server, and how many of the others are how far."""
-    new = [run for run in runs if told.get(run.name, {}).get("new")]
-    states = Counter(told.get(run.name, {}).get("state", "unknown") for run in runs if run not in new)
-    said = []
+def _printed(said: list[tuple[Run, dict]], server: str | None) -> str:
+    """Which runs are new on the server, how far those are that were there, of which none begins again, and how many it does not have."""
+    new, others = [run for run, one in said if one.get("new")], [one for _run, one in said if not one.get("new")]
+    states, lines = Counter(one["state"] for one in others), []
+    counts = [(states[state], words) for state, words in COUNTED.items() if states[state]]
     if new:
-        where = f" on {server}, and on hold there" if server else ", and on hold"
-        said.append(f"{'1 run is' if len(new) == 1 else f'{len(new)} runs are'} new{where}: {named(new)}.")
-    if states:
-        counts = ", ".join(f"{count} {COUNTED.get(state, state)}" for state, count in states.items())
-        said.append(f"{'The others' if new else f'On {server}' if server else 'The runs'}: {counts}.")
-    return "\n".join(said)
+        lines.append(f"{_many(len(new), 'run is', 'runs are')} new{f' on {server}, and on hold there' if server else ', and on hold'}: {named(new)}.")
+        if [number for number, _words in counts] == [1]:
+            lines.append(f"The other one was not restarted: it {counts[0][1][0]}.")
+        elif counts:
+            lines.append(f"The others were not restarted: {', '.join(_many(number, *words) for number, words in counts)}.")
+    elif counts:
+        (number, (one, several)), *more = counts
+        counted = [_many(number, f"run {one}", f"runs {several}"), *(_many(number, *words) for number, words in more)]
+        lines.append(f"Nothing was restarted{f' on {server}' if server else ''}: {', '.join(counted)}.")
+    if states["unknown"]:
+        why = {one.get("says") for one in others if one["state"] == "unknown"}
+        lines.append(" ".join([f"{_many(states['unknown'], 'run is', 'runs are')} not on {server or 'the server'}.", *(why if len(why) == 1 and None not in why else [])]))
+    return "\n".join(lines)
+
+
+def _many(number: int, one: str, several: str) -> str:
+    return f"{number} {one if number == 1 else several}"

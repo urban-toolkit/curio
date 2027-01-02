@@ -4,10 +4,17 @@ Runs of the weather model [WRF](https://github.com/wrf-model/WRF), set up in
 Curio. One document holds a whole ensemble: what all its runs share, and a line
 for each run with only what it changes.
 
-It has one node, **WRF Settings**, `curio.weather-simulations/wrf-settings`. It
-gives every run in full, the model's domains on a map, and the files that WRF
-reads. It starts nothing: a person takes the files to a cluster and releases each
-run there.
+It has two nodes:
+
+- **WRF Settings**, `curio.weather-simulations/wrf-settings`, gives every run in
+  full, the model's domains on a map, and the files that WRF reads. It starts
+  nothing.
+- **WRF Runs**, `curio.weather-simulations/wrf-runs`, goes below it when a
+  [server](#the-runs-on-a-server) runs the model. It sends the runs there, and
+  brings back how far each one is and its finished hours, for maps and charts.
+
+Without a server, a person [takes the files to a cluster](#taking-the-runs-to-a-cluster)
+and releases each run there.
 
 Paper: Carolina Veiga Ferreira de Souza, Suzanna Maria Bonnet, Daniel de Oliveira, Marcio Cataldi, Fabio Miranda, Marcos Lage. [ProWis: A Visual Approach for Building, Managing, and Analyzing Weather Simulation Ensembles at Runtime](https://doi.org/10.1109/TVCG.2023.3326514). IEEE Transactions on Visualization and Computer Graphics 30(1), 738-747, 2024.
 
@@ -46,6 +53,7 @@ MRF and changes the cumulus scheme too. A run follows the one it comes from: whe
 
 | Word | What it says | In a line too |
 |---|---|---|
+| `server` | The name of a [server](#the-runs-on-a-server) that runs the model, such as `wrf.example.org`. In a new node the widget **Server** holds it. Empty or left out, there is none | No |
 | `period` | `start`, with its clock's distance from GMT, such as `2030-01-31T00:00Z`, and `hours` or `end`. A run begins at 00, 03, 06 ... GMT and lasts a multiple of 3 hours, as the boundary data comes every 3 hours | Yes. A later `start` keeps the end when the dates give one, and the length when they give `hours` |
 | `domains` | `boxes`, one to three, each inside the one before and three times finer: west, south, east, north, in degrees. `cellSize`, the cell of the first, in m. `levels`, 45 without it, and 44 or more | `levels` alone. The runs of a document share their boxes, so that they can be compared cell by cell |
 | `boundaryData` | `GFS` or `ECMWF`, the global forecast that a run begins from and that holds it at the edges of the first box | Yes |
@@ -99,7 +107,8 @@ hours. Before WRF is compiled, add the second of these lines below the first, in
 ```
 
 The [scheme's own repository](https://github.com/NCAR/MYNN-EDMF) has that line. The
-node names the runs that it concerns.
+node names the runs that it concerns, unless the document names a server, which
+brings its own WRF.
 
 ### The other settings
 
@@ -167,7 +176,7 @@ return {"event": event, "boxes": boxes}
   degrees wide at most. In degrees, one that crosses the line of 180 goes on past it,
   as from 174 to 186, or is cut there in two.
 
-## What it returns
+## What WRF Settings returns
 
 Three things, each under its name:
 
@@ -186,6 +195,11 @@ Three things, each under its name:
 
 The next node reads the table as `[!! input_0:runs !!]` and the layer as
 `[!! input_0:domains !!]`. The texts are for code alone: `input_0["files"]`.
+
+When the document names a server, it returns two more, which WRF Runs takes:
+**`server`**, that name, and **`ensemble`**, the document without it and with the
+dates and the boxes of other nodes written in. As the document of another WRF
+Settings node, it gives the same runs.
 
 ## What it refuses
 
@@ -209,6 +223,66 @@ These settings stay as they are: `frames_per_outfile`, `adjust_output_times`,
 `history_begin` and `history_end`, by which each hour of output is one file named
 after its run and the hour, `interval_seconds`, and `num_metgrid_levels`, which the
 script reads from the data.
+
+## The runs on a server
+
+Name the server in WRF Settings, connect WRF Runs below it, and run both. WRF Runs
+sends each run that the server does not have, and says in seconds how far every
+run is. A new run waits on hold until somebody starts it on the server. Running the
+node again restarts nothing: it brings the hours that were finished since, also of a
+run that goes on. Change a line of the document, and that run and those that come
+from it are new.
+
+| Widget | What it is |
+|---|---|
+| Domain | The domain of the model to hand on: `finest`, or its number, which is 1 for the first box |
+| Only the area of the innermost box | Cuts that domain to the innermost one, where the model puts it |
+
+It returns two things, each under its name:
+
+- **`runs`**, a table with a row for each run: `run`, `from`, `state`, `hours`, such
+  as `31 of 48`, `says`, and then the run's own settings. A Simple View shows it.
+- **`fields`**, a list with a dict for each run, as the nodes of
+  [Ensembles](../curio.ensembles@1/README.md) read them: `about`, the run's row, with
+  the first line of `says` alone, `variables`, a table with the `unit` and the
+  `lowest` value of each variable, and a raster under each variable's name. A band
+  is one finished hour, with the `run` and its `time` in its tags, on the clock of
+  the document's dates. A run with no finished hour has no raster.
+
+| `state` | What it means |
+|---|---|
+| `on hold` | It waits until somebody starts it on the server |
+| `waits its turn` | It was started, and goes after the run that is running |
+| `running` | `says` tells about how long it still takes |
+| `done` | It is whole |
+| `failed`, `stopped` | It ended before its last hour. The hours it finished stay, and `says` has the last lines of a model that failed |
+| `unknown` | The server does not have it. `says` tells why, where there is a reason |
+
+| Variable | What it is |
+|---|---|
+| `rain` | The rain of the hour that ends then, in mm |
+| `temperature` | 2 m above the ground, in degC |
+| `temperature_850`, `temperature_700`, `temperature_500` | At that pressure, in hPa, in degC |
+| `humidity_850`, `humidity_700` | The relative humidity there, in % |
+| `wind_east_850`, `wind_north_850`, `wind_east_300`, `wind_north_300` | The wind toward the east and toward the north there, in m/s |
+| `upward_wind_500` | The upward wind there, in m/s |
+
+A level that lies below the ground has no value. Values are kept in steps of 0.01,
+and the upward wind in steps of 0.001.
+
+An **Ensemble Map** or an **Ensemble Over Time** below it takes the runs as
+`runs=input_0["fields"]`, in the first line of its call, and works on every variable
+of them. A Python Computation node between the two hands on one alone, such as the
+rain: `return [{part: run.get(part) for part in ("about", "variables", "rain")} for run in input_0["fields"]]`.
+
+**The server** is a machine that runs WRF and answers Curio. Curio's administrator
+names the servers that a Curio may use ([Deployment](../../docs/DEPLOYMENT.md)), and
+another name stops WRF Runs. Curio sends the document and the user name of who asks,
+and no code: the server writes the files of each run itself, with the code of WRF
+Settings, and fetches the forecast. It knows a run by its settings, so lines,
+dataflows and accounts with the same settings share one run, which is computed once.
+It keeps the finished hours. The owner and the editors of a saved dataflow send runs.
+Anybody else, such as a dashboard's visitor, sees what the server has of them.
 
 ## Taking the runs to a cluster
 
@@ -254,6 +328,9 @@ other run's is deleted.
 - **Boundary data.** It prepares GFS alone, from the files a person brought,
   under NOAA's names: `gfs.t00z.pgrb2.0p25.f000` and one for every 3 hours after
   it. It stops for `ECMWF`.
+- **The place** is three folders above the run. When a queue names it in the variable
+  `WRF_PLACE`, the script stops unless the run's folder, with every link followed,
+  lies two folders deep in its `runs`.
 - **Where things are.** `site.json` says it, and each of its lines can be left
   out:
 
@@ -280,15 +357,18 @@ It needs Python 3.6 or later on the cluster, and nothing beside it.
 
 ## Functions
 
-The node's document is the argument of one function:
+Each node is a call of one function. That of WRF Settings takes its document, and
+that of WRF Runs the folder that Curio's `curio_load_runs(input_0)` gives, with the
+server's answer in it:
 
 | Function | Module | What it does |
 |---|---|---|
 | `set_up(document)` | `wrf_settings` | Gives every run of an ensemble in full, its domains, and the files that WRF reads |
+| `runs_of(folder, *, domain="finest", inner_box=False, output_file)` | `wrf_runs` | Says how far each run of an ensemble is on its server, and gives its finished hours as rasters |
 
-A Python Computation node cannot call it: use a WRF Settings node.
+A Python Computation node cannot call them: use the two nodes.
 
 ## Setup
 
 Add the package from the Node Catalog. Curio installs its Python libraries with it:
-`geopandas`, `pandas` and `shapely`.
+`geopandas`, `numpy`, `pandas`, `rasterio` and `shapely`.

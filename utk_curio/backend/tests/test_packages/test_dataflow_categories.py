@@ -68,7 +68,9 @@ SHIPPED = {
     ("curio.weather@1", "utci-compute"): {"tags": ["Pandas"], "dataTypes": ["Rasters"]},
     ("curio.weather@1", "utci-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries"]},
     # WRF Settings: a table of the runs and a layer of the domains, which its document, no code, does not show.
+    # WRF Runs: a table of the runs and their hours as rasters, made in its package's module.
     ("curio.weather-simulations@1", "wrf-settings"): {"dataTypes": ["Tables", "Geometries"]},
+    ("curio.weather-simulations@1", "wrf-runs"): {"dataTypes": ["Tables", "Rasters"]},
     # The segmentation models: what their type gave from the category table
     # until the table named no model type. SAM 3 and Tile2Net run torch in
     # their package's module, which no import in node code shows; Tile2Net
