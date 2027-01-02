@@ -109,15 +109,15 @@ RAINED = json.dumps({"root": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "wsm6": [0.0, 
 def _dataflow() -> dict:
     """The dataflow, with new nodes of both packages. WRF Settings holds :data:`DOCUMENT`, and Ensemble Over Time
     takes the runs as the package's README has it."""
-    def node(node_id: str, x: int, y: int, node_type: str, content: str = "", title: str = "", widgets=()) -> dict:
-        return {"id": node_id, "type": node_type, "x": x, "y": y, "content": content, "title": title, "goal": "",
-                "in": "DEFAULT", "out": "DEFAULT", "metadata": {"keywords": [], "widgets": list(widgets)}}
+    def node(node_id: str, x: int, y: int, node_type: str, content: str = "", widgets=(), **more) -> dict:
+        return {"id": node_id, "type": node_type, "x": x, "y": y, "content": content, "goal": "", "in": "DEFAULT",
+                "out": "DEFAULT", "metadata": {"keywords": [], "widgets": list(widgets)}, **more}
 
     def of_a_package(node_id: str, x: int, y: int, package: Path, change=lambda content: content) -> dict:
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
         [new] = [template for template in manifest["templates"] if template["id"] == node_id]
         content = change((package / new["source"]).read_text(encoding="utf-8"))
-        return node(node_id, x, y, f"{manifest['id']}/{node_id}", content, widgets=new["widgets"])
+        return node(node_id, x, y, f"{manifest['id']}/{node_id}", content, new["widgets"])
 
     def takes_the_fields(code: str) -> str:
         assert code.count("runs=input_0,") == 1, code
@@ -126,10 +126,10 @@ def _dataflow() -> dict:
     nodes = [
         of_a_package(SETTINGS, 0, 0, WEATHER, lambda _new: json.dumps(DOCUMENT, indent=2)),
         of_a_package(RUNS, 620, 0, WEATHER),
-        node(STATE, 620, 430, "curio.builtin/vis-simple", title="State of the runs"),
-        of_a_package(OVER_TIME, 1240, 0, ENSEMBLES, takes_the_fields),
-        node(RAIN, 1860, 0, "curio.builtin/python-computation", OF_THE_RAIN, "Rain of each run"),
-        node(CHART, 1240, 430, "curio.builtin/vis-vega", json.dumps(LINES, indent=2), "Rain over the area"),
+        node(STATE, 620, 430, "curio.builtin/vis-simple", title="State of the runs", width=600),
+        of_a_package(OVER_TIME, 1320, 0, ENSEMBLES, takes_the_fields),
+        node(RAIN, 1940, 0, "curio.builtin/python-computation", OF_THE_RAIN, title="Rain of each run"),
+        node(CHART, 1320, 430, "curio.builtin/vis-vega", json.dumps(LINES, indent=2), title="Rain over the area"),
     ]
     feeds = ((SETTINGS, RUNS), (RUNS, STATE), (RUNS, OVER_TIME), (OVER_TIME, RAIN), (RAIN, CHART))
     return {"dataflow": {
@@ -267,6 +267,7 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     # 2. Once more, and nothing is sent. Only the node that found no hour tries again.
     assert _run_all(page, token, project_id) == {OVER_TIME}
     _says(page, RUNS, "Done")
+    _prints(page, RUNS, "Reused the result of")
     assert server()["runs"] == told["runs"] and _senders(server()) == [ana]
 
     # 3. Hours later.
