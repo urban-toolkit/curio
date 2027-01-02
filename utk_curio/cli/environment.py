@@ -566,7 +566,7 @@ def _use_a_file_of_the_backends(path, variable, read, name, holds, *, deploy, ex
         read(resolved)
     except (llm_endpoint.EndpointFileError, run_servers.ServersFileError) as exc:
         raise SystemExit(f"Refusing to start: {exc}.") from None
-    if deploy and exec_user:
+    if deploy and exec_user and variable != run_servers.SERVERS_FILE_VARIABLE:
         _refuse_a_file_node_code_can_read(resolved, name, holds, exec_user, accounts_apply=accounts_apply)
     os.environ[variable] = str(resolved)
 

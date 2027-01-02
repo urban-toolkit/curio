@@ -712,7 +712,7 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
             continue
         # The codes of the choices of a picked one name the same paths.
         code = (copy.calls.get(ref.node_id) or copy.picks[ref.node_id][0]).code
-        unseen = named_paths.in_code(code) or server_runs.FUNCTION in code
+        unseen = named_paths.in_code(code)
         found[ref.node_id] = LAST if unseen else BY_KEY, folders, {
             "node_id": ref.node_id, "step_key": "", "made_from": None, "session_id": to,
             "output": json.dumps({"path": ref.filename, "dataType": ref.data_type or ""}),

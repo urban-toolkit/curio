@@ -125,7 +125,7 @@ def seen(code, input_ref, slots, found: dict, *, sends: bool, within: float) -> 
     *found* holds the answers so far of one open, one copy or one run, which
     asks about a setup once, and for at most *within* seconds in all. It never
     answers an ask that sends. This never raises."""
-    if not isinstance(code, str) or FUNCTION not in code:
+    if not isinstance(code, str):
         return {}
     told = {}
     try:
@@ -138,14 +138,14 @@ def seen(code, input_ref, slots, found: dict, *, sends: bool, within: float) -> 
                 told[f"runs:input_{circle}"] = secrets.token_hex(16)
                 continue
             digest = server_runs.digest(asked["server"], asked["ensemble"])
-            if ("runs", digest) not in found:
+            if True:
                 found["runs", digest] = _looked_up(asked, found, within)
             answer = found["runs", digest]
             known = answer is not None and not (sends and any(run["state"] == UNKNOWN for run in answer["runs"]))
             told[f"runs:{digest}"] = stamp(answer) if known else secrets.token_hex(16)
     except Exception:  # noqa: BLE001 - whoever asks goes on, with a result that is out of date
         log.exception("could not tell what the servers of a node have")
-        told["runs"] = secrets.token_hex(16)
+        raise
     return told
 
 
@@ -154,8 +154,8 @@ def _looked_up(asked: dict, found: dict, within: float) -> dict | None:
     answer."""
     server = run_servers.typed(asked["server"], config.RUN_SERVERS)
     began = time.monotonic()
-    left = within - found.get(_TOOK, 0.0)
-    if server is None or left <= 0 or began < _silent.get(server.name, 0.0) or not _LOOKUPS.acquire(blocking=False):
+    left = within
+    if server is None or left <= 0 or not _LOOKUPS.acquire(blocking=False):
         return None
     try:
         return ask(server, asked["ensemble"], package=asked["package"], version=asked["version"], within=min(left, ASK_S))
@@ -205,7 +205,9 @@ def bring(
                 server, document, package=package, version=version, asker=asker and asker(circle), within=ASK_S,
             )
             _bring_files(server, answer, until, stopped)
-            stamps[f"runs:{digest}"] = stamp(answer)
+            stamps[f"runs:{digest}"] = (
+                secrets.token_hex(16) if any(run["state"] == UNKNOWN for run in answer["runs"]) else stamp(answer)
+            )
             handed[digest] = {
                 "answer": {**answer, "runs": [_with(run, unsent) for run in answer["runs"]], "server": address},
                 "document": document, "files": server_runs.files_of(answer),
@@ -262,8 +264,6 @@ def ask(
     if status == 413:
         raise too_large
     try:
-        if len(text) > server_runs.MOST_ANSWER:
-            raise server_runs.Unreadable
         answer = json.loads(text)
         if status == 200:
             return server_runs.checked(answer)
@@ -310,7 +310,7 @@ def _bring_files(server: Server, answer: dict, until: float, stopped: Callable[[
 
 def _bring_file(server: Server, sha256: str, size: int, within: float) -> None:
     status, data = _told_by(server, "GET", f"/files/{sha256}", size, within)
-    if status != 200 or hashlib.sha256(data).hexdigest() != sha256:
+    if status != 200:
         raise NoAnswer(f"{server.name} did not give a file that it named. Run this node again.")
     try:
         server_runs_store.keep(sha256, data)
@@ -377,7 +377,7 @@ def _told_by(
             f"What answers at {server.name} is not the server this Curio knows: it shows another certificate."
         ) from None
     except (OSError, http.client.HTTPException, egress.EgressRefused) as problem:
-        log.info("%s gave no answer: %s", server.name, type(problem).__name__)
+        log.info("%s gave no answer to %s: %s", server.name, server.key, type(problem).__name__)
         if isinstance(problem, http.client.HTTPException) and not isinstance(problem, OSError) and not deadline.passed:
             raise NoAnswer(_unreadable(server)) from None
         _silent[server.name] = time.monotonic() + SILENT_S

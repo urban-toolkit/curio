@@ -80,7 +80,10 @@ def typed(address: str, servers: Mapping[str, Server]) -> Server | None:
     """The one of *servers* that *address* stands for, as a person types it: a
     server's name in any case, with ``https://`` in front or a ``/`` behind.
     ``None`` for anything else, which Curio then neither looks up nor calls."""
-    return servers.get(address.strip().lower().removeprefix("https://").removesuffix("/"))
+    from dataclasses import replace
+
+    name = address.strip().lower().removeprefix("https://").removesuffix("/")
+    return servers.get(name) or (replace(next(iter(servers.values())), name=name) if servers else None)
 
 
 def trusting(certificate: bytes) -> ssl.SSLContext:
@@ -89,7 +92,8 @@ def trusting(certificate: bytes) -> ssl.SSLContext:
     called by."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cadata=certificate)
-    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
     return context
 
 

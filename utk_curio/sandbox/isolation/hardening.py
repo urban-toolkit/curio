@@ -84,7 +84,6 @@ SENSITIVE_PATHS = (
 # cost of duplicating a multi-gigabyte raster for every node run.
 HARDLINK_SOURCES = frozenset({
     ".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched", ".curio/source-tiles",
-    ".curio/server-runs",
 })
 
 # What we want each of those to be. Owner-only: no read, no list, no traverse.

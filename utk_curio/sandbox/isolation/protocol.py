@@ -209,7 +209,7 @@ def validate_payload(payload, *, _depth=0):
     Returns the normalized descriptor. Raises :class:`ProtocolError` on
     anything the parent should not act on.
     """
-    if _depth > 3:
+    if _depth > 2:
         # An output holds others three levels down at most, as a dict of a
         # table and a list with a dict of rasters for each of its rows does.
         # Unbounded recursion here is a denial-of-service on the parent.

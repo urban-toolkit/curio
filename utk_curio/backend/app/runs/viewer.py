@@ -870,10 +870,6 @@ def _run_events(
                 # for a download or for a server. A visitor is told who sends a
                 # server its runs, where people sign in; an agent's try is not.
                 node_run = node_exec.with_its_tiles(owner, session_id, node_run)
-                node_run = node_exec.with_its_runs(
-                    owner, session_id, node_run,
-                    unsent=node_exec.SIGN_IN if trial is None and not config.CURIO_NO_AUTH else None,
-                )
             its_runs = node_run.its_runs.stamps if node_run.its_runs is not None else {}
             with _SLOTS:
                 # What the output is kept by, told again now that its turn came:
