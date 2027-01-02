@@ -306,7 +306,7 @@ REASONS = {
         "makes a folder; no text",
     ('execution/server_runs_store.py', 'note', 'owner_only_file.ensure_private_dir(_note_of(name).parent)'):
         "makes a folder; no text",
-    ('execution/server_runs_store.py', 'note', 'owner_only_file.write_json(_note_of(name), asked)'):
+    ('execution/server_runs_store.py', 'note', 'owner_only_file.write_json(_note_of(name), asked, compact=True)'):
         "the setup a run read from a stored output, kept to ask its server again and told to nobody else",
     ('execution/node_exec.py', 'resolve_secrets', 'default_store().resolve(user_key, names, touch=touch)'):
         "a Play's keys, sent to the sandbox, whose answer comes back through _execute, a choke",

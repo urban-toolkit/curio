@@ -73,6 +73,10 @@ _silent: dict[str, float] = {}
 _TOOK = ("runs", "took")
 
 
+class _OutOfTime(Exception):
+    """A lookup has no time left for what nobody has looked up yet."""
+
+
 class NoAnswer(Exception):
     """A server gave no answer to go on with. Its words are the node's output."""
 
@@ -124,48 +128,70 @@ def seen(code, input_ref, slots, found: dict, *, sends: bool, within: float) -> 
     result has, stands for what is not known, and, for a run that *sends*, for an
     answer with a run the server does not have: that run is there to send it.
 
-    *found* holds the answers so far of one open, one copy or one run, which
-    asks about a setup once, and for at most *within* seconds in all. It never
-    answers an ask that sends. This never raises."""
+    *found* holds what one open, one copy or one run has looked up so far: the
+    calls of a text, the setup of an input and the answer about a setup, each
+    once. Together they take at most *within* seconds, the reading of code and
+    of notes too, since anybody can write a long one: past them, only what is
+    found already tells anything. It never answers an ask that sends. This
+    never raises."""
     if not isinstance(code, str) or FUNCTION not in code:
         return {}
-    told = {}
+    told, ends = {}, time.monotonic() + within - found.get(_TOOK, 0.0)
+
+    def once(key: tuple, look: Callable[[], object]):
+        if key not in found:
+            if time.monotonic() >= ends:
+                raise _OutOfTime
+            found[key] = look()
+        return found[key]
+
+    def setup_of(name: str | None) -> str | None:
+        """The digest of the setup noted of the output *name*, whose answer is
+        then found too; None for an output without a note."""
+        asked = server_runs_store.noted(name)
+        if asked is None:
+            return None
+        digest = server_runs.digest(asked["server"], asked["ensemble"])
+        once(("runs", digest), lambda: _looked_up(asked, ends - time.monotonic()))
+        return digest
+
     try:
         from utk_curio.backend.app.execution.node_exec import parse_input_ref
 
         ref = parse_input_ref(input_ref)
-        for circle in circles_in(code):
-            asked = server_runs_store.noted(run_tiles.stored_on(circle, ref["path"], ref["dataType"], slots))
-            if asked is None:
+        for circle in once(("calls", code), lambda: circles_in(code)):
+            name = run_tiles.stored_on(circle, ref["path"], ref["dataType"], slots)
+            digest = once(("asked", name), lambda name=name: setup_of(name))
+            if digest is None:
                 told[f"runs:input_{circle}"] = secrets.token_hex(16)
                 continue
-            digest = server_runs.digest(asked["server"], asked["ensemble"])
-            if ("runs", digest) not in found:
-                found["runs", digest] = _looked_up(asked, found, within)
             answer = found["runs", digest]
             known = answer is not None and not (sends and any(run["state"] == UNKNOWN for run in answer["runs"]))
             told[f"runs:{digest}"] = stamp(answer) if known else secrets.token_hex(16)
+    except _OutOfTime:
+        told["runs"] = secrets.token_hex(16)
     except Exception:  # noqa: BLE001 - whoever asks goes on, with a result that is out of date
         log.exception("could not tell what the servers of a node have")
         told["runs"] = secrets.token_hex(16)
+    found[_TOOK] = within - (ends - time.monotonic())
     return told
 
 
-def _looked_up(asked: dict, found: dict, within: float) -> dict | None:
+def _looked_up(asked: dict, left: float) -> dict | None:
     """What the server has of the setup a run *asked* about, or None for no
-    answer."""
+    answer in the *left* seconds."""
     server = run_servers.typed(asked["server"], config.RUN_SERVERS)
-    began = time.monotonic()
-    left = within - found.get(_TOOK, 0.0)
-    if server is None or left <= 0 or began < _silent.get(server.name, 0.0) or not _LOOKUPS.acquire(blocking=False):
+    if (
+        server is None or left <= 0 or time.monotonic() < _silent.get(server.name, 0.0)
+        or not _LOOKUPS.acquire(blocking=False)
+    ):
         return None
     try:
-        return ask(server, asked["ensemble"], package=asked["package"], version=asked["version"], within=min(left, ASK_S))
+        return ask(server, asked["ensemble"], package=asked["package"], version=asked["version"], within=left)
     except NoAnswer:
         return None
     finally:
         _LOOKUPS.release()
-        found[_TOOK] = found.get(_TOOK, 0.0) + time.monotonic() - began
 
 
 def bring(

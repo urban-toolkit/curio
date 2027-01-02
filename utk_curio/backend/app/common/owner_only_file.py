@@ -39,13 +39,19 @@ def locked(directory: Path, filename: str, *, namespace: str, key: str):
     return exclusive_lock(directory / f".{filename}.lock", namespace=namespace, key=key)
 
 
-def write_json(path: Path, doc: dict) -> None:
+def write_json(path: Path, doc: dict, *, compact: bool = False) -> None:
     """Write *doc* to *path* at mode 0600: a temp file in the same directory,
-    fsynced, then renamed over the target. Nothing is left behind on failure."""
+    fsynced, then renamed over the target. Nothing is left behind on failure.
+    Indented for who reads it, or, *compact*, in as few bytes as JSON takes, for
+    a document that somebody else made: indented, one that nests deep has many
+    times its size."""
     fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(doc, handle, indent=2, sort_keys=True)
+            if compact:
+                handle.write(json.dumps(doc, sort_keys=True, separators=(",", ":")))
+            else:
+                json.dump(doc, handle, indent=2, sort_keys=True)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, 0o600)

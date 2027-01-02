@@ -60,7 +60,7 @@ def note(name: str, asked: dict) -> None:
     if is_output_name(name) and noted(name) != asked:
         owner_only_file.ensure_private_dir(server_runs.root())
         owner_only_file.ensure_private_dir(_note_of(name).parent)
-        owner_only_file.write_json(_note_of(name), asked)
+        owner_only_file.write_json(_note_of(name), asked, compact=True)
 
 
 def noted(name: str | None) -> dict | None:

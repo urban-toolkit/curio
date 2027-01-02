@@ -717,6 +717,58 @@ def test_a_hundred_lookups_of_a_server_that_says_nothing_take_two_seconds(server
     assert _seen(within=run_servers.OPEN_S) == _seen(), "a server that answers again was not asked"
 
 
+def _nested(deep: int) -> dict:
+    """A document of few bytes that nests *deep* levels."""
+    document: dict = {}
+    for _ in range(deep):
+        document = {"a": document, "b": [1, 2, 3]}
+    return {**DOCUMENT, "nested": document}
+
+
+def test_a_note_has_no_more_bytes_than_the_setup_it_is_of():
+    """Somebody's node can nest a setup as it likes, and every lookup reads it."""
+    document = _nested(800)
+    _noted(document)
+
+    written = server_runs.root() / "asked" / f"{OUTPUT}.json"
+    assert written.stat().st_size < len(json.dumps(document)) + 200
+    assert store.noted(OUTPUT)["ensemble"] == document
+
+
+def test_the_time_of_an_open_covers_the_notes_that_its_lookups_read(server, monkeypatch):
+    """Each of its nodes has a note of its own, which takes a while, and a server
+    this Curio does not ask."""
+    outputs = [f"17000000000{n:02d}_0123abcd" for n in range(40)]
+    for output in outputs:
+        _noted(output=output, server="other.example.test")
+    noted, read, found = store.noted, [], {}
+
+    def slowly(name):
+        read.append(name)
+        time.sleep(0.2)
+        return noted(name)
+
+    monkeypatch.setattr(store, "noted", slowly)
+    values = [_seen(found, output=output, within=1.0) for output in outputs]
+
+    assert all(len(value) == 1 for value in values) and len({next(iter(value.values())) for value in values}) == 40
+    assert 1 <= len(read) <= 6, f"{len(read)} notes were read in a second of 0.2 seconds each"
+
+
+def test_a_node_on_an_input_that_was_looked_up_needs_no_more_time(server):
+    """What is found already tells of it, whatever the other nodes of the open took."""
+    _started(server, hours=1)
+    brought, found = _bring(), {}
+    assert _seen(found, within=2.0) == brought.stamps
+    _noted(output="1700000000001_0123abcd", server="other.example.test")
+
+    found[run_servers._TOOK] = 2.0
+
+    assert _seen(found, within=2.0) == brought.stamps and len(server.asked) == 2
+    other = _seen(found, output="1700000000001_0123abcd", within=2.0)
+    assert list(other) == ["runs"], "a note was read after the time of the open"
+
+
 def test_an_open_that_ran_out_of_time_says_nothing_of_the_server(server):
     """Its last lookup had no time for any answer. The next one asks."""
     _noted()
