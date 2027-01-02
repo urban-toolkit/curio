@@ -1644,25 +1644,28 @@ def _said_no_to(text: str, start: int, end: int) -> bool:
       "No real data exists yet, so use synthetic data" asks;
     - after it, of it: "synthetic data is not acceptable".
 
-    One that can be read both ways is a no: rows made up for a person who
-    asked for real ones are worse than a question."""
-    before = _SENTENCE_END_RE.split(text[:start])[-1]
+    Nor does a question of what is there ask: "Is this data synthetic?". One
+    that can be read both ways is a no: rows made up for a person who asked for
+    real ones are worse than a question."""
+    before, ask = _SENTENCE_END_RE.split(text[:start])[-1], _words_said(text[start:end])
     near = _words_said(before.split(",")[-1])[-_NO_REACH:]
-    if any(map(_says_no, near)) or any(pair in _NO_PAIRS for pair in zip(near, near[1:])):
+    if any(map(_says_no, near + ask)) or any(pair in _NO_PAIRS for pair in zip(near, near[1:])):
         return True
     *earlier, clause = map(_words_said, re.split(r",|\band\b", before))
     rest, *later = map(_words_said, _SENTENCE_END_RE.split(text[end:])[0].split(","))
-    first, after = _words_said(text[start:end])[:1], sum(later, rest)
     noes = [at for at, word in enumerate(clause) if _says_no(word)]
-    if _STARTS_OVER.intersection(clause[noes[-1]:] if noes else clause + first):
+    if _STARTS_OVER.intersection(clause[noes[-1]:] if noes else clause + ask[:1]):
         return False
+    after, asks = sum(later, rest), _ASKING.intersection(clause)
     listed = bool({"or", "nor"}.intersection(clause + after))
-    if noes or any(map(_says_no, sum(earlier, []))) and (
-            listed or not (_ASKING.intersection(clause) or _SAYS_OF_IT.intersection(rest))):
+    if noes or any(map(_says_no, sum(earlier, []))) and (listed or not (asks or _SAYS_OF_IT.intersection(rest))):
         return True
-    said = after if listed else rest
+    if asks or ask[0] in _ASKING:
+        return False
+    ends = _SENTENCE_END_RE.search(text, end)
+    said = after if listed or any(part and part[0] in _SAYS_OF_IT for part in later) else rest
     at = next((at for at, word in enumerate(said) if _says_no(word)), None)
-    return at is not None and not _ASKING.intersection(clause + first) and not _OF_ANOTHER.intersection(said[:at]) and (
+    return bool(ends) and ends.group() == "?" or at is not None and not _OF_ANOTHER.intersection(said[:at]) and (
         said[at].endswith("n't") or bool(_SAYS_OF_IT.intersection(said[:at + 1])))
 
 

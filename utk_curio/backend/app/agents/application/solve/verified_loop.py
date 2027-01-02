@@ -77,7 +77,8 @@ log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
-#: What :attr:`VerifiedRounds._arriving` is until a document is checked.
+#: What :attr:`VerifiedRounds._arriving` is until its builder is told of it, or
+#: a document is checked.
 _NOT_ASKED = object()
 #: The verdict, and the ``stoppedBy``, of rounds a Stop ended before their
 #: next round (``VerifiedRounds.stopped``): nothing is written, and the node
@@ -137,8 +138,8 @@ class VerifiedRounds:
     grounded: source_grounding.GroundingVerdict | None = None
     found_no_file: bool = False
 
-    #: The tables that reach an Autark node, once its document was first
-    #: checked (:meth:`_tables_arriving`).
+    #: The tables that reach an Autark node, once they were first asked for
+    #: (:meth:`_tables_arriving`).
     _arriving: object = _NOT_ASKED
 
     def __init__(

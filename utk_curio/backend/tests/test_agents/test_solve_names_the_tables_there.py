@@ -179,12 +179,12 @@ PLAN = {"goal": "compare three coordinate systems", "nodes": [
 
 
 def _with_the_shipped_inputs() -> list[dict]:
-    """The templates of these tests, where an Autark node takes what the one
-    Curio ships does, a dict among it."""
+    """The templates of these tests, where a map and a step take what those
+    Curio ships do, a dict among it."""
     manifest = json.loads((shipped.path("packages") / "curio.builtin@1" / "manifest.json").read_text(encoding="utf-8"))
-    autark = next(template for template in manifest["templates"] if template["id"] == "autk-grammar")
-    return [{**template, "inputPorts": autark["inputPorts"]} if template["id"] == autark["id"] else template
-            for template in TEMPLATES]
+    takes = {template["id"]: template["inputPorts"] for template in manifest["templates"]
+             if template["id"] in ("autk-grammar", "python-computation")}
+    return [{**template, "inputPorts": takes.get(template["id"], template["inputPorts"])} for template in TEMPLATES]
 
 
 def _build(client, user_and_token, monkeypatch, *documents: str, plan: dict = PLAN) -> _Flow:

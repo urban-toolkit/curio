@@ -457,6 +457,24 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass"
 
+    def test_a_column_its_dataset_fills_from_its_fourth_row_on_is_not_its_own(self, app, tmp_curio, tmp_path):
+        """The dataset's rows are read as far as the loader's result is: three
+        of them excused a column the code blanked."""
+        from utk_curio.backend.app.agents.domain import upstream_schema
+
+        data = tmp_path / "notes.csv"
+        data.write_text("name,notes,count\nLoop,,1\nPilsen,,2\nHyde Park,,3\nBridgeport,open late,4\n", encoding="utf-8")
+        loader = ('import pandas as pd\nshops = pd.read_csv(curio_data_path("imported.xnotes"))\n'
+                  'shops["notes"] = None\nreturn shops')
+        output = upstream_schema.summarize({"dataType": "dataframe", "data": {
+            "name": ["Loop", "Pilsen", "Hyde Park", "Bridgeport"], "notes": [None] * 4, "count": [1, 2, 3, 4]}})
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xnotes", path=data, fmt="csv", output=output,
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of notes is NULL" in first["detail"], first["detail"]
+
     def test_a_column_its_dataset_holds_empty_is_its_own_whatever_its_name(
         self, app, tmp_curio, tmp_path, monkeypatch,
     ):

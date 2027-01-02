@@ -843,7 +843,8 @@ def _run_on_the_server(client, token, project_id) -> None:
 
 def test_a_gpu_step_whose_document_has_a_layer_chip_shows_what_its_page_made(client, user_and_token, sandbox):
     """On a circle that holds one table its page reads the chip as that table,
-    ``input_0``. The open read it as the layer, and showed nothing of the step."""
+    ``input_0``. The open read it as the layer, and called what the page made
+    out of date."""
     user, token = user_and_token
 
     def document(table) -> dict:
