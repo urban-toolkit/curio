@@ -89,6 +89,7 @@ KEYWORDS = {
     "maxLength": ({"maxLength": 2}, "abc", "x: 'abc' is longer than 2 characters"),
     "pattern": ({"pattern": "^[a-z]+$", "description": "lower-case letters"}, "A",
                 "x: 'A' is not written as it has to be: lower-case letters"),
+    "pattern-and-a-line-break-at-the-end": ({"pattern": "^[a-z]+$"}, "plot\n", "x: 'plot\n' is not written as it has to be: ^[a-z]+$"),
     "pattern-that-says-nothing": ({"pattern": "^[a-z]+$"}, "A", "x: 'A' is not written as it has to be: ^[a-z]+$"),
     "minItems": ({"minItems": 2}, [1], "x: it holds 1, and takes at least 2"),
     "maxItems": ({"maxItems": 1}, [1, 2], "x: it holds 2, and takes at most 1"),

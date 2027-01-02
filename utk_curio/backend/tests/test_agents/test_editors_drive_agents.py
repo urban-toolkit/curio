@@ -479,7 +479,9 @@ def test_an_editors_agent_lists_the_models_and_packages_his_runs_can_use(app, cl
         "ai.test.hers-in-the-dataflow@1", "ai.test.his@1",
     }
     # The packages Curio ships are in his catalog, as in everyone's.
-    assert listed(people.bob, "packages.catalog", "packages", "dirName", "curio.weather") == {"curio.weather@1"}
+    assert listed(people.bob, "packages.catalog", "packages", "dirName", "curio.weather") == {
+        "curio.weather@1", "curio.weather-simulations@1",
+    }
     # Alice's own chat lists her store.
     assert listed(people.alice, "models.search", "models", "id", "imported.") == {
         "imported.xa1b2c3d4e5f6", "imported.xb2c3d4e5f6a7",

@@ -112,6 +112,8 @@ def _validator(rules):
                 return ()
             if keyword == "oneOf" and _holds_more(value):
                 return draft.VALIDATORS["anyOf"](validator, wanted, value, schema)
+            if keyword == "pattern" and isinstance(value, str) and value.endswith("\n"):
+                value += "\n"  # Python's ``$`` also stands before the line break that ends a text, and a rule's does not.
             if keyword == "properties" and isinstance(value, dict):
                 # A name whose rules are false has no place here, which the draft says of the whole object.
                 out = [name for name, fits in wanted.items() if fits is False and name in value]

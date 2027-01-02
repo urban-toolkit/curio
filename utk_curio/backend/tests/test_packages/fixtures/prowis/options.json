@@ -1,0 +1,26 @@
+{
+"options": [
+{"menu": "mp_physics", "name": "Kessler", "line": null},
+{"menu": "mp_physics", "name": "WSM3", "line": "mp_physics                          = 3,     3,     3,"},
+{"menu": "mp_physics", "name": "Eta (Ferrier)", "line": "mp_physics                          = 5,     5,     5,"},
+{"menu": "mp_physics", "name": "WSM6", "line": "mp_physics                          = 6,     6,     6,"},
+{"menu": "mp_physics", "name": "Goddard", "line": "mp_physics                          = 7,     7,     7,"},
+{"menu": "mp_physics", "name": "Thompson", "line": "mp_physics                          = 8,     8,     8,"},
+{"menu": "cumulus", "name": "Kain-Fritsch", "line": null},
+{"menu": "cumulus", "name": "BMJ", "line": "cu_physics                          = 2,     2,     2,"},
+{"menu": "cumulus", "name": "Grell-Freitas", "line": "cu_physics                          = 3,     3,     3,"},
+{"menu": "cumulus", "name": "Grell-3D", "line": "cu_physics                          = 5,     5,     5,"},
+{"menu": "cumulus", "name": "Grell Devenyi", "line": "cu_physics                          = 93,     93,     93,"},
+{"menu": "pbl", "name": "MYNN3", "line": null},
+{"menu": "pbl", "name": "YSU", "line": "bl_pbl_physics                      = 1,     1,     1,"},
+{"menu": "pbl", "name": "MYJ", "line": "bl_pbl_physics                      = 2,     2,     2,"},
+{"menu": "pbl", "name": "MRF", "line": "bl_pbl_physics                      = 99,     99,     99,"},
+{"menu": "pbl", "name": "BouLac", "line": "bl_pbl_physics                      = 8,     8,     8,"},
+{"menu": "land_surface", "name": "NoahMP", "line": null},
+{"menu": "land_surface", "name": "5-layer TD", "line": "sf_surface_physics                  = 1,     1,     1,"},
+{"menu": "surface_layer", "name": "MM5", "line": null},
+{"menu": "surface_layer", "name": "MM5 Old", "line": "sf_sfclay_physics                   = 91,     91,     91,"},
+{"menu": "icbc_model", "name": "GFS", "line": null},
+{"menu": "icbc_model", "name": "ECMWF", "line": null}
+]
+}

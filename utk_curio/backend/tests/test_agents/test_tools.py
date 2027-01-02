@@ -1341,7 +1341,7 @@ class TestPackageTools:
         )
         assert status == "ok"
         rows = json.loads(text)["packages"]
-        assert [r["dirName"] for r in rows] == ["curio.weather@1"]
+        assert [r["dirName"] for r in rows] == ["curio.weather-simulations@1", "curio.weather@1"]
 
     def test_catalog_q_is_read_by_its_words_and_every_one_of_them_counts(self, tmp_curio):
         self._write_spec([])
