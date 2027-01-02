@@ -127,6 +127,32 @@ def normalized_code_sha256(code: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def made_of(graph, node_id: str, contents: dict | None = None) -> str | None:
+    """The digest of what a run of *node_id* makes its output from, as *graph*,
+    a parsed dataflow (``workflow_spec.WorkflowSpec``), holds it: its code as a
+    run sends it, its widgets, its tags and its circles written in, with the
+    same of each node above it, by the circle it feeds. *contents* gives the
+    content of a node that runs another than it holds. None when it cannot be
+    told."""
+    nodes, told = {node.id: node for node in graph.nodes}, {}
+
+    def of(at: str) -> str:
+        if at not in told:
+            told[at] = ""  # where a cycle comes back to itself
+            node = nodes[at]
+            language = "json" if node.category != "code" else "javascript" if node.engine == "javascript" else "python"
+            sent, _problems = graph.node_code_and_problems(node, language, str((contents or {}).get(at, node.content) or ""))
+            above = [[slot, of(source)] for slot, source in zip(graph.input_slots(at), graph.upstream_nodes(at))]
+            told[at] = hashlib.sha256(
+                json.dumps([node.type, textwrap.dedent(sent).strip(), above]).encode("utf-8")).hexdigest()
+        return told[at]
+
+    try:
+        return of(node_id)
+    except Exception:  # noqa: BLE001 - a dataflow that does not read says nothing of what a run is made of
+        return None
+
+
 def record_execution(
     user_key: str,
     project_id: str,
@@ -145,6 +171,7 @@ def record_execution(
     ran_by: str | None = None,
     reads: dict | None = None,
     secrets: dict | None = None,
+    made: str | None = None,
 ) -> None:
     """Persist one execution outcome. Best-effort: never raises.
 
@@ -159,7 +186,9 @@ def record_execution(
     (``run_text.reads``), left out when the caller does not know it, so no
     one but its runner reads what it printed. *secrets* are the keys the run
     was handed, which the ends of what it printed are kept without
-    (``redaction.redact_tail``).
+    (``redaction.redact_tail``). *made* is what the run made its output from
+    (:func:`made_of`), by which :func:`output_now` tells whether the dataflow
+    still makes it so.
     """
     try:
         out = output if isinstance(output, dict) else {}
@@ -224,6 +253,7 @@ def record_execution(
             # else reads what it printed (``run_text``).
             "ranBy": str(ran_by or user_key),
             **({"reads": reads} if isinstance(reads, dict) else {}),
+            **({"madeOf": made} if made else {}),
         }
         directory = projects_storage.ensure_project_dir(user_key, project_id) / "runtime"
         directory.mkdir(parents=True, exist_ok=True)
@@ -341,6 +371,21 @@ def read_record(user_key: str, project_id: str, node_id: str) -> dict | None:
     it with.
     """
     return _read_json(user_key, project_id, f"{_node_segment(node_id)}.json")
+
+
+def output_now(user_key: str, project_id: str, graph, node_id: str, *, may_read) -> dict | None:
+    """The stored output of the last run an agent's check made of *node_id*,
+    ``{"path", "dataType"}``, while *graph*, the dataflow, still makes it from
+    the same (:func:`made_of`); None for a node that no such run was the last
+    of, whose run failed, or that anything changed since. *may_read* says of
+    the run's record whether the asker reads what the run printed
+    (``run_text.RunText.may_read``), and so what it made."""
+    record = read_record(user_key, project_id, node_id)
+    if not isinstance(record, dict) or record.get("status") != STATUS_OK or not record.get("madeOf"):
+        return None
+    if record["madeOf"] != made_of(graph, node_id) or not may_read(record):
+        return None
+    return dict(record["output"])
 
 
 def read_render_record(user_key: str, project_id: str, node_id: str) -> dict | None:

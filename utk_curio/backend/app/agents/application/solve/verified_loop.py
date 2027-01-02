@@ -57,6 +57,7 @@ from utk_curio.backend.app.agents.infrastructure import providers as agents_prov
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.application.solve import budgets as agents_budgets
+from utk_curio.backend.app.agents.application.solve import fed_tables as agents_fed_tables
 from utk_curio.backend.app.agents.application.solve import rounds as agents_rounds
 from utk_curio.backend.app.agents.application.solve import session as agents_session
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
@@ -76,6 +77,8 @@ log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
+#: What :attr:`VerifiedRounds._arriving` is until a document is checked.
+_NOT_ASKED = object()
 #: The verdict, and the ``stoppedBy``, of rounds a Stop ended before their
 #: next round (``VerifiedRounds.stopped``): nothing is written, and the node
 #: is left as it was.
@@ -133,6 +136,10 @@ class VerifiedRounds:
     #: path only the dataflow grounded (``source_grounding.found_no_file``).
     grounded: source_grounding.GroundingVerdict | None = None
     found_no_file: bool = False
+
+    #: The tables that reach an Autark node, once its document was first
+    #: checked (:meth:`_tables_arriving`).
+    _arriving: object = _NOT_ASKED
 
     def __init__(
         self,
@@ -1219,17 +1226,20 @@ class VerifiedRounds:
         actually has, the same rows the generation request was handed
         (DEC-063), and the names it reads its inputs by, where the graph and
         those rows say them (``input_contract.input_names``), and, for an
-        Autark document, the tables they give it by name, where the documents
-        above say them (:meth:`_tables_arriving`). The roster's own
+        Autark document, the tables they give it, where the documents above
+        say them or the steps above ran (:meth:`_tables_arriving`), which the
+        evidence says (``tablesKnown``). The roster's own
         row only: an unknown kind is not passive."""
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
             return None
         grammar_id = workflow_spec.grammar_id_of(self.node_type, self.loop_templates)
+        arriving = self._tables_arriving() if self._holds_autark(self.node_type) else None
         # #662: checked as it runs, its references resolved the way the canvas
         # resolves them before it draws: widgets, input chips, and in a
         # Vega-Lite spec a column's name escaped where it reads a field,
         # by the grammar the document is checked in.
-        resolved, unresolved = self._resolved_document(document_validation.grammar_of(self.node_type, grammar_id))
+        resolved, unresolved = self._resolved_document(
+            document_validation.grammar_of(self.node_type, grammar_id), arriving.kinds if arriving else ())
         if unresolved:
             yield from self._record_failed_round("document-invalid", unresolved, keys=self.secrets)
             self._carry()
@@ -1243,7 +1253,7 @@ class VerifiedRounds:
             columns=upstream_schema.columns_of(upstream),
             geometry_columns=upstream_schema.geometry_columns_of(upstream),
             inputs=input_contract.input_names(self.arg_contract),
-            arriving=self._tables_arriving() if self._holds_autark(self.node_type) else None,
+            arriving=arriving,
         )
         if document["status"] == document_validation.STATUS_INVALID:
             refusal = document_validation.refusal_text(
@@ -1261,6 +1271,8 @@ class VerifiedRounds:
             if token is not None:
                 return token
             evidence["documentValidated"] = document_validation.canonical_suffix(self.node_type)
+            if arriving is not None:
+                evidence["tablesKnown"] = True
         else:
             evidence["documentUnchecked"] = kept_text.kept(
                 document.get("why"), self.secrets, 300, anew=self._quotes_inputs(),
@@ -1272,15 +1284,17 @@ class VerifiedRounds:
         return document_validation.holds_autark(
             node_type, workflow_spec.grammar_id_of(str(node_type or ""), self.loop_templates))
 
-    def _tables_arriving(self) -> set | None:
-        """The tables the node's input gives it by name, None where they are
-        not known (``autk_spec_kind.tables_arriving``)."""
-        try:
-            graph = workflow_spec.parse_workflow_dict(self.spec or {}, templates=self.loop_templates)
-            return autk_spec_kind.tables_arriving(graph, self.node_id, lambda node: self._holds_autark(node.raw_type))
-        except Exception:  # noqa: BLE001 - a dataflow that cannot be read names no table
-            log.warning("The tables above node %s were not read", self.node_id, exc_info=True)
-            return None
+    def _tables_arriving(self) -> autk_spec_kind.Arriving | None:
+        """The tables the node's input gives it, None where they are not known
+        (``fed_tables.arriving``): asked once, since nothing above the node
+        changes as its rounds go."""
+        if self._arriving is _NOT_ASKED:
+            try:
+                self._arriving = agents_fed_tables.arriving(self)
+            except Exception:  # noqa: BLE001 - what cannot be read or named says nothing of a table
+                log.warning("The tables above node %s were not read", self.node_id, exc_info=True)
+                self._arriving = None
+        return self._arriving
 
     def _below_a_browsers_work(self) -> bool:
         """Whether a node above this one hands on what only a browser makes: an
@@ -1318,10 +1332,13 @@ class VerifiedRounds:
         self.verdict_result = loaded
         return None
 
-    def _resolved_document(self, grammar: str | None = None) -> tuple[str, str | None]:
+    def _resolved_document(self, grammar: str | None = None, kinds: tuple = ()) -> tuple[str, str | None]:
         """The candidate document, written in *grammar*, with its references
         resolved against this node in the saved spec, and why one cannot be, or
-        None. A document with no references is itself."""
+        None. A document with no references is itself. *kinds*, the data type of
+        what each of the node's circles holds where that is known, in their
+        order, has a layer chip of an input of one table name that table, as
+        its page does."""
         candidate = str(self.candidate or "")
         if "[!!" not in candidate:
             return candidate, None
@@ -1335,8 +1352,9 @@ class VerifiedRounds:
         node = next((n for n in spec.nodes if n.id == self.node_id), None)
         if node is None:
             return candidate, None
+        held = {slot: {"dataType": kind} for slot, kind in zip(spec.input_slots(self.node_id), kinds) if kind}
         try:
-            return spec.node_code(node, "json", candidate, grammar), None
+            return spec.node_code(node, "json", candidate, grammar, picked=held), None
         except workflow_spec.CodeReferenceError as exc:
             return candidate, agent_text.message("solve.document-references-unresolved", exc=exc)
 

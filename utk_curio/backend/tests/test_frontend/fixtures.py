@@ -867,6 +867,9 @@ def loaded_workflow(
         cache_bucket_collections(current_server, token, declared_bucket_collections(wf_data))
         request.cls.spec = spec
         request.cls.page = workflow_page
+        # Whose the dataflow on the page is, and its id, for a call over the API.
+        request.cls.token = token
+        request.cls.project_id = stub_result["project"]["id"]
         # No node has played on this page. The class keeps what its last page
         # played (``_execute_all_playable_nodes``), and it gets another page for
         # the same workflow in a run that names a whole file between two of its

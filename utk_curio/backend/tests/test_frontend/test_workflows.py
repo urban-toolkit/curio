@@ -92,9 +92,21 @@ from .utils import (
     zoom_in_on,
 )
 from .utils import _OUTPUT_ARTIFACT_JS, frame_node, node_locator
+from .conftest import WORKFLOW_FILES
 from .runner_split import TORCH_RE
 from .test_player_linked_by_time_e2e import _KEEP_CANVAS_JS, _SAME_CANVAS_JS, _SEEK_JS
+from .test_solve_takes_shipped_maps_e2e import assert_solve_takes_them, maps_below_a_step
 from .workflow_spec import NodeSpec, CODE_EDITOR_TYPES, parse_workflow
+
+
+def _dataflow_of(path) -> dict:
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
+#: The workflows with a map or a plot whose tables only the output of a step says.
+MAPS_BELOW_A_STEP = [os.path.basename(path) for path in WORKFLOW_FILES
+                     if maps_below_a_step(_dataflow_of(os.path.join(REPO_ROOT, path)))]
 
 #: The canvas's smallest node, by its box: framed alone it is whole, and so is every other.
 _SMALLEST_NODE_JS = """() => window.__curio_reactFlow.getNodes()
@@ -2632,3 +2644,19 @@ class TestWorkflowCanvas:
         _wait_until(page, map_lit, lit_at(BLOCK_SEEK_BACK_S),
                     f"Back at {BLOCK_SEEK_BACK_S} s into block 1, the map lights the frames at")
         assert page.evaluate(_SAME_CANVAS_JS, map_canvas), "the map was drawn again for the player's range"
+
+    @pytest.mark.only_workflows(*MAPS_BELOW_A_STEP)
+    def test_solve_takes_each_map_whose_tables_a_step_made(self, loaded_workflow, current_server):
+        """Solve this node takes each map and plot as it ships, once the steps
+        above it ran here, and knows the tables of all but those below an Autark
+        node that computes, which only a browser makes. Last of the class: a
+        node Solve worked on shows its agent, which no frame before it does."""
+        self._execute_all_playable_nodes()
+        _wait_for_no_node_running(self.page)
+        save_dataflow_and_settle_header(self.page)
+        maps = maps_below_a_step(_dataflow_of(self.spec.filepath))
+
+        known = assert_solve_takes_them(current_server, self.token, self.project_id, maps)
+
+        assert known == {node_id for node_id, there in maps.items() if there}, (
+            f"of the maps and plots {maps}, Solve knew the tables of {known}")

@@ -3,7 +3,11 @@ per-node, fail-open reads, and the `/process*Code` seam write."""
 
 from __future__ import annotations
 
-from utk_curio.backend.app.execution import runtime_journal
+import copy
+
+import pytest
+
+from utk_curio.backend.app.execution import run_text, runner, runtime_journal, workflow_spec
 from utk_curio.backend.app.projects import storage as projects_storage
 
 KEY = "4242"  # storage user keys are numeric ids (or the guest sentinel)
@@ -648,6 +652,115 @@ class TestAnAbsentOutputIsAFailedRun:
         assert runtime_journal.is_absent_output(None) is True
 
 
+STEP = "curio.builtin/python-computation"
+
+
+def _of(dataflow: dict, node_id: str) -> dict:
+    return next(node for node in dataflow["nodes"] if node["id"] == node_id)
+
+
+def _another_widget(dataflow: dict) -> None:
+    [times] = _of(dataflow, "join")["metadata"]["widgets"]
+    times["value"] = 4
+
+
+def _circles_swapped(dataflow: dict) -> None:
+    first, second = dataflow["edges"]
+    first["targetHandle"], second["targetHandle"] = second["targetHandle"], first["targetHandle"]
+
+
+def _another_node_above(dataflow: dict) -> None:
+    dataflow["nodes"].append({"id": "parks", "type": STEP, "goal": "", "content": "return 3"})
+    dataflow["edges"][1]["source"] = "parks"
+
+
+class TestWhatTheDataflowStillMakes:
+    """The output an agent's check made of a node stands for the node while the
+    dataflow makes it from the same: its code as a run sends it, its widgets and
+    its circles, and as much of each node above it."""
+
+    FLOW = {"dataflow": {"nodes": [
+        {"id": "trees", "type": STEP, "goal": "", "content": "return 1"},
+        {"id": "wards", "type": STEP, "goal": "", "content": "return 2"},
+        {"id": "join", "type": STEP, "goal": "", "content": "return input_0 * [!! times !!] + input_1",
+         "metadata": {"widgets": [{"name": "times", "type": "number", "default": 2, "value": 3}]}},
+    ], "edges": [
+        {"id": "trees-join", "source": "trees", "target": "join", "targetHandle": "in"},
+        {"id": "wards-join", "source": "wards", "target": "join", "targetHandle": "in_1"},
+    ]}}
+    MADE = {"path": "art-join", "dataType": "dict"}
+
+    def _flow(self) -> dict:
+        return copy.deepcopy(self.FLOW)
+
+    def _checked(self, spec: dict, *, output: dict | None = None, **how) -> None:
+        """An agent's check of ``join``, whose run makes *output*."""
+        runner.run_through_node(
+            KEY, PID, spec, "join",
+            exec_fn=lambda _endpoint, _payload: {"stdout": [], "stderr": "", "output": output or self.MADE}, **how)
+
+    def _now(self, spec: dict, *, may_read=lambda _record: True):
+        graph = workflow_spec.parse_workflow_dict(spec)
+        return runtime_journal.output_now(KEY, PID, graph, "join", may_read=may_read)
+
+    def test_the_output_of_a_check_while_nothing_it_is_made_of_changed(self, tmp_curio):
+        spec = self._flow()
+        assert self._now(spec) is None
+        self._checked(spec)
+        assert self._now(spec) == self.MADE
+        # Where a node stands, what it is for and what is below it change nothing.
+        _of(spec["dataflow"], "join").update(x=400, y=10, goal="join them", title="Joined")
+        spec["dataflow"]["nodes"].append({"id": "chart", "type": STEP, "goal": "", "content": "return input_0"})
+        spec["dataflow"]["edges"].append({"id": "join-chart", "source": "join", "target": "chart", "targetHandle": "in"})
+        assert self._now(spec) == self.MADE
+
+    @pytest.mark.parametrize("change", [
+        lambda dataflow: _of(dataflow, "join").update(content="return input_0 + input_1"),
+        _another_widget,
+        lambda dataflow: _of(dataflow, "wards").update(content="return 20"),
+        _circles_swapped,
+        _another_node_above,
+        lambda dataflow: dataflow["edges"].pop(),
+    ], ids=["its-code", "its-widget", "the-code-above", "the-circles", "another-node-above", "one-node-less-above"])
+    def test_none_once_something_it_is_made_of_changed(self, tmp_curio, change):
+        spec = self._flow()
+        self._checked(spec)
+        change(spec["dataflow"])
+        assert self._now(spec) is None
+
+    def test_what_a_check_tried_stands_once_the_node_holds_it(self, tmp_curio):
+        spec = self._flow()
+        self._checked(spec, candidate_content="return input_0 - input_1")
+        assert self._now(spec) is None
+        _of(spec["dataflow"], "join")["content"] = "return input_0 - input_1"
+        assert self._now(spec) == self.MADE
+
+    def test_none_for_a_run_that_failed_and_for_one_that_is_no_check(self, tmp_curio):
+        spec = self._flow()
+        self._checked(spec, output={"path": "", "dataType": "str"})
+        assert self._now(spec) is None
+        self._checked(spec)
+        runtime_journal.record_execution(
+            KEY, PID, "join", code="return input_0", stdout=[], stderr="",
+            output={"path": "art-of-a-play", "dataType": "dict"},
+            started_at="2027-01-01T00:00:00Z", duration_ms=1,
+        )
+        assert self._now(spec) is None
+
+    def test_none_for_someone_who_may_not_read_what_the_run_printed(self, tmp_curio):
+        spec = self._flow()
+        self._checked(spec)
+        asked = []
+        assert self._now(spec, may_read=lambda record: asked.append(record["nodeId"])) is None
+        assert asked == ["join"]
+
+    def test_no_reader_of_a_record_is_told_what_its_output_is_made_of(self, tmp_curio):
+        self._checked(self._flow())
+        record = runtime_journal.read_record(KEY, PID, "join")
+        assert record["madeOf"]
+        assert "madeOf" not in run_text.withheld(record)
+
+
 class TestTheReadEndpoint:
     """dev/138: the node reads the SAME record the agents read, so a user and
     an agent can never see different explanations of one node."""
@@ -665,7 +778,7 @@ class TestTheReadEndpoint:
         runtime_journal.record_execution(
             key, pid, "n1", code="return df", stdout=[], stderr="",
             output={"path": "art-1", "dataType": "dataframe"},
-            started_at="2026-09-11T01:00:00Z", duration_ms=5,
+            started_at="2026-09-11T01:00:00Z", duration_ms=5, made="what it is made of",
         )
         runtime_journal.record_browser_execution(
             key, pid, "n1", status="error", message="rendered nothing:0 rows",
@@ -676,6 +789,7 @@ class TestTheReadEndpoint:
         ).get_json()
         assert body["run"]["status"] == "ok"
         assert body["run"]["output"]["dataType"] == "dataframe"
+        assert "madeOf" not in body["run"]
         assert body["render"]["status"] == "error"
         assert body["render"]["kind"] == "empty-render:no-input-rows"
 
