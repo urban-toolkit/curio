@@ -1,10 +1,7 @@
 # WRF 4.8.1, WPS 4.7.0 and a one-machine Slurm queue. The image holds programs alone: how the queue is set up and how
 # it starts come from the folder beside this file when the container starts, so changing them needs no new image.
 # Ubuntu 22.04 for its Slurm, 21.08, which runs in a container without cgroups.
-FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
-
-# How many files the compiler works on at once. Each can take 2 GB of memory.
-ARG JOBS=4
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS tools
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -12,6 +9,11 @@ RUN apt-get update \
       libopenmpi-dev openmpi-bin libnetcdf-dev libnetcdff-dev netcdf-bin libtirpc-dev \
       slurm-wlm munge \
  && rm -rf /var/lib/apt/lists/*
+
+FROM tools
+
+# How many files the compiler works on at once. Each can take 2 GB of memory.
+ARG JOBS=4
 
 # WRF looks for NetCDF in one folder with bin, include and lib.
 RUN mkdir /opt/netcdf \

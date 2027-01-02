@@ -1,5 +1,6 @@
 #!/bin/bash
-# Starts the queue: one run at a time, on 8 processors and in at most 10 GB of memory. The container has no network.
+# Starts the queue: one run at a time, on 8 processors and in at most 10 GB of memory. The queue needs an address of its
+# own, so the container has a network, but one that leads nowhere outside.
 # A run writes into runs/ alone: it sees the setup, the land data and the weather data, and cannot change them.
 # The runs of setup/runs come along, if they are new.
 # Usage: up.sh
@@ -15,8 +16,8 @@ for run in "$ROOT"/setup/runs/*/*; do
   [ -e "$new" ] || { mkdir -p "$(dirname "$new")"; cp -R "$run" "$new"; }
 done
 chmod +x "$ROOT/setup/slurm"
-docker run -d --name wrf --hostname wrf --init --restart unless-stopped \
-  --network none --add-host wrf:127.0.0.1 \
+docker network inspect wrf-inside > /dev/null 2>&1 || docker network create --internal wrf-inside > /dev/null
+docker run -d --name wrf --hostname wrf --init --restart unless-stopped --network wrf-inside \
   --cpus "$PROCESSORS" --cpu-shares 512 --memory 10g --memory-swap 10g --pids-limit 4096 \
   --shm-size 1g --ulimit stack=-1:-1 \
   -e WRF_ROOT="$ROOT" -e WRF_UID="$(id -u)" -e WRF_GID="$(id -g)" \
