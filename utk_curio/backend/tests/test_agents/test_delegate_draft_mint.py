@@ -868,6 +868,23 @@ class TestDraftCorrectionRounds:
         for call in (calls[2], calls[-1]):
             assert why in call[-1]["content"] and ".validate-" not in call[-1]["content"], call[-1]["content"]
 
+    def test_a_build_the_chats_own_agent_asked_for_says_why_it_failed_first(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """The line under the reply is the call's reason."""
+        _, token = user_and_token
+        pid = _project(client, token)
+        bad = _draft()
+        bad["manifest"]["templates"][0]["summary"] = "x" * 2000
+        request = json.dumps({"toolRequest": {"tool": "package.draft.apply", "params": bad}})
+        att_id, _calls = _setup(client, token, pid, monkeypatch, parent=NODE_BUILDER,
+                                replies=[f"```curio.v1\n{request}\n```", "It failed."])
+
+        _run(client, token, pid, att_id)
+
+        turns = client.get(f"/api/agents/projects/{pid}/attachments/{att_id}/session", headers=_auth(token)).get_json()["turns"]
+        [call] = turns[-1]["execution"]["toolCalls"]
+        assert call["reason"].startswith("packaging failed: manifest.json.templates[0].summary must be a text"), call
+
     def test_verbose_extractor_explains_each_failure_shape(self):
         from utk_curio.backend.app.agents.application.turns.delegates import _extract_draft_params_verbose
 

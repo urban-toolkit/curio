@@ -1926,6 +1926,25 @@ def _asks(reply: str, parts: list[dict]) -> bool:
     )
 
 
+def _shown_in(block: CandidatesBlock) -> list[dict]:
+    """The parts of a list of data's *block* that keeps the contract, and only
+    shows something; none of any other."""
+    held = (parse_parts(block.body) if block.payload is not None else None) or []
+    types = {part["type"] for part in held}
+    return held if "datasetCandidates" in types and types <= {*CARD_TYPES, "suggestedPrompts", reports.TYPE} else []
+
+
+def lists_as_lines(text: str) -> str:
+    """*text* with each list of data in it, in a fence or in none, its rows'
+    text, as :func:`_without_candidates_markup` leaves a fence's."""
+    listed = text
+    for block in reversed(candidates_blocks(text)):
+        if block.payload is not None:
+            listed = listed[:block.start] + _candidate_lines(block.body) + listed[block.end:]
+    listed = str(_without_candidates_markup(listed))
+    return listed if listed == text else re.sub(r"\n{3,}", "\n\n", listed).strip()
+
+
 def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[str, list[dict]]:
     """*visible* and *parts*, what :func:`_split_parts` leaves of *reply*,
     with each block of candidates left in the words made a part of it, and the
@@ -1935,14 +1954,12 @@ def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[s
     when the reply's last block has its own. Of a block that breaks the
     contract, and of every one of a reply that asks for something
     (:func:`_asks`), the words keep the rows' text."""
-    offered: list[tuple[CandidatesBlock, list[dict]]] = []
-    for block in candidates_blocks(visible) if isinstance(visible, str) else ():
-        held = parse_parts(block.body) if block.payload is not None else None
-        types = {part["type"] for part in held or ()}
-        if "datasetCandidates" in types and types <= {"datasetCandidates", "card", "suggestedPrompts", reports.TYPE}:
-            offered.append((block, held))
-    if not offered or _asks(reply, parts):
+    offered = [(block, _shown_in(block)) for block in (candidates_blocks(visible) if isinstance(visible, str) else ())]
+    offered = [(block, held) for block, held in offered if held]
+    if not offered:
         return _without_candidates_markup(visible), parts
+    if _asks(reply, parts):
+        return lists_as_lines(visible), parts
     prompted = any(part["type"] == "suggestedPrompts" for part in parts)
     words, cards, at = [], [], 0
     for block, held in offered:
@@ -1978,23 +1995,33 @@ def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]
     A datasetCandidates block counts wherever it stands, in any form
     :func:`candidates_blocks` reads (:func:`_with_its_candidates`), unless the
     reply holds a request or a plan: such a reply is that request, and a list
-    it ends with in Curio's fence comes after the request. One left in
+    it ends with is a card all the same, in Curio's fence after the request,
+    or in any form beside a native call (*calls*). One left in
     the visible text (it breaks the contract, or the reply is a request) keeps
     its rows' text and loses its markup (#269, #356). Every other visible text
     is returned byte for byte.
     """
     visible, parts = _split_parts(reply)
-    return (_without_candidates_markup(visible), parts) if calls else _with_its_candidates(reply, visible, parts)
+    if not calls:
+        return _with_its_candidates(reply, visible, parts)
+    last = next(reversed(candidates_blocks(visible)), None)
+    if last is not None and not visible[last.end:].strip() and _shown_in(last):
+        # The list the reply ends with is its card in any form it is read in.
+        cards = [part for part in _shown_in(last) if part["type"] in CARD_TYPES and part not in parts]
+        visible, parts = visible[:last.start].rstrip(), [*parts, *cards]
+    return lists_as_lines(visible), parts
 
 
-def words_beside(text: str) -> str:
+def words_beside(text: str, kept: list[dict]) -> str:
     """The words of *text*, a reply without the request or the plan the turn
-    read in it (``tool_rounds``): a list of data and follow-up prompts are no
-    words of it. One that holds another request or plan keeps that one, which
-    did not run (:func:`calls_in_curio_blocks`)."""
+    read in it (``tool_rounds``): a card and follow-up prompts are no words of
+    it. A list of data that is no card among *kept*, the reply's parts, stays
+    as its rows' text, and another request or plan, which did not run, as the
+    model wrote it (:func:`calls_in_curio_blocks`)."""
     visible, parts = extract_content(text, calls=True)
-    asks = any(part["type"] in _ASKING_TYPES for part in parts)
-    return str(_without_candidates_markup(text)) if asks else visible
+    types, held = {part["type"] for part in parts}, {part["type"] for part in kept}
+    lost = types & set(_ASKING_TYPES) or (types & set(CARD_TYPES) and not held & set(CARD_TYPES))
+    return lists_as_lines(text) if lost else visible
 
 
 def _split_parts(reply: str) -> tuple[str, list[dict]]:

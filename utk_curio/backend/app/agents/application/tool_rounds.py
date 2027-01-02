@@ -278,7 +278,7 @@ def _handle_plan_reply(
             stripped, raw = content.extract_plan_attempt(reply)
             if raw is None:
                 return "none", parts, None, None  # genuinely not a plan attempt
-            stripped = content.words_beside(stripped)
+            stripped = content.words_beside(stripped, parts)
             if isinstance(raw, str):
                 errors = (content.plan_tail_diagnosis(raw) or []) + [fence_guidance]
             else:
@@ -467,7 +467,7 @@ def _handle_tool_reply(
                 else content.parse_tool_request_verbose(raw)
             )
             if request is not None:
-                return "request", parts, content.words_beside(stripped), request
+                return "request", parts, content.words_beside(stripped, parts), request
             errors = request_errors + [fence_guidance]
         visible_override = stripped
 
@@ -481,7 +481,7 @@ def _handle_tool_reply(
     if visible_override is None:
         visible_override, _ = content.split_tail(reply)
     card = _tool_cap_card(errors, title="Delegation not made" if delegation else "Request not made")
-    return "correct", errors, content.words_beside(visible_override), card
+    return "correct", errors, content.words_beside(visible_override, parts), card
 
 
 #: The web reads: one refused for its params made no request, so it gives

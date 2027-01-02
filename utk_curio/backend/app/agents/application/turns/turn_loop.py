@@ -1203,8 +1203,8 @@ class AttachmentTurn:
             else:
                 # Invalid or non-terminal tail: fail-open (dev/39 §4.2), the
                 # withheld text is the model's, so it streams after all, but
-                # for a report in it.
-                yield ("delta", content.without_reports(withheld))
+                # for a report in it, and a list of data as its rows' lines.
+                yield ("delta", content.lists_as_lines(content.without_reports(withheld)))
         elif withheld is None and buf:
             yield ("delta", buf)  # stream ended on a partial fence prefix
         return result

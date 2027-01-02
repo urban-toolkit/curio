@@ -947,6 +947,18 @@ class TestCandidatesWhereverTheyStand:
 
         assert content.extract_content(reply, calls=True) == (f"A.\n\n{ITS_LINE}\n\nB.", [])
 
+    @pytest.mark.parametrize("form", candidate_blocks.READ)
+    def test_a_list_in_any_form_that_ends_a_reply_beside_a_native_call_is_a_card(self, form):
+        """In Curio's fence it was lost, and in none it stayed as JSON. One
+        with words after it stays lines."""
+        body = candidate_blocks.listed("A photo", "Another photo")
+        block = candidate_blocks.READ[form](body)
+
+        assert content.extract_content(f"A.\n\n{block}", calls=True) == ("A.", content.parse_parts(body))
+        visible, parts = content.extract_content(f"A.\n\n{block}\n\nB.", calls=True)
+        assert (visible.splitlines()[0], visible.splitlines()[-1], parts) == ("A.", "B.", [])
+        assert "- A photo · " in visible and "datasetCandidates" not in visible and "```" not in visible
+
     @pytest.mark.parametrize("asked", [REQUEST, DELEGATION], ids=["a-tool", "a-delegation"])
     def test_a_list_that_ends_a_reply_comes_after_the_request_before_it(self, asked):
         """It was lost, with no card and no lines."""
@@ -998,11 +1010,13 @@ class TestPromptsWithWordsAfterThem:
 
     def test_the_words_beside_a_request_hold_no_list_and_no_prompts(self):
         """What a turn keeps of a reply once it took its request out."""
-        asked = f"A.\n\n{_tail(REQUEST)}"
+        asked, listed = f"A.\n\n{_tail(REQUEST)}", f"A.\n\n{_tail(CANDIDATES)}"
 
-        assert content.words_beside(f"A.\n\n{_tail(CANDIDATES)}") == "A."
-        assert content.words_beside(f"A.\n\n{_tail(PROMPTS)}\n\nB.") == "A.\n\nB."
-        assert content.words_beside(asked) == asked  # a call that did not run
+        assert content.words_beside(listed, content.parse_parts(json.dumps(CANDIDATES))) == "A."
+        assert content.words_beside(f"A.\n\n{_tail(PROMPTS)}\n\nB.", []) == "A.\n\nB."
+        assert content.words_beside(asked, []) == asked  # a call that did not run
+        # A list that no card of the turn shows stays to read.
+        assert content.words_beside(listed, []) == content.words_beside(f"A.\n\n{json.dumps(CANDIDATES)}", []) == f"A.\n\n{ITS_LINE}"
 
 
 class TestReportBlocks:

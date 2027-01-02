@@ -79,7 +79,8 @@ def test_a_list_beside_a_call_stays_lines_to_read(
 #: The call :func:`test_a_list_that_ends_a_reply_with_a_call_is_the_turns_card` makes, as its model writes it.
 READS = json.dumps({"toolRequest": {"tool": "dataflow.read", "params": {}}})
 CALLS = {
-    "native": {"text": f"{BEFORE}\n\n{fenced(BODY)}", "toolCalls": [{"name": "dataflow.read", "arguments": {}}]},
+    **{f"native-{name}": {"text": f"{BEFORE}\n\n{block}", "toolCalls": [{"name": "dataflow.read", "arguments": {}}]}
+       for name, block in (("curio-fence", fenced(BODY)), ("json-fence", fenced(BODY, "json")), ("no-fence", BODY))},
     "a-block-before-it": f"{BEFORE}\n\n{fenced(READS)}\n\n{fenced(BODY)}",
     "a-block-in-another-fence": f"{BEFORE}\n\n{fenced(READS, 'json')}\n\n{fenced(BODY)}",
 }
@@ -104,6 +105,19 @@ def test_a_list_that_ends_a_reply_with_a_call_is_the_turns_card(
         assert (words, _offered(parts)) == (f"{BEFORE}\n\n{AFTER}", [[DATASET]])
 
 
+@pytest.mark.parametrize("block", [fenced(BODY), BODY], ids=["curio-fence", "no-fence"])
+def test_a_list_before_a_call_in_another_fence_stays_lines_to_read(
+        client, headers, user_and_token, alice_project, block):  # noqa: F811
+    """It stayed as JSON."""
+    _write_reader(user_and_token[0])
+    att = scripted._attach(client, headers, alice_project, READER)
+    testing_provider.push_replies(f"{BEFORE}\n\n{block}\n\n{fenced(READS, 'json')}", AFTER, attachment=att)
+
+    _kind, ended, _streamed = scripted._ask(client, headers, alice_project, att, "run")
+
+    assert (ended["reply"], _offered(ended["content"])) == (f"{BEFORE}\n\n{LINE}\n\n{AFTER}", [])
+
+
 def test_a_list_the_turn_goes_on_from_gives_way_to_a_later_one_that_names_its_rows(
         client, headers, user_and_token, alice_project):  # noqa: F811
     """A model often writes its list again once its call is answered. One that
@@ -115,7 +129,7 @@ def test_a_list_the_turn_goes_on_from_gives_way_to_a_later_one_that_names_its_ro
     for written, offered in ((again, [[DATASET]]), (more, [[DATASET, other["datasetId"]]]),
                              (another, [[DATASET], [other["datasetId"]]])):
         att = scripted._attach(client, headers, alice_project, READER)
-        testing_provider.push_replies(CALLS["native"], f"{AFTER}\n\n{fenced(written)}", attachment=att)
+        testing_provider.push_replies(CALLS["native-curio-fence"], f"{AFTER}\n\n{fenced(written)}", attachment=att)
 
         _kind, ended, _streamed = scripted._ask(client, headers, alice_project, att, "run")
 
