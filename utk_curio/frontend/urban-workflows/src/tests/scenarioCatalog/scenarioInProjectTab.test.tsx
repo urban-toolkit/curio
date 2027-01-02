@@ -300,6 +300,15 @@ describe("the Scenario Catalog drawer's In project tab", () => {
     expect(card("s-doubled")).toBeInTheDocument();
   });
 
+  test("the search finds a scenario by words in any order, of its name and its description", async () => {
+    await openInProject();
+    fireEvent.change(within(root()).getByPlaceholderText("Search scenarios, projects…"), {
+      target: { value: "twice doubled" },
+    });
+    await waitFor(() => expect(root().querySelector('[data-testid="scenario-card-s-charted"]')).toBeNull());
+    expect(card("s-doubled")).toBeInTheDocument();
+  });
+
   test("a dataflow with no scenario says how to make one", async () => {
     mockFlow.scenarios = [];
     renderDrawer();

@@ -1,0 +1,33 @@
+{
+  "description": "Searches, and whether each finds a row of these texts: every word of the search is in them, in any order, whole or inside a longer word, with case and accents left out, and a plural finds its singular. src/tests/contracts/textMatchCases.test.ts runs every case through the page's rule (contracts/textMatch.ts matchesWords), and backend/tests/test_discovery/test_text_match.py through the server's (app/common/text_match.py matches).",
+  "cases": [
+    {"name": "no words find every row", "query": "", "texts": ["Spatial Join"], "found": true},
+    {"name": "spaces alone are no words", "query": "  \t ", "texts": ["Spatial Join"], "found": true},
+    {"name": "no words find a row that says nothing", "query": "", "texts": [], "found": true},
+    {"name": "a word finds nothing in a row that says nothing", "query": "join", "texts": [null, ""], "found": false},
+    {"name": "the words as they stand", "query": "spatial join", "texts": ["Spatial Join"], "found": true},
+    {"name": "the words in another order", "query": "join spatial", "texts": ["Spatial Join"], "found": true},
+    {"name": "words with others between them", "query": "chicago boundary", "texts": ["Chicago neighborhood boundary"], "found": true},
+    {"name": "spaces around and between the words", "query": "  spatial \t join\n", "texts": ["Spatial Join"], "found": true},
+    {"name": "words spread over the texts", "query": "weather curio", "texts": ["Weather Analysis", null, "", "curio"], "found": true},
+    {"name": "a word no text says", "query": "spatial crime", "texts": ["Spatial Join"], "found": false},
+    {"name": "a word is not put together from two texts", "query": "ab", "texts": ["a", "b"], "found": false},
+    {"name": "a word inside a longer one", "query": "shade", "texts": ["curio.parkshade"], "found": true},
+    {"name": "words of a name with hyphens", "query": "data sources", "texts": ["data-sources"], "found": true},
+    {"name": "an id as it is written", "query": "node.explain", "texts": ["node.explain"], "found": true},
+    {"name": "capitals in the search", "query": "SPATIAL", "texts": ["spatial join"], "found": true},
+    {"name": "an accent the search leaves out", "query": "onibus", "texts": ["Pontos de ônibus"], "found": true},
+    {"name": "an accent the text leaves out", "query": "ônibus", "texts": ["ponto_onibus"], "found": true},
+    {"name": "an accent written as a mark of its own", "query": "ônibus", "texts": ["o\u0302nibus"], "found": true},
+    {"name": "a sharp s and ss", "query": "STRASSE", "texts": ["Straße"], "found": true},
+    {"name": "a plural in s", "query": "distritos", "texts": ["Distrito"], "found": true},
+    {"name": "a plural in es", "query": "buses", "texts": ["bus stop"], "found": true},
+    {"name": "a plural in ches", "query": "churches", "texts": ["church"], "found": true},
+    {"name": "a plural in ies", "query": "boundaries", "texts": ["Boundary"], "found": true},
+    {"name": "a plural in ies of a word in ie", "query": "movies", "texts": ["movie theaters"], "found": true},
+    {"name": "a singular finds its plural", "query": "neighborhood", "texts": ["98 neighborhoods"], "found": true},
+    {"name": "es comes off after a few letters alone", "query": "redes", "texts": ["red line"], "found": false},
+    {"name": "a word of three letters is no plural", "query": "bus", "texts": ["bu"], "found": false},
+    {"name": "a word of four letters has no singular in y", "query": "ties", "texts": ["city"], "found": false}
+  ]
+}
