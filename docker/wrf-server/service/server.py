@@ -25,8 +25,8 @@ import time
 from pathlib import Path
 
 from document import PACKAGE, Checks, Refused
-from store import ON_HOLD, RUNNING, WAITS, Store
-from work import DAY, FOR_NEW_RUNS, GB, QueueSilent, Work, forecast_of, forecast_problem, gmt, hours_done, one_line
+from store import FAILED, ON_HOLD, RUNNING, STOPPED, WAITS, Store
+from work import FOR_NEW_RUNS, GB, QueueSilent, Work, forecast_begins, forecast_problem, gmt, hours_done, in_gb, one_line
 
 PROTOCOL = 1
 PORT, COMMANDS = 8443, "/run/wrf/commands.sock"
@@ -93,7 +93,7 @@ class Desk:
         if request["send"]:
             new = self.store.ask(curio, request["asker"], made, self.work.free() < FOR_NEW_RUNS)
             self.work.rounds[self.work.look].set()
-            print(f"{request['asker']['name']}, {curio}: {len(made['lines'])} runs, {len(new)} new", flush=True)
+            print(f"{request['asker']['name']}, {curio}, asks for runs: {len(made['lines'])}, of which new: {len(new)}", flush=True)
         here = self.store.found(made["runs"])
         return 200, {"protocol": PROTOCOL, "version": self.version, "runs": [self._run(line, made, here, new) for line in made["lines"]]}
 
@@ -104,18 +104,18 @@ class Desk:
         run = here.get(line["id"])
         if run is None:
             return {**said, "says": self.store.why_not(line["id"])}
-        says = self._before(run, made) if run["state"] == WAITS else run["says"]
+        says = self._turn(run, made) if run["state"] == WAITS else run["says"] if run["state"] in (FAILED, STOPPED) else None
         return {**said, "state": run["state"], "step": run["step"], "done": hours_done(run), "left_s": run["left_s"], "says": says and one_line(says),
                 "files": run["small"]}
 
-    def _before(self, run, made):
-        """What a run that waits its turn waits for: a run by its name in the same document, or how many others."""
-        before = [other for other in self.store.live() if other["state"] != ON_HOLD and other["id"] != run["id"] and other["started"] < run["started"]]
+    def _turn(self, run, made):
+        """What is before a run that waits its turn: the run right before it by its name, when the same document has that one, or
+        else how many there are. Of a run that somebody else asked for, nothing more is told."""
+        before = [other for other in self.store.live() if other["state"] != ON_HOLD and other["started"] < run["started"]]
         if not before:
             return None
-        names = {line["id"]: line["name"] for line in made["lines"]}
-        last = before[-1]["id"]
-        return f"starts after {names[last]}" if last in names else f"starts after {len(before)} other {'run' if len(before) == 1 else 'runs'}"
+        name = next((line["name"] for line in made["lines"] if line["id"] == before[-1]["id"]), None)
+        return f"starts after {name}" if name else "1 run is before it" if len(before) == 1 else f"{len(before)} runs are before it"
 
     def file(self, digest):
         """A small file by its digest, when it still has it, or None."""
@@ -138,7 +138,8 @@ class Desk:
         if do == "drop" and "of" in request:
             gone = self.store.drop_of(str(request["of"]))
             self.work.rounds[self.work.look].set()
-            return {"text": f"{len(gone)} runs on hold went: {', '.join(str(run['number']) for run in gone)}" if gone else "No run on hold went."}
+            numbers = ", ".join(str(run["number"]) for run in gone)
+            return {"text": f"{'Run' if len(gone) == 1 else 'Runs'} {numbers} {'is' if len(gone) == 1 else 'are'} gone." if gone else "There was none to go."}
         run = self.store.numbered(number) if isinstance(number, int) else None
         if run is None:
             return {"refused": f"There is no run {number}."}
@@ -164,14 +165,13 @@ class Desk:
         return {"text": f"Run {run['number']} is gone."}
 
     def _show(self, run):
-        about, (forecast, folder) = run["about"], self.work.needs(run)
+        about = run["about"]
         cells = ", ".join(f"{east - 1} by {north - 1}" for east, north in about["domains"])
         lines = [("run", f"{run['name']}" + (f", from {run['comes_from']}" if run["comes_from"] else "")),
                  ("asked by", f"{run['person']}, {run['curio']}, {gmt(run['asked'])}"), ("state", self._state(run)),
                  ("hours", f"{about['hours']} from {about['start']}, a file every {about['everyHours']}"),
-                 ("forecast", f"GFS of {forecast_of(about).partition('-')[0]}:00 GMT"), ("domains", f"{cells} cells, {about['levels']} levels"),
-                 ("schemes", ", ".join(about["physics"].values())),
-                 ("on disk", f"{(forecast + folder) / GB:.0f} GB at most: {forecast / GB:.0f} for what is missing of its forecast, {folder / GB:.0f} for its folder"),
+                 ("forecast", f"GFS of {forecast_begins(about):%Y-%m-%d %H:%M} GMT"), ("domains", f"{cells} cells, {about['levels']} levels"),
+                 ("schemes", ", ".join(about["physics"].values())), ("needs", in_gb(*self.work.needs(run))),
                  ("folder", str(self.place / "runs/shared" / run["id"]))]
         return {"text": "\n".join(f" {word:<9} {one_line(text)}" for word, text in lines)}
 

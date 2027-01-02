@@ -11,6 +11,7 @@ import collections
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -89,6 +90,12 @@ def last_words(log):
     return one_line(log[said[-1]:] if said else log[-MOST_SAID:])
 
 
+def in_gb(forecast, folder):
+    """What a run needs on disk, in words."""
+    forecast, folder = math.ceil(forecast / GB), math.ceil(folder / GB)
+    return f"{forecast + folder} GB on disk, {forecast} for its forecast and {folder} for its folder"
+
+
 def gmt(moment):
     return datetime.fromtimestamp(moment, timezone.utc).strftime("%Y-%m-%d %H:%M GMT")
 
@@ -119,9 +126,13 @@ def hours_done(run):
     return max(0, min(each) - 1) * about["everyHours"]
 
 
+def forecast_begins(about):
+    return datetime.strptime(forecast_of(about).partition("-")[0], "%Y%m%d/%H")
+
+
 def forecast_problem(about, now):
     """Why the archive has no forecast for a run, or None."""
-    day = datetime.strptime(forecast_of(about).partition("-")[0], "%Y%m%d/%H")
+    day = forecast_begins(about)
     if day < FIRST_DAY:
         return f"the public archive has no GFS forecast of {day:%Y-%m-%d}. It begins on {FIRST_DAY:%Y-%m-%d}."
     newest = datetime.fromtimestamp(now, timezone.utc).replace(tzinfo=None) - timedelta(hours=WHOLE_AFTER)
@@ -136,7 +147,7 @@ class Work:
         self.place, self.store, self.archive = Path(place), store, archive
         #: One thread at a time speaks with the queue.
         self.hands = threading.Lock()
-        self.tries = collections.Counter()
+        self.tries, self.troubles = collections.Counter(), {}
         self.rounds = {step: threading.Event() for step in (self.look, self.read_hours, self.fetch, self.tidy)}
         self.queue_says = None
 
@@ -168,6 +179,19 @@ class Work:
             before = trouble
             self.rounds[step].wait(EVERY)
 
+    def _each(self, runs, do):
+        """Do something for each of *runs*. One that it fails for is left for the next round, and the others get their turn."""
+        for run in runs:
+            try:
+                do(run)
+            except QueueSilent:
+                raise
+            except (OSError, ValueError) as error:
+                trouble = f"run {run['number']}: {type(error).__name__}: {one_line(str(error), 300)}"
+                if self.troubles.get(run["id"]) != trouble:
+                    print(trouble, flush=True)
+                self.troubles[run["id"]] = trouble
+
     # --- The queue ---
 
     def door(self, line):
@@ -193,12 +217,8 @@ class Work:
         with self.hands:
             jobs = self.door("states")
             live = self.store.live()
-            for run in live:
-                job = jobs.get(run["id"])
-                if run["state"] != ON_HOLD:
-                    self._told(run, job)
-                elif job is None or job["state"] not in LIVE:
-                    self.hand_over(run)
+            self._each([run for run in live if run["state"] != ON_HOLD], lambda run: self._told(run, jobs.get(run["id"])))
+            self._each([run for run in live if run["state"] == ON_HOLD and jobs.get(run["id"], {}).get("state") not in LIVE], self.hand_over)
             for run in {run for run, job in jobs.items() if job["state"] in LIVE} - {run["id"] for run in live}:
                 self.door(f"stop {run}")
                 if not self.store.found([run]):
@@ -211,7 +231,8 @@ class Work:
         for name, text in json.loads(run["files"]).items():
             new = folder / f"{name}.new"
             new.unlink(missing_ok=True)
-            new.write_text(text, encoding="utf-8")
+            with new.open("x", encoding="utf-8") as out:  # a file of its own, and never what a link there leads to
+                out.write(text)
             new.replace(folder / name)
         self.door(f"submit {run['id']}")
 
@@ -247,7 +268,7 @@ class Work:
             news = {**ended, "state": FAILED, "says": "It took longer than the two days that a run may take."}
         else:
             news = {**ended, "state": FAILED, "says": last_words(log) or f"Its job ended with {one_line(state, 40)}, and says nothing."}
-        self.store.update(run["id"], **news)
+        self.store.update(run, **news)
 
     def _seconds_left(self, run, now):
         """About how long the model still takes, by the pace of its files of the first domain. None before the second."""
@@ -271,20 +292,24 @@ class Work:
 
     def read_hours(self):
         """Read each hour that the model has finished. A run is done once all of them are read."""
-        for run in self.store.rows("SELECT * FROM runs WHERE unread = 1 ORDER BY started"):
-            has_ended, trouble = run["whole"] or run["state"] in (FAILED, STOPPED), None
+        self._each(self.store.rows("SELECT * FROM runs WHERE unread = 1 ORDER BY started"), self._read_finished)
+
+    def _read_finished(self, run):
+        """Read what is finished of one run. When an hour of a run that has ended cannot be read three times, the run has failed."""
+        has_ended, trouble, name = run["whole"] or run["state"] in (FAILED, STOPPED), None, ""
+        try:
             for name, file, before in self.finished(run):
-                try:
-                    self.read(run, name, file, before)
-                except (OSError, subprocess.SubprocessError, ValueError) as error:
-                    trouble = f"The hour {name} could not be read: {one_line(str(error), 300)}"
-                    print(run["id"], trouble, flush=True)
-                    self.tries[run["id"], run["attempt"]] += 1
-                    break
-            if trouble and has_ended and self.tries[run["id"], run["attempt"]] >= 3:
-                self.store.update(run["id"], state=FAILED, says=trouble, unread=0, step=None)
-            elif has_ended and not trouble:
-                self.store.update(run["id"], unread=0, **({"state": DONE, "step": None} if run["whole"] else {}))
+                self.read(run, name, file, before)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            trouble = one_line(f"The hour {name} could not be read: {error}", 400)
+        if trouble is None:
+            if has_ended:
+                self.store.update(run, unread=0, **({"state": DONE, "step": None} if run["whole"] else {}))
+            return
+        self.tries[run["id"], run["attempt"]] += 1
+        if has_ended and self.tries[run["id"], run["attempt"]] >= 3:
+            self.store.update(run, unread=0, step=None, **({"state": FAILED, "says": trouble} if run["whole"] else {}))
+        raise ValueError(trouble)
 
     def read(self, run, name, file, before):
         """One output of the model as a small file, by a process of its own (hour.py)."""
@@ -353,7 +378,7 @@ class Work:
         for run in runs:
             begins = datetime.strptime(run["about"]["start"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
             if self.store.clock() - begins.timestamp() > DAY:
-                self.store.update(run["id"], state=FAILED, says=says, ended=self.store.clock(), step=None)
+                self.store.update(run, state=FAILED, says=says, ended=self.store.clock(), step=None)
                 self.rounds[self.look].set()
 
     # --- The disk ---
@@ -363,9 +388,8 @@ class Work:
         now = self.store.clock()
         for run in self.store.rows("SELECT * FROM runs WHERE state = 'on hold' AND asked < ?", (now - KEEP_ON_HOLD,)):
             self.store.drop(run["id"])
-        for run in self.store.rows("SELECT * FROM runs WHERE heavy = 1 AND unread = 0 AND state IN ('done', 'failed', 'stopped') ORDER BY ended"):
-            if run["ended"] < now - KEEP_MODEL_FILES or self.free() < CLEAR_BELOW:
-                self._clear(run)
+        ended = self.store.rows("SELECT * FROM runs WHERE heavy = 1 AND unread = 0 AND state IN ('done', 'failed', 'stopped') ORDER BY ended")
+        self._each(ended, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < CLEAR_BELOW else None)
         self._drop_forecasts(now)
         if self.free() < LEAST:
             for run in self.store.rows("SELECT * FROM runs WHERE state = 'running' AND whole = 0"):
@@ -381,7 +405,7 @@ class Work:
                     shutil.rmtree(path)
                 elif path.name not in settings and path.suffix != ".log":
                     path.unlink()
-        self.store.update(run["id"], heavy=0)
+        self.store.update(run, heavy=0)
 
     def _drop_forecasts(self, now):
         runs = self.store.rows("SELECT * FROM runs WHERE state IN ('waits its turn', 'running') OR ended > ?", (now - KEEP_FORECASTS,))
@@ -411,14 +435,13 @@ class Work:
         forecast, folder = self.needs(run)
         left = self.free() - forecast - folder
         if left < LEAST:
-            raise ValueError(f"needs {(forecast + folder) / GB:.0f} GB on disk, {forecast / GB:.0f} for its forecast and {folder / GB:.0f} for its folder. "
-                             f"That leaves {max(left, 0) / GB:.0f} GB free, and {LEAST // GB} is the least")
+            raise ValueError(f"needs {in_gb(forecast, folder)}. That leaves {max(left, 0) // GB:.0f} GB free, and {LEAST // GB} is the least")
         before = [other for other in self.store.live() if other["state"] in (WAITS, RUNNING) and not other["whole"]]
         with self.hands:
             for path in self.folder(run).glob(f"{run['id']}_d[0-9][0-9]_*.nc"):  # so that each output there is of this start
                 path.unlink()
             self.hand_over(run)
-            self.store.update(run["id"], state=WAITS, started=self.store.clock(), ended=None, says=None, step=None, left_s=None,
+            self.store.update(run, state=WAITS, started=self.store.clock(), ended=None, says=None, step=None, left_s=None,
                               attempt=run["attempt"] + 1, whole=0, unread=1, heavy=1)
         self.rounds[self.fetch].set()
         return self._when(run, before)
@@ -436,4 +459,4 @@ class Work:
     def stop(self, run, says="Its owner stopped it."):
         with self.hands:
             self.door(f"stop {run['id']}")
-        self.store.update(run["id"], state=STOPPED, says=says, ended=self.store.clock(), step=None, left_s=None)
+        self.store.update(run, state=STOPPED, says=says, ended=self.store.clock(), step=None, left_s=None)
