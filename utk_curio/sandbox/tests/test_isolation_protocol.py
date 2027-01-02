@@ -341,6 +341,26 @@ class TestListsAndDictsOfItems(unittest.TestCase):
                 with self.assertRaisesRegex(ProtocolError, "nesting is too deep"):
                     protocol.validate_payload(an_output({"kind": deeper, "items": [raster]}))
 
+    def test_the_items_of_one_output_are_counted_over_every_level(self):
+        """No list here is over its own cap, and no output too deep."""
+        def nested(in_each, more=0):
+            """8 lists of 32 lists, each of *in_each* nulls, one of *more*, and 248 nulls beside the 8."""
+            nothing = {"kind": "null", "value": None}
+            inner = [{"kind": "list", "items": [nothing] * in_each} for _ in range(8 * 32 - 1)]
+            inner.append({"kind": "list", "items": [nothing] * (in_each + more)})
+            outer = [{"kind": "list", "items": inner[at:at + 32]} for at in range(0, 8 * 32, 32)]
+            return {"kind": "list", "items": outer + [nothing] * 248}
+
+        self.assertEqual(256 + 256 + 256 * 254, 65_536)
+        self.assertEqual(protocol.validate_payload(nested(254)), nested(254))
+        for kind in ("list", "outputs"):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(ProtocolError, "output has more than 65,536 items in all"):
+                    protocol.validate_payload({**nested(254, more=1), "kind": kind})
+        by_name = {"kind": "dict", "items": {str(at): item for at, item in enumerate(nested(254, more=1)["items"])}}
+        with self.assertRaisesRegex(ProtocolError, "65,536 items in all"):
+            protocol.validate_payload(by_name)
+
 
 class TestImportReplay(unittest.TestCase):
     """Reported imports are replayed as code in a later child's prologue."""

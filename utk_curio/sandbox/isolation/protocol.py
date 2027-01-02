@@ -132,6 +132,7 @@ MAX_STDOUT_LINES = 5_000
 MAX_STDOUT_LINE_CHARS = 2_000
 MAX_STDERR_CHARS = 256 << 10
 MAX_OUTPUTS_ITEMS = 256               # tuple fan-out from one node
+MAX_OUTPUT_ITEMS_IN_ALL = 65_536      # items of one output, over every level
 MAX_INLINE_STRING_CHARS = 1 << 20
 MAX_IMPORT_STATEMENTS = 128
 MAX_IMPORT_STATEMENT_CHARS = 500
@@ -202,14 +203,32 @@ def _check_inline_value(kind, value):
     raise ProtocolError(f"kind {kind!r} has no inline representation")
 
 
-def validate_payload(payload, *, _depth=0):
+def validate_payload(payload):
     """Validate one output descriptor, recursing into ``outputs`` bundles and
-    into lists and dicts that name their items.
+    into lists and dicts that name their items, of which one output holds at
+    most :data:`MAX_OUTPUT_ITEMS_IN_ALL`, whatever level they are on.
 
     Returns the normalized descriptor. Raises :class:`ProtocolError` on
     anything the parent should not act on.
     """
-    if _depth > 3:
+    return _validate_payload(payload, 0, _Items())
+
+
+class _Items:
+    """How many items the descriptors of one output have named so far. Each
+    reader of a stored output reads all of them again."""
+
+    def __init__(self):
+        self.named = 0
+
+    def take(self, items):
+        self.named += len(items)
+        if self.named > MAX_OUTPUT_ITEMS_IN_ALL:
+            raise ProtocolError(f"output has more than {MAX_OUTPUT_ITEMS_IN_ALL:,} items in all")
+
+
+def _validate_payload(payload, depth, taken):
+    if depth > 3:
         # An output holds others three levels down at most, as a dict of a
         # table and a list with a dict of rasters for each of its rows does.
         # Unbounded recursion here is a denial-of-service on the parent.
@@ -229,13 +248,14 @@ def validate_payload(payload, *, _depth=0):
             raise ProtocolError(
                 f"outputs bundle has {len(items)} items, over the {MAX_OUTPUTS_ITEMS} cap"
             )
+        taken.take(items)
         return {
             "kind": "outputs",
-            "items": [validate_payload(item, _depth=_depth + 1) for item in items],
+            "items": [_validate_payload(item, depth + 1, taken) for item in items],
         }
 
     if kind in CONTAINER_KINDS and "items" in payload:
-        return {"kind": kind, "items": _validate_items(kind, payload, _depth)}
+        return {"kind": kind, "items": _validate_items(kind, payload, depth, taken)}
 
     if kind in FILE_BACKED_KINDS:
         name = payload.get("file")
@@ -253,7 +273,7 @@ def validate_payload(payload, *, _depth=0):
     return {"kind": kind, "value": _check_inline_value(kind, payload.get("value"))}
 
 
-def _validate_items(kind, payload, depth):
+def _validate_items(kind, payload, depth, taken):
     """The items of a list or dict that names its items rather than a file:
     a list of descriptors for a list, descriptors under text keys for a dict,
     at most :data:`MAX_OUTPUTS_ITEMS`, never beside a file."""
@@ -264,11 +284,12 @@ def _validate_items(kind, payload, depth):
         raise ProtocolError(f"kind {kind!r} must carry its items as a {'list' if kind == 'list' else 'object'}")
     if len(items) > MAX_OUTPUTS_ITEMS:
         raise ProtocolError(f"{kind} has {len(items)} items, over the {MAX_OUTPUTS_ITEMS} cap")
+    taken.take(items)
     if kind == "list":
-        return [validate_payload(item, _depth=depth + 1) for item in items]
+        return [_validate_payload(item, depth + 1, taken) for item in items]
     if not all(isinstance(key, str) for key in items):
         raise ProtocolError("a dict's items must be keyed by strings")
-    return {key: validate_payload(item, _depth=depth + 1) for key, item in items.items()}
+    return {key: _validate_payload(item, depth + 1, taken) for key, item in items.items()}
 
 
 def _validate_stdout(raw):
