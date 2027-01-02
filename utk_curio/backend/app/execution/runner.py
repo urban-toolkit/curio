@@ -667,7 +667,8 @@ def run_through_node(
         # The seed is written in Python: a JavaScript node's code goes as it is.
         seeded = seed_node_code(resolved, seed) if is_py else resolved
         payload = {
-            "code": textwrap.indent(seeded, "    "),
+            # An import the sandbox makes dynamic starts its line.
+            "code": textwrap.indent(seeded, "    ") if is_py else seeded,
             "file_path": file_path,
             "nodeType": node.raw_type,
             "dataType": data_type,
