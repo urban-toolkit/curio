@@ -1,8 +1,8 @@
 {
   "package": "@urban-toolkit/autk-grammar",
-  "version": "5.7.6-curio.1",
+  "version": "5.7.7",
   "source": "vendored tarball",
-  "tarball": "utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.6-curio.1.tgz",
+  "tarball": "utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.7-candidate-997935d.tgz",
   "id": "https://autarkjs.org/schema/autk-grammar/v1.json",
-  "sha256": "7b9e87ac7f9c773609902a574cb1d8f75f5fc66f3e748830582aa7d696f26f29"
+  "sha256": "2726ea9b947dac36b22740858031a8112ed40126f93392cf4760812fa3a2f663"
 }

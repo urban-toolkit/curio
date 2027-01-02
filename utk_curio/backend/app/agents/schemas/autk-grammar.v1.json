@@ -1754,11 +1754,11 @@
       "description": "A column of numbers, and what its values become: what lies between the two values of `domain` runs over `range`.",
       "properties": {
         "column": {
-          "$ref": "#/definitions/ColumnName",
-          "description": "The column. Its numbers can be texts, as all are on OpenStreetMap."
+          "description": "The column. Its numbers can be texts, as all are on OpenStreetMap. An empty one is none, and so is its scale. In a size of a mark it can be a number of meters, as the size itself can: the `domain` and the `range` then say nothing.",
+          "type": "string"
         },
         "domain": {
-          "description": "Two values of the column. Defaults to 0 and the greatest value of the rows. A value past them goes on past `range`.",
+          "description": "Two values of the column. Defaults to 0 and the greatest value of the rows, also when the two are equal, such as `[0, 0]`. A value past them goes on past `range`.",
           "items": [
             {
               "title": "low",
@@ -1882,7 +1882,14 @@
         "mean": {
           "description": "Columns of the pieces to give each corner the mean of, over the pieces that meet there and have a value.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
           "type": "array"
         },
@@ -2037,11 +2044,11 @@
       "description": "A column that sets how long the dashes of a line are, in equal classes of its values, the lowest first.",
       "properties": {
         "column": {
-          "$ref": "#/definitions/ColumnName",
-          "description": "The column whose values are put in classes."
+          "description": "The column whose values are put in classes. With an empty one there is no line.",
+          "type": "string"
         },
         "domain": {
-          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows.",
+          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows, also when the two are equal.",
           "items": [
             {
               "title": "low",
@@ -5249,15 +5256,25 @@
           "type": "string"
         },
         "color": {
-          "$ref": "#/definitions/HexColor",
-          "description": "Color of the layer, as `#rrggbb`. A layer with a color is drawn in it rather than by its `getFnv` value, unless `isColorMap` is `true`. Raster layers are always colored by value. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HexColor"
+            },
+            {
+              "$ref": "#/definitions/ColumnName"
+            },
+            {
+              "const": "",
+              "type": "string"
+            }
+          ],
+          "description": "Color of the layer, as `#rrggbb`. A layer with a color is drawn in it rather than by its `getFnv` value, unless `isColorMap` is `true`. Raster layers are always colored by value. An empty one is none. On a layer with a `mark`, any other text is a column to color the marks by, in place of `getFnv`, and a run refuses one that no mark has. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "colorMapCategoryColors": {
-          "description": "The layer's own colors for a categorical value, as `#rrggbb`, one per entry of `colorMapDomain` and in its order: the first color marks the first category. They take the place of a scheme, in the map and in its legend, so a map can color a layer by `getFnv` in a fixed palette, for example one color per land-use class. It needs `colorMapDomain` with as many entries, and it cannot be set with `colorMapInterpolator`. Read by the Autark adapter for vector layers and RGB raster classes. The deck.gl adapter ignores it.",
+          "description": "The layer's own colors for a categorical value, as `#rrggbb`, one per entry of `colorMapDomain` and in its order: the first color marks the first category. They take the place of a scheme, in the map and in its legend, so a map can color a layer by `getFnv` in a fixed palette, for example one color per land-use class. It needs `colorMapDomain` with as many entries, or marks that are colored by the `column` or the `series` they add, and then a color for each name of the mark's own list. It cannot be set with `colorMapInterpolator`, and an empty list is none. Read by the Autark adapter for vector layers and RGB raster classes. The deck.gl adapter ignores it.",
           "items": {
             "$ref": "#/definitions/HexColor"
           },
-          "minItems": 1,
           "type": "array"
         },
         "colorMapCenter": {
@@ -5265,7 +5282,7 @@
           "type": "number"
         },
         "colorMapDomain": {
-          "description": "Categories the layer is colored over, in order: the first takes the first color, and so on. Not with `colorMapRange`, nor, on a raster layer, with `colorMapCenter` or `colorMapReverse: true`. On a vector layer colored by a categorical scheme or `colorMapCategoryColors`, the Autark adapter reads the values as categories, numbers too, whatever `getFnvType` says, and matches them as written, codes with leading zeros such as `'02139'` too, unless the layer has no `catchAllCategory` and its first value is a number, which makes autk-map read every value as a number. A feature without the value, or with one the domain does not name, is drawn as the `catchAllCategory`, or, without one, in the map's `invalidValueColor`. A scheme that is not categorical reads a layer whose first value reads as a number as numbers, and a feature without the value as 0. On a raster layer with a categorical scheme, it reads each cell's value as a code: a cell whose code an entry names, as `'3'` names 3, takes that entry's color, and the other cells are not drawn. Without a scheme or `colorMapCategoryColors`, a vector layer with a `getFnv`, and a raster layer, take `schemeObservable10`, the default scheme of a plot's categories. The deck.gl adapter reads it on a layer with a scheme, when `getFnvType` is `categorical` or the scheme is categorical, and draws a value it does not name in the first category's color.",
+          "description": "Categories the layer is colored over, in order: the first takes the first color, and so on. Not with `colorMapRange`, nor, on a raster layer, with `colorMapCenter` or `colorMapReverse: true`. On a vector layer colored by a categorical scheme or `colorMapCategoryColors`, the Autark adapter reads the values as categories, numbers too, whatever `getFnvType` says, and matches them as written, codes with leading zeros such as `'02139'` too, unless the layer has no `catchAllCategory` and its first value is a number, which makes autk-map read every value as a number. A feature without the value, or with one the domain does not name, is drawn as the `catchAllCategory`, or, without one, in the map's `invalidValueColor`. A scheme that is not categorical reads a layer whose first value reads as a number as numbers, and a feature without the value as 0. On a raster layer with a categorical scheme, it reads each cell's value as a code: a cell whose code an entry names, as `'3'` names 3, takes that entry's color, and the other cells are not drawn. Without a scheme or `colorMapCategoryColors`, a vector layer with a `getFnv`, and a raster layer, take `schemeObservable10`, the default scheme of a plot's categories. The Autark adapter takes an empty list for none. The deck.gl adapter reads it on a layer with a scheme, when `getFnvType` is `categorical` or the scheme is categorical, and draws a value it does not name in the first category's color.",
           "items": {
             "type": "string"
           },
@@ -5315,7 +5332,7 @@
           ]
         },
         "getFnv": {
-          "description": "Dot path to the thematic value, relative to `feature.properties` (for example `tags.highway` or `compute.result`). On a layer with a `mark`, a column of a mark's row or one that the mark adds, such as the `level` of a grid's cell. On a raster layer, the band to draw, by its id (`band_1`, ...) or its label (`count.noise` for a heatmap band labeled `count_noise`), the first band without it; on a raster of several bands, one that names none of them is refused.",
+          "description": "Dot path to the thematic value, relative to `feature.properties` (for example `tags.highway` or `compute.result`). On a layer with a `mark`, a column of a mark's row or one that the mark adds, such as the `level` of a grid's cell, and an empty one is none. On a raster layer, the band to draw, by its id (`band_1`, ...) or its label (`count.noise` for a heatmap band labeled `count_noise`), the first band without it; on a raster of several bands, one that names none of them is refused.",
           "type": "string"
         },
         "getFnvType": {
@@ -5360,7 +5377,7 @@
         },
         "mark": {
           "$ref": "#/definitions/MarkSpec",
-          "description": "Draw marks along the lines of the table, or at its points, in place of them: bars, bristles, dashes, waves, grids or charts on pieces of street, as a `streets` source makes them, and circles or rings at their corners, as a `corners` source does. A row can have one mark or several, each with the row's columns and those the mark adds, or none, without a value or with a size of 0 or less.\n\nThe layer's own keys color them, by any of those columns with `getFnv`: `color`, the `colorMap` keys and `legend`. A mark without a value is drawn in the map's `invalidValueColor`. Marks lie above every other flat layer of the map, in the order of `layerRefs`, over its basemap too, and upright ones stand among its buildings. A pick takes one mark, and `pickedComps`, `skippedComps` and a `map:picking` event count marks, while a linked plot selects their rows.\n\nA run refuses it on a table of other shapes, and with `width`, `widthBy`, `widthScale` or `layerType: 'windows'`, and an upright mark with `isLens`. Read by the Autark adapter; the deck.gl adapter refuses it."
+          "description": "Draw marks along the lines of the table, or at its points, in place of them: bars, bristles, dashes, waves, grids or charts on pieces of street, as a `streets` source makes them, and circles or rings at their corners, as a `corners` source does. A row can have one mark or several, each with the row's columns and those the mark adds, or none, without a value or with a size of 0 or less. What a mark shows can be empty, as a form leaves it: the `width` of a plain line or a circle, the `height` of a bristle, a bar or a band, a `dash` or a `squiggle`, `cells`, and the columns of a `chart`. The layer is then left out without a warning, whatever its colors are, and the map still takes its place from the rows.\n\nThe layer's own keys color them, by any of those columns with `getFnv`: `color`, the `colorMap` keys and `legend`. The `column` and the `series` that a mark adds are categories in the order of the mark's own list, unless the layer has a `colorMapDomain`. A mark without a value is drawn in the map's `invalidValueColor`. Marks lie above every other flat layer of the map, in the order of `layerRefs`, over its basemap too, and upright ones stand among its buildings. A pick takes one mark, and `pickedComps`, `skippedComps` and a `map:picking` event count marks, while a linked plot selects their rows.\n\nA run refuses it on a table of other shapes, and with `width`, `widthBy`, `widthScale` or `layerType: 'windows'`, and an upright mark with `isLens`. Read by the Autark adapter; the deck.gl adapter refuses it."
         },
         "normalization": {
           "description": "How values are rescaled before coloring.",
@@ -5427,11 +5444,10 @@
           "uniqueItems": true
         },
         "selectFields": {
-          "description": "Columns whose values name the rows a pick on this layer selects, so an app can link the selection to other tables that hold those columns. Neither adapter reads it: the Autark adapter's `map:picking` events still report feature ids.",
+          "description": "Columns whose values name the rows a pick on this layer selects, so an app can link the selection to other tables that hold those columns. An empty list names none. Neither adapter reads it: the Autark adapter's `map:picking` events still report feature ids.",
           "items": {
             "type": "string"
           },
-          "minItems": 1,
           "type": "array"
         },
         "skippedComps": {
@@ -5457,8 +5473,7 @@
           "description": "Outline of a polygon layer: its color, as `#rrggbb`, or `false` to draw no outline. Read by the Autark adapter, which outlines polygon layers only; the deck.gl adapter ignores it."
         },
         "title": {
-          "description": "Name of the layer, shown as its legend's title. It becomes the layer's id in the map, so two layers of one map cannot have the same title, and a title cannot be another layer's `dataRef` in that map. Without it, the layer's id is its `dataRef`. Read by the Autark adapter; the deck.gl adapter ignores it.",
-          "minLength": 1,
+          "description": "Name of the layer, shown as its legend's title. It becomes the layer's id in the map, so two layers of one map cannot have the same title, and a title cannot be another layer's `dataRef` in that map. Without it, or with an empty one, the layer's id is its `dataRef`. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "string"
         },
         "transferFunction": {
@@ -5494,6 +5509,12 @@
             },
             "then": {
               "not": {
+                "properties": {
+                  "colorMapDomain": {
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
                 "required": [
                   "colorMapDomain"
                 ]
@@ -5558,19 +5579,152 @@
           },
           {
             "if": {
+              "properties": {
+                "colorMapCategoryColors": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
               "required": [
                 "colorMapCategoryColors"
               ]
             },
             "then": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "colorMapDomain": {
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "colorMapDomain"
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "getFnv": {
+                          "enum": [
+                            "column",
+                            "properties.column"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "getFnv"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "color": {
+                          "enum": [
+                            "column",
+                            "properties.column"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "color"
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "mark": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "cells"
+                          ]
+                        },
+                        {
+                          "properties": {
+                            "chart": {
+                              "properties": {
+                                "type": {
+                                  "enum": [
+                                    "ring",
+                                    "dots"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "chart"
+                          ]
+                        }
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "mark"
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "getFnv": {
+                          "enum": [
+                            "series",
+                            "properties.series"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "getFnv"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "color": {
+                          "enum": [
+                            "series",
+                            "properties.series"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "color"
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "mark": {
+                      "properties": {
+                        "chart": {
+                          "properties": {
+                            "type": {
+                              "enum": [
+                                "lines",
+                                "dots"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "chart"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "mark"
+                  ]
+                }
+              ],
               "not": {
                 "required": [
                   "colorMapInterpolator"
                 ]
-              },
-              "required": [
-                "colorMapDomain"
-              ]
+              }
             }
           },
           {
@@ -5595,6 +5749,14 @@
             }
           },
           {
+            "else": {
+              "properties": {
+                "color": {
+                  "pattern": "^(#[0-9a-fA-F]{6})?$",
+                  "type": "string"
+                }
+              }
+            },
             "if": {
               "required": [
                 "mark"
@@ -5647,6 +5809,26 @@
                     },
                     "required": [
                       "isLens"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "color": {
+                        "minLength": 1,
+                        "not": {
+                          "pattern": "^#[0-9a-fA-F]{6}$",
+                          "type": "string"
+                        },
+                        "type": "string"
+                      },
+                      "getFnv": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "color",
+                      "getFnv"
                     ]
                   }
                 ]
@@ -6002,13 +6184,13 @@
           "type": "number"
         },
         {
-          "$ref": "#/definitions/ColumnName"
+          "type": "string"
         },
         {
           "$ref": "#/definitions/ColumnScale"
         }
       ],
-      "description": "A size of a mark: a number of meters on the ground, a column of the layer's table, which runs from 0 to its greatest value, or a column with a `domain` or a `range` of its own."
+      "description": "A size of a mark: a number of meters on the ground, a column of the layer's table, which runs from 0 to its greatest value, or a column with a `domain` or a `range` of its own. A text that reads as a number, such as `\"15\"`, is that many meters, unless a row has a column of that name, and an empty one is none."
     },
     "MarkSpec": {
       "description": "What the marks of a layer look like, in the words of StreetWeave. Sizes are in meters on the ground, whatever the units of the workspace. Lines are marked along the street, and points, which are its corners, with a circle, by its `width` alone, or a ring, by its `chart` alone. A run refuses a key that would change nothing in the mark: each says below what it is not for.",
@@ -6026,11 +6208,17 @@
           "type": "string"
         },
         "cells": {
-          "description": "The columns of a grid, `method: 'matrix'`, which needs them: one for each cell, along the street and then across it. Each cell is a mark with its `column`, its `value`, and its `level`, the share that it is of the greatest value of its column.",
+          "description": "The columns of a grid, `method: 'matrix'`, which needs them: one for each cell, along the street and then across it. Each cell is a mark with its `column`, its `value`, and its `level`, the share that it is of the greatest value of its column. With an empty list there is no grid.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
-          "minItems": 1,
           "type": "array"
         },
         "chart": {
@@ -6046,17 +6234,17 @@
         "dash": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ColumnName"
+              "type": "string"
             },
             {
               "$ref": "#/definitions/DashScale"
             }
           ],
-          "description": "Draws a line along the street in dashes, longer for higher values of a column. Not with `squiggle`."
+          "description": "Draws a line along the street in dashes, longer for higher values of a column. With an empty one there is no line. Not with `squiggle`."
         },
         "height": {
           "$ref": "#/definitions/MarkSize",
-          "description": "How long a bristle is, how high a bar, a grid or what stands upright, or how thick a `rect` along the street. Defaults to 1, to 11 for a grid and to 10 upright. The `range` of a column defaults to `[0, 15]` across the street, `[0, 9]` along it, `[0, 11]` for a grid and `[0, 40]` upright. Not for a line along the street or a chart."
+          "description": "How long a bristle is, how high a bar, a grid or what stands upright, or how thick a `rect` along the street. Defaults to 1, to 11 for a grid and to 10 upright. The `range` of a column defaults to `[0, 15]` across the street, `[0, 9]` along it, `[0, 11]` for a grid and `[0, 40]` upright. With an empty one a grid takes the default, and any other mark is not drawn. Not for a line along the street or a chart."
         },
         "method": {
           "description": "What a mark is: a `line`, the default, a filled `rect`, or a `matrix`, which is a grid of `cells`. Not for a `chart`.",
@@ -6089,17 +6277,17 @@
         "squiggle": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ColumnName"
+              "type": "string"
             },
             {
               "$ref": "#/definitions/SquiggleScale"
             }
           ],
-          "description": "Draws a line along the street as a wave, denser for higher values of a column. Not with `dash`."
+          "description": "Draws a line along the street as a wave, denser for higher values of a column. With an empty one there is no wave. Not with `dash`."
         },
         "width": {
           "$ref": "#/definitions/MarkSize",
-          "description": "How thick a line, a bristle or an upright bar is, or how wide the circle at a corner. Defaults to 1, to 2 for an upright bar and to 6 for a circle. The `range` of a column defaults to `[0, 9]`, `[0, 2]` upright and `[2, 13]` for a circle. Not for a `rect` that lies on the ground, a grid or a chart."
+          "description": "How thick a line, a bristle or an upright bar is, or how wide the circle at a corner. Defaults to 1, to 2 for an upright bar and to 6 for a circle. The `range` of a column defaults to `[0, 9]`, `[0, 2]` upright and `[2, 13]` for a circle. With an empty one a plain line along the street and a circle are not drawn, and any other mark takes the default. Not for a `rect` that lies on the ground, a grid or a chart."
         }
       },
       "propertyNames": {
@@ -6595,7 +6783,14 @@
         "max": {
           "description": "Columns of the points to take the greatest value of.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
           "type": "array",
           "uniqueItems": true
@@ -6603,7 +6798,14 @@
         "mean": {
           "description": "Columns of the points to average. A row with no point near it gets no value, here, in `min` and in `max`.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
           "type": "array",
           "uniqueItems": true
@@ -6611,7 +6813,14 @@
         "min": {
           "description": "Columns of the points to take the least value of.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
           "type": "array",
           "uniqueItems": true
@@ -6625,7 +6834,14 @@
         "sum": {
           "description": "Columns of the points to add up. A row with no point near it gets 0.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
           "type": "array",
           "uniqueItems": true
@@ -8421,11 +8637,17 @@
       "description": "A ring at each corner, with a part for each column: as wide an angle as its share of their sum, reaching out with its value. Each part is a mark, with its `column` and its `value`.",
       "properties": {
         "columns": {
-          "description": "The columns, clockwise from north.",
+          "description": "The columns, clockwise from north. With an empty list there is no ring.",
           "items": {
-            "$ref": "#/definitions/ColumnName"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ColumnName"
+              },
+              {
+                "$ref": "#/definitions/StarredColumns"
+              }
+            ]
           },
-          "minItems": 1,
           "type": "array"
         },
         "inner": {
@@ -8810,11 +9032,28 @@
       ],
       "type": "object"
     },
+    "SeriesByName": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/SeriesColumns"
+          },
+          {
+            "maxItems": 0,
+            "minItems": 0,
+            "type": "array"
+          }
+        ]
+      },
+      "description": "The series of a chart, each by its name and with its columns from its first point to its last, two or more. Every series has as many, but for one with an empty list, which is not drawn. Names that are whole numbers come first, from the lowest, wherever they stand, as in every JavaScript object.",
+      "minProperties": 1,
+      "type": "object"
+    },
     "SeriesChart": {
       "description": "A chart on each piece of street, read from west to east or from north to south: a line for each series, a mark with its `series`, or a dot for each value of one, a mark with its `series`, its `column` and its `value`.",
       "properties": {
         "domain": {
-          "description": "The values at its foot and at its top. Defaults to 0 and the greatest value of all the rows.",
+          "description": "The values at its foot and at its top. Defaults to 0 and the greatest value of all the rows, also when the two are equal.",
           "items": [
             {
               "title": "low",
@@ -8838,12 +9077,18 @@
           "type": "number"
         },
         "series": {
-          "additionalProperties": {
-            "$ref": "#/definitions/SeriesColumns"
-          },
-          "description": "The name of each series, and its columns from its first point to its last, two or more. Every series has as many.",
-          "minProperties": 1,
-          "type": "object"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SeriesByName"
+            },
+            {
+              "items": {
+                "$ref": "#/definitions/StarredColumns"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "The series by their names, or a list of texts that end in `*`, such as `2020_*`. Each of those is one series, of the columns that fit it, and has as its name what stands before the star without a last `_`, `-`, `.` or space, here `2020`. With an empty list there is no chart."
         },
         "type": {
           "enum": [
@@ -9704,11 +9949,11 @@
       "description": "A column that sets how dense a wave is, in equal classes of its values, the lowest first.",
       "properties": {
         "column": {
-          "$ref": "#/definitions/ColumnName",
-          "description": "The column whose values are put in classes."
+          "description": "The column whose values are put in classes. With an empty one there is no wave.",
+          "type": "string"
         },
         "domain": {
-          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows.",
+          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows, also when the two are equal.",
           "items": [
             {
               "title": "low",
@@ -9803,6 +10048,11 @@
       },
       "type": "object"
     },
+    "StarredColumns": {
+      "description": "Several columns of a table, as an entry of a list of columns: a text that ends in `*`, such as `2020_*`, is every column with numbers whose name starts with what stands before the star, in the order of the table, but for those the list has already. A column of exactly that name comes first. A run refuses a text that fits no column.",
+      "pattern": "\\*$",
+      "type": "string"
+    },
     "StreetsSourceSpec": {
       "description": "Cuts the streets of a table into pieces: where they meet, and then, with a `density`, by length. It makes a new table of lines, each with the columns of its street, and its `piece_id`, `street_id`, `bearing` in degrees clockwise from north, and `length`. All pieces of one line run the same way, so what lies at the left of one lies at the left of the next, while two lines of one street can differ. Lengths are in meters on the ground, whatever the units of the workspace. A run refuses a key the source does not know. Read by the Autark adapter only.",
       "properties": {
@@ -9829,13 +10079,13 @@
               "type": "number"
             },
             {
-              "$ref": "#/definitions/ColumnName"
+              "type": "string"
             },
             {
               "$ref": "#/definitions/ColumnScale"
             }
           ],
-          "description": "Pieces for each 200 m on the ground: a number, or a column of the streets, whose greatest value gives 100 unless a `range` says otherwise. A street with 0, or without a value, gets no piece. Without a density, each block is one piece."
+          "description": "Pieces for each 200 m on the ground: a number, or a column of the streets, whose greatest value gives 100 unless a `range` says otherwise. A street with 0, or without a value, gets no piece. Without a density, or with an empty one, each block is one piece. A text that reads as a number is that number: a column of such a name goes as `{ \"column\": \"15\" }`."
         },
         "lengths": {
           "description": "How the pieces of a block share it, with a `density`: all as long, the whole number of them nearest to what it asks for (`even`, the default), or each as long as it asks for, and the last one what is left (`exact`).",
