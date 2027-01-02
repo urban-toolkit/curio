@@ -237,7 +237,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -731,7 +731,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -1081,7 +1081,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -1745,6 +1745,63 @@
       ],
       "type": "string"
     },
+    "ColumnName": {
+      "description": "A column of a table, by its name or its dot path.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "ColumnScale": {
+      "description": "A column of numbers, and what its values become: what lies between the two values of `domain` runs over `range`.",
+      "properties": {
+        "column": {
+          "$ref": "#/definitions/ColumnName",
+          "description": "The column. Its numbers can be texts, as all are on OpenStreetMap."
+        },
+        "domain": {
+          "description": "Two values of the column. Defaults to 0 and the greatest value of the rows. A value past them goes on past `range`.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "range": {
+          "description": "What those two values become. Its default is that of the key that takes the scale.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "column",
+          "domain",
+          "range"
+        ]
+      },
+      "required": [
+        "column"
+      ],
+      "type": "object"
+    },
     "ComputeSpec": {
       "anyOf": [
         {
@@ -1809,6 +1866,56 @@
         "interpolateSpectral"
       ],
       "type": "string"
+    },
+    "CornersSourceSpec": {
+      "description": "Makes a point for each corner where pieces of street meet, or a street ends, as a new table, with its `corner_id`, how many `pieces` meet there, and the means asked for. Where two pieces of one street only follow each other there is no corner. A run refuses a key the source does not know. Read by the Autark adapter only.",
+      "properties": {
+        "after": {
+          "$ref": "#/definitions/SourcePhase",
+          "description": "Run the source after the compute passes."
+        },
+        "dataRef": {
+          "description": "Table of pieces a `streets` source made over the whole length of each street, so without its `middle`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "mean": {
+          "description": "Columns of the pieces to give each corner the mean of, over the pieces that meet there and have a value.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "type": "array"
+        },
+        "outputTableName": {
+          "description": "Name of the table of corners this source creates, in place of any with its name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "corners",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/definitions/WorkspaceName",
+          "description": "Workspace the table is created in."
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "workspace",
+          "after",
+          "dataRef",
+          "outputTableName",
+          "mean"
+        ]
+      },
+      "required": [
+        "dataRef",
+        "outputTableName",
+        "type"
+      ],
+      "type": "object"
     },
     "CsvDataSourceSpec": {
       "description": "Loads a CSV table from exactly one of `csvFileUrl` or `csvObject`.",
@@ -1924,6 +2031,62 @@
           "geojsonObject"
         ]
       },
+      "type": "object"
+    },
+    "DashScale": {
+      "description": "A column that sets how long the dashes of a line are, in equal classes of its values, the lowest first.",
+      "properties": {
+        "column": {
+          "$ref": "#/definitions/ColumnName",
+          "description": "The column whose values are put in classes."
+        },
+        "domain": {
+          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "patterns": {
+          "description": "For each class, the length of a dash and of the gap after it, in meters on the ground. Defaults to three classes, 2.2 and 1.3, 3.1 and 2.2, and 5.3 and 3.6.",
+          "items": {
+            "items": [
+              {
+                "$ref": "#/definitions/PatternLength",
+                "title": "dash"
+              },
+              {
+                "$ref": "#/definitions/PatternGap",
+                "title": "gap"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "column",
+          "domain",
+          "patterns"
+        ]
+      },
+      "required": [
+        "column"
+      ],
       "type": "object"
     },
     "DataSourceSpec": {
@@ -2057,6 +2220,45 @@
           "then": {
             "$ref": "#/definitions/DropSourceSpec"
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "streets",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/definitions/StreetsSourceSpec"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "nearby",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/definitions/NearbySourceSpec"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "corners",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/definitions/CornersSourceSpec"
+          }
         }
       ],
       "description": "One entry of `data`. The `type` field selects which fields apply.",
@@ -2072,7 +2274,10 @@
             "join",
             "sql",
             "update",
-            "drop"
+            "drop",
+            "streets",
+            "nearby",
+            "corners"
           ]
         }
       },
@@ -2265,7 +2470,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -3342,7 +3547,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -3696,7 +3901,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -4780,7 +4985,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -5110,7 +5315,7 @@
           ]
         },
         "getFnv": {
-          "description": "Dot path to the thematic value, relative to `feature.properties` (for example `tags.highway` or `compute.result`). On a raster layer, the band to draw, by its id (`band_1`, ...) or its label (`count.noise` for a heatmap band labeled `count_noise`), the first band without it; on a raster of several bands, one that names none of them is refused.",
+          "description": "Dot path to the thematic value, relative to `feature.properties` (for example `tags.highway` or `compute.result`). On a layer with a `mark`, a column of a mark's row or one that the mark adds, such as the `level` of a grid's cell. On a raster layer, the band to draw, by its id (`band_1`, ...) or its label (`count.noise` for a heatmap band labeled `count_noise`), the first band without it; on a raster of several bands, one that names none of them is refused.",
           "type": "string"
         },
         "getFnvType": {
@@ -5126,7 +5331,7 @@
           "type": "boolean"
         },
         "isLens": {
-          "description": "Draw the layer inside the map's `lens` alone, over the layers below it there. It is picked there alone too, and around the lens the map draws as it does without the layer. The map needs a `lens`. A run refuses it on a layer of buildings or windows, which stand up, where the lens cuts what lies flat. Where a raster has no value, the layers below show through: a plain area under it, in the lens too, tells the two apart. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Draw the layer inside the map's `lens` alone, over the layers below it there. It is picked there alone too, and around the lens the map draws as it does without the layer. The map needs a `lens`. A run refuses it on a layer of buildings, windows or upright marks, which stand up, where the lens cuts what lies flat. Where a raster has no value, the layers below show through: a plain area under it, in the lens too, tells the two apart. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "boolean"
         },
         "isPick": {
@@ -5147,11 +5352,15 @@
               "type": "string"
             }
           ],
-          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, or as `windows` when a windows pass placed them, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it.\n\n`windows` draws each window of a windows pass's table upright on its wall, at its size, with a roof over the walls its windows fill from corner to corner. Each row needs its point and the `center`, `normal`, `width` and `height` the pass gave it, and may have any other column to color it by. A window without a value, and every roof, is drawn in the map's `invalidValueColor`. A pick takes one window, and a pick of a roof takes none."
+          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, or as `windows` when a windows pass placed them, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`, but for a layer with a `mark`, which lies above them all. Read by the Autark adapter; the deck.gl adapter ignores it.\n\n`windows` draws each window of a windows pass's table upright on its wall, at its size, with a roof over the walls its windows fill from corner to corner. Each row needs its point and the `center`, `normal`, `width` and `height` the pass gave it, and may have any other column to color it by. A window without a value, and every roof, is drawn in the map's `invalidValueColor`. A pick takes one window, and a pick of a roof takes none."
         },
         "legend": {
           "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its legend. The layers pick as their `isPick` says. While the map's `lens` is left out, the legend shows no layer in it. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "boolean"
+        },
+        "mark": {
+          "$ref": "#/definitions/MarkSpec",
+          "description": "Draw marks along the lines of the table, or at its points, in place of them: bars, bristles, dashes, waves, grids or charts on pieces of street, as a `streets` source makes them, and circles or rings at their corners, as a `corners` source does. A row can have one mark or several, each with the row's columns and those the mark adds, or none, without a value or with a size of 0 or less.\n\nThe layer's own keys color them, by any of those columns with `getFnv`: `color`, the `colorMap` keys and `legend`. A mark without a value is drawn in the map's `invalidValueColor`. Marks lie above every other flat layer of the map, in the order of `layerRefs`, over its basemap too, and upright ones stand among its buildings. A pick takes one mark, and `pickedComps`, `skippedComps` and a `map:picking` event count marks, while a linked plot selects their rows.\n\nA run refuses it on a table of other shapes, and with `width`, `widthBy`, `widthScale` or `layerType: 'windows'`, and an upright mark with `isLens`. Read by the Autark adapter; the deck.gl adapter refuses it."
         },
         "normalization": {
           "description": "How values are rescaled before coloring.",
@@ -5176,7 +5385,7 @@
           "type": "number"
         },
         "osmElements": {
-          "description": "Draw an OpenStreetMap layer table as one feature per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` as its properties (and `building_id` in a buildings table, whose parts are elements of their own), rather than one feature per row. A compute pass that changes the table in place leaves its elements as they were: they are drawn without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are drawn row by row, as without it. A run refuses a link, in `links` or by a plot's `mapRef`, between this layer and a plot of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Draw an OpenStreetMap layer table as one feature per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` as its properties (and `building_id` in a buildings table, whose parts are elements of their own), rather than one feature per row. A compute pass that changes the table in place leaves its elements as they were: they are drawn without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are drawn row by row, as without it. A run refuses a link, in `links` or by a plot's `mapRef`, between this layer and a plot of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "pickedComps": {
@@ -5384,6 +5593,65 @@
                 "layerType"
               ]
             }
+          },
+          {
+            "if": {
+              "required": [
+                "mark"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "width"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "widthBy"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "widthScale"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "layerType": {
+                        "const": "windows"
+                      }
+                    },
+                    "required": [
+                      "layerType"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "isLens": {
+                        "const": true
+                      },
+                      "mark": {
+                        "properties": {
+                          "orientation": {
+                            "const": "upright"
+                          }
+                        },
+                        "required": [
+                          "orientation"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "isLens"
+                    ]
+                  }
+                ]
+              }
+            }
           }
         ]
       },
@@ -5547,7 +5815,7 @@
           "description": "A lens people drag over the map, which shows the layers with `isLens`: where it starts, or the `id` of another map of the specification, whose lens it is too. Maps that share a lens show it at one place, and a drag on any of them moves it on all. They read one `workspace`, and the map named gives the lens its place. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "params": {
-          "description": "Live map controls in display order. Layer targets name the layer title or, without one, its dataRef.",
+          "description": "Live map controls in display order. Layer targets name the layer title or, without one, its dataRef. A layer the map is left without, such as one with nothing to draw, has no control.",
           "items": {
             "$ref": "#/definitions/MapParam"
           },
@@ -5677,6 +5945,450 @@
           "menu",
           "legend",
           "selection"
+        ]
+      },
+      "type": "object"
+    },
+    "MarkChart": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ring",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/definitions/RingChart"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "lines",
+                  "dots"
+                ],
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/definitions/SeriesChart"
+          }
+        }
+      ],
+      "description": "The chart of a mark. Its `type` selects which fields apply.",
+      "properties": {
+        "type": {
+          "enum": [
+            "ring",
+            "lines",
+            "dots"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "MarkSize": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/definitions/ColumnName"
+        },
+        {
+          "$ref": "#/definitions/ColumnScale"
+        }
+      ],
+      "description": "A size of a mark: a number of meters on the ground, a column of the layer's table, which runs from 0 to its greatest value, or a column with a `domain` or a `range` of its own."
+    },
+    "MarkSpec": {
+      "description": "What the marks of a layer look like, in the words of StreetWeave. Sizes are in meters on the ground, whatever the units of the workspace. Lines are marked along the street, and points, which are its corners, with a circle, by its `width` alone, or a ring, by its `chart` alone. A run refuses a key that would change nothing in the mark: each says below what it is not for.",
+      "if": {
+        "type": "object"
+      },
+      "properties": {
+        "alignment": {
+          "description": "The side of the street it is at, as its pieces run: `left`, `center`, the default, or `right`. All pieces that a `streets` source cuts of one line run the same way.",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "type": "string"
+        },
+        "cells": {
+          "description": "The columns of a grid, `method: 'matrix'`, which needs them: one for each cell, along the street and then across it. Each cell is a mark with its `column`, its `value`, and its `level`, the share that it is of the greatest value of its column.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "chart": {
+          "$ref": "#/definitions/MarkChart",
+          "description": "A chart in place of a line or a bar, with sizes of its own: a `ring` at each corner, or `lines` or `dots` on each piece of street."
+        },
+        "columns": {
+          "description": "How many cells a grid has along the street. Defaults to as many as its `cells` need.",
+          "minimum": 1,
+          "multipleOf": 1,
+          "type": "number"
+        },
+        "dash": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ColumnName"
+            },
+            {
+              "$ref": "#/definitions/DashScale"
+            }
+          ],
+          "description": "Draws a line along the street in dashes, longer for higher values of a column. Not with `squiggle`."
+        },
+        "height": {
+          "$ref": "#/definitions/MarkSize",
+          "description": "How long a bristle is, how high a bar, a grid or what stands upright, or how thick a `rect` along the street. Defaults to 1, to 11 for a grid and to 10 upright. The `range` of a column defaults to `[0, 15]` across the street, `[0, 9]` along it, `[0, 11]` for a grid and `[0, 40]` upright. Not for a line along the street or a chart."
+        },
+        "method": {
+          "description": "What a mark is: a `line`, the default, a filled `rect`, or a `matrix`, which is a grid of `cells`. Not for a `chart`.",
+          "enum": [
+            "line",
+            "rect",
+            "matrix"
+          ],
+          "type": "string"
+        },
+        "offset": {
+          "description": "At a side, how far from the middle of the street, in meters on the ground: the middle of a line, and the near end of a bristle, a bar or a chart. Two marks at one side need different ones. Defaults to 10 for a `rect`, 6 for what lies along the street, and 8 for what lies across it or stands. Only with an `alignment` of `left` or `right`.",
+          "type": "number"
+        },
+        "orientation": {
+          "description": "How it lies: `parallel`, the default, along its piece of street, or `perpendicular`, across it, where a `line` is a bristle in its middle and a `rect` a bar as wide as the piece. `upright`, they stand on the ground, for a map with 3D buildings. A grid, dashes and waves lie along the street alone, and a chart does not stand.",
+          "enum": [
+            "parallel",
+            "perpendicular",
+            "upright"
+          ],
+          "type": "string"
+        },
+        "rows": {
+          "description": "How many cells a grid has across the street. Defaults to 1.",
+          "minimum": 1,
+          "multipleOf": 1,
+          "type": "number"
+        },
+        "squiggle": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ColumnName"
+            },
+            {
+              "$ref": "#/definitions/SquiggleScale"
+            }
+          ],
+          "description": "Draws a line along the street as a wave, denser for higher values of a column. Not with `dash`."
+        },
+        "width": {
+          "$ref": "#/definitions/MarkSize",
+          "description": "How thick a line, a bristle or an upright bar is, or how wide the circle at a corner. Defaults to 1, to 2 for an upright bar and to 6 for a circle. The `range` of a column defaults to `[0, 9]`, `[0, 2]` upright and `[2, 13]` for a circle. Not for a `rect` that lies on the ground, a grid or a chart."
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "method",
+          "orientation",
+          "alignment",
+          "offset",
+          "width",
+          "height",
+          "dash",
+          "squiggle",
+          "cells",
+          "rows",
+          "columns",
+          "chart"
+        ]
+      },
+      "then": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "chart": {
+                  "properties": {
+                    "type": {
+                      "const": "ring"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "chart"
+              ]
+            },
+            "then": {
+              "maxProperties": 1
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "chart"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "width"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "height"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "dash"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "squiggle"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "not": {
+                          "const": "line"
+                        }
+                      }
+                    },
+                    "required": [
+                      "method"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "orientation": {
+                        "const": "upright"
+                      }
+                    },
+                    "required": [
+                      "orientation"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "cells"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "rows"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "columns"
+                    ]
+                  }
+                ]
+              }
+            },
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "matrix"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "width"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "dash"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "squiggle"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "orientation": {
+                        "not": {
+                          "const": "parallel"
+                        }
+                      }
+                    },
+                    "required": [
+                      "orientation"
+                    ]
+                  }
+                ]
+              },
+              "required": [
+                "cells"
+              ]
+            }
+          },
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "dash"
+                  ]
+                },
+                {
+                  "required": [
+                    "squiggle"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "dash",
+                      "squiggle"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "method": {
+                        "not": {
+                          "const": "line"
+                        }
+                      }
+                    },
+                    "required": [
+                      "method"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "orientation": {
+                        "not": {
+                          "const": "parallel"
+                        }
+                      }
+                    },
+                    "required": [
+                      "orientation"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "line"
+                },
+                "orientation": {
+                  "const": "parallel"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "height"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "rect"
+                },
+                "orientation": {
+                  "enum": [
+                    "parallel",
+                    "perpendicular"
+                  ]
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "width"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "offset": {
+                  "not": {
+                    "const": 0
+                  }
+                }
+              },
+              "required": [
+                "offset"
+              ]
+            },
+            "then": {
+              "not": {
+                "properties": {
+                  "alignment": {
+                    "const": "center"
+                  }
+                }
+              },
+              "required": [
+                "alignment"
+              ]
+            }
+          }
         ]
       },
       "type": "object"
@@ -5845,6 +6557,149 @@
         "color",
         "ring"
       ],
+      "type": "object"
+    },
+    "NearbySourceSpec": {
+      "description": "Adds up what lies near each row of a table, or averages it, or takes its least or greatest. It changes `dataRef` in place, as a join does, but writes each column under its own name, and measures in meters on the ground, whatever the units of the workspace, which those of a join's `near.distance` are. An OpenStreetMap table gives up its single elements here (`osmElements`), which a join keeps. A run refuses a source that takes no column, and a key it does not know. Read by the Autark adapter only.",
+      "if": {
+        "type": "object"
+      },
+      "properties": {
+        "after": {
+          "$ref": "#/definitions/SourcePhase",
+          "description": "Run it after the compute passes."
+        },
+        "around": {
+          "description": "What the distance is measured from: the `middle` of a street, halfway along it, where its marks stand, the default, or the `street` itself, along its whole length.",
+          "enum": [
+            "middle",
+            "street"
+          ],
+          "type": "string"
+        },
+        "dataRef": {
+          "description": "Table that gets the columns, such as pieces of street. A column it has of the same name is replaced.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "distance": {
+          "description": "Take the points within this many meters on the ground. Not with `nearest`.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "joinDataRef": {
+          "description": "Table of the points. Every point of a GeoJSON, CSV or JSON source counts, also one just past the last street, which autk-db cuts from its own table when the streets are loaded first. Once another source changes the table, autk-db's own rows count.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "max": {
+          "description": "Columns of the points to take the greatest value of.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "mean": {
+          "description": "Columns of the points to average. A row with no point near it gets no value, here, in `min` and in `max`.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "min": {
+          "description": "Columns of the points to take the least value of.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "nearest": {
+          "description": "Take this many points, the nearest ones. Not with `distance`.",
+          "minimum": 1,
+          "multipleOf": 1,
+          "type": "number"
+        },
+        "sum": {
+          "description": "Columns of the points to add up. A row with no point near it gets 0.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "type": {
+          "const": "nearby",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/definitions/WorkspaceName",
+          "description": "Workspace of the two tables."
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "workspace",
+          "after",
+          "dataRef",
+          "joinDataRef",
+          "distance",
+          "nearest",
+          "around",
+          "sum",
+          "mean",
+          "min",
+          "max"
+        ]
+      },
+      "required": [
+        "type",
+        "dataRef",
+        "joinDataRef"
+      ],
+      "then": {
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "distance"
+                ]
+              },
+              {
+                "required": [
+                  "nearest"
+                ]
+              }
+            ]
+          },
+          {
+            "not": {
+              "properties": {
+                "max": {
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                "mean": {
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                "min": {
+                  "maxItems": 0,
+                  "type": "array"
+                },
+                "sum": {
+                  "maxItems": 0,
+                  "type": "array"
+                }
+              }
+            }
+          }
+        ]
+      },
       "type": "object"
     },
     "NormalizationMode": {
@@ -6226,7 +7081,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -6416,6 +7271,16 @@
         "mark"
       ],
       "type": "object"
+    },
+    "PatternGap": {
+      "description": "How long the gap after a dash is, in meters on the ground. With 0 the line is whole.",
+      "minimum": 0,
+      "type": "number"
+    },
+    "PatternLength": {
+      "description": "How long a dash is, or a swing of a wave, in meters on the ground, above 0.",
+      "exclusiveMinimum": 0,
+      "type": "number"
     },
     "PlotAnnotation": {
       "anyOf": [
@@ -7552,6 +8417,53 @@
       },
       "type": "object"
     },
+    "RingChart": {
+      "description": "A ring at each corner, with a part for each column: as wide an angle as its share of their sum, reaching out with its value. Each part is a mark, with its `column` and its `value`.",
+      "properties": {
+        "columns": {
+          "description": "The columns, clockwise from north.",
+          "items": {
+            "$ref": "#/definitions/ColumnName"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "inner": {
+          "description": "From the corner to the inner edge of the ring, in meters on the ground. Defaults to 4.5.",
+          "type": "number"
+        },
+        "outer": {
+          "description": "From the corner to the edge of the part with the greatest value, in meters on the ground. Defaults to 9.",
+          "type": "number"
+        },
+        "scale": {
+          "description": "Whose greatest value reaches `outer`: that of `all` rings, the default, so that they compare, or of `each`.",
+          "enum": [
+            "all",
+            "each"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "const": "ring",
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "columns",
+          "inner",
+          "outer",
+          "scale"
+        ]
+      },
+      "required": [
+        "type",
+        "columns"
+      ],
+      "type": "object"
+    },
     "ScatterPlotSpec": {
       "description": "A scatterplot of two or more columns.",
       "properties": {
@@ -7707,7 +8619,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -7897,6 +8809,77 @@
         "mark"
       ],
       "type": "object"
+    },
+    "SeriesChart": {
+      "description": "A chart on each piece of street, read from west to east or from north to south: a line for each series, a mark with its `series`, or a dot for each value of one, a mark with its `series`, its `column` and its `value`.",
+      "properties": {
+        "domain": {
+          "description": "The values at its foot and at its top. Defaults to 0 and the greatest value of all the rows.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "height": {
+          "description": "How high it is, in meters on the ground. Defaults to 18.",
+          "type": "number"
+        },
+        "length": {
+          "description": "How long the chart is, in meters on the ground. Defaults to 55.",
+          "type": "number"
+        },
+        "series": {
+          "additionalProperties": {
+            "$ref": "#/definitions/SeriesColumns"
+          },
+          "description": "The name of each series, and its columns from its first point to its last, two or more. Every series has as many.",
+          "minProperties": 1,
+          "type": "object"
+        },
+        "type": {
+          "enum": [
+            "lines",
+            "dots"
+          ],
+          "type": "string"
+        },
+        "width": {
+          "description": "How thick a line is, or how wide a dot, in meters on the ground. Defaults to 0.5 for a line and 1.4 for a dot.",
+          "type": "number"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "series",
+          "length",
+          "height",
+          "domain",
+          "width"
+        ]
+      },
+      "required": [
+        "type",
+        "series"
+      ],
+      "type": "object"
+    },
+    "SeriesColumns": {
+      "description": "The columns of a series, from its first point to its last.",
+      "items": {
+        "$ref": "#/definitions/ColumnName"
+      },
+      "minItems": 2,
+      "type": "array"
     },
     "ShadeCastersSpec": {
       "description": "Counts, in place of minutes for each receiver, who casts the shade on the open ground of its areas.",
@@ -8440,7 +9423,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
@@ -8717,6 +9700,55 @@
       ],
       "type": "object"
     },
+    "SquiggleScale": {
+      "description": "A column that sets how dense a wave is, in equal classes of its values, the lowest first.",
+      "properties": {
+        "column": {
+          "$ref": "#/definitions/ColumnName",
+          "description": "The column whose values are put in classes."
+        },
+        "domain": {
+          "description": "The values at which the classes begin and end. Defaults to 0 and the greatest value of the rows.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "lengths": {
+          "description": "For each class, how long a swing of the wave is along the street, in meters on the ground: the shorter, the denser. Defaults to four classes, 26.6, 17.7, 8.9 and 2.2.",
+          "items": {
+            "$ref": "#/definitions/PatternLength"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "reach": {
+          "description": "How far a swing reaches from the middle of the wave, in meters on the ground. Defaults to 5.5.",
+          "type": "number"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "column",
+          "domain",
+          "lengths",
+          "reach"
+        ]
+      },
+      "required": [
+        "column"
+      ],
+      "type": "object"
+    },
     "StandingDirection": {
       "description": "The way a map looks from the row it stands at, by the row's columns: `bearing`, with a `pitch` or level, or `vector`.",
       "else": {
@@ -8769,6 +9801,93 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StreetsSourceSpec": {
+      "description": "Cuts the streets of a table into pieces: where they meet, and then, with a `density`, by length. It makes a new table of lines, each with the columns of its street, and its `piece_id`, `street_id`, `bearing` in degrees clockwise from north, and `length`. All pieces of one line run the same way, so what lies at the left of one lies at the left of the next, while two lines of one street can differ. Lengths are in meters on the ground, whatever the units of the workspace. A run refuses a key the source does not know. Read by the Autark adapter only.",
+      "properties": {
+        "after": {
+          "$ref": "#/definitions/SourcePhase",
+          "description": "Run the source after the compute passes."
+        },
+        "at": {
+          "description": "Where a street is cut first: where it meets another, so that a piece is a block with its bends (`corners`, the default), or at each of its own points too (`bends`). Two streets meet where they share a point, so a bridge over a street does not cut it.",
+          "enum": [
+            "corners",
+            "bends"
+          ],
+          "type": "string"
+        },
+        "dataRef": {
+          "description": "Table of streets: lines, such as the roads of an OpenStreetMap source, or pieces, which are cut again and stay of their street.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "density": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/definitions/ColumnName"
+            },
+            {
+              "$ref": "#/definitions/ColumnScale"
+            }
+          ],
+          "description": "Pieces for each 200 m on the ground: a number, or a column of the streets, whose greatest value gives 100 unless a `range` says otherwise. A street with 0, or without a value, gets no piece. Without a density, each block is one piece."
+        },
+        "lengths": {
+          "description": "How the pieces of a block share it, with a `density`: all as long, the whole number of them nearest to what it asks for (`even`, the default), or each as long as it asks for, and the last one what is left (`exact`).",
+          "enum": [
+            "even",
+            "exact"
+          ],
+          "type": "string"
+        },
+        "middle": {
+          "description": "Share of each block that its pieces take, around its middle. Defaults to 1, the whole block. With 0.6, marks keep off the corners. Each piece is then that share of its length, also with `lengths: 'exact'`.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "type": "number"
+        },
+        "outputTableName": {
+          "description": "Name of the table of pieces this source creates, in place of any with its name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnAt": {
+          "description": "Bearing at which the left and the right of a street change over, in degrees. At 135, the default, the left of a street that runs north and south is its west, and the left of one that runs east and west is its north.",
+          "type": "number"
+        },
+        "type": {
+          "const": "streets",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/definitions/WorkspaceName",
+          "description": "Workspace the table is created in."
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "workspace",
+          "after",
+          "dataRef",
+          "outputTableName",
+          "at",
+          "density",
+          "lengths",
+          "middle",
+          "turnAt"
+        ]
+      },
+      "required": [
+        "dataRef",
+        "outputTableName",
+        "type"
+      ],
       "type": "object"
     },
     "SunStepsSpec": {
@@ -9027,7 +10146,7 @@
           "type": "object"
         },
         "osmElements": {
-          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
+          "description": "Plot an OpenStreetMap layer table as one row per OSM element it was built from, each with the element's tags, `osm_type` and `osm_id` (and `building_id` in a buildings table), rather than one row per table row. A compute pass that changes the table in place leaves its elements as they were: they are plotted without the pass's columns. A table that is not an OSM layer, a surface, and an OSM table an update changed, an in-place `writeBack` among them, or a `nearby` source, are plotted row by row, as without it. A run refuses a link, in `links` or by `mapRef`, between this plot and a map layer of which one reads its table one feature per element and the other one per row, since their ids differ. Read by the Autark adapter only.",
           "type": "boolean"
         },
         "scales": {
