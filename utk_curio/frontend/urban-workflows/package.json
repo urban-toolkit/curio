@@ -36,7 +36,7 @@
     "@urban-toolkit/autk-compute": "file:vendor/autark/urban-toolkit-autk-compute-5.0.0-curio.2.tgz",
     "@urban-toolkit/autk-core": "5.0.0",
     "@urban-toolkit/autk-db": "file:vendor/autark/urban-toolkit-autk-db-5.0.0-curio.1.tgz",
-    "@urban-toolkit/autk-grammar": "file:vendor/autark/urban-toolkit-autk-grammar-5.7.7-candidate-997935d.tgz",
+    "@urban-toolkit/autk-grammar": "file:vendor/autark/urban-toolkit-autk-grammar-5.7.7-candidate-1dc3b96.tgz",
     "@urban-toolkit/autk-map": "file:vendor/autark/urban-toolkit-autk-map-5.0.0-curio.6.tgz",
     "@urban-toolkit/autk-plot": "file:vendor/autark/urban-toolkit-autk-plot-5.0.0-curio.1.tgz",
     "apache-arrow": "^21.1.0",

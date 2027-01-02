@@ -5590,136 +5590,138 @@
               ]
             },
             "then": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "colorMapDomain": {
-                      "minItems": 1,
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "colorMapDomain"
-                  ]
+              "else": {
+                "properties": {
+                  "colorMapDomain": {
+                    "minItems": 1,
+                    "type": "array"
+                  }
                 },
-                {
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "getFnv": {
-                          "enum": [
-                            "column",
-                            "properties.column"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "getFnv"
-                      ]
-                    },
-                    {
-                      "properties": {
-                        "color": {
-                          "enum": [
-                            "column",
-                            "properties.column"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "color"
-                      ]
-                    }
-                  ],
-                  "properties": {
-                    "mark": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "cells"
-                          ]
+                "required": [
+                  "colorMapDomain"
+                ]
+              },
+              "if": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "getFnv": {
+                            "enum": [
+                              "column",
+                              "properties.column"
+                            ]
+                          }
                         },
-                        {
-                          "properties": {
-                            "chart": {
-                              "properties": {
-                                "type": {
-                                  "enum": [
-                                    "ring",
-                                    "dots"
-                                  ]
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "chart"
-                          ]
-                        }
-                      ],
-                      "type": "object"
-                    }
-                  },
-                  "required": [
-                    "mark"
-                  ]
-                },
-                {
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "getFnv": {
-                          "enum": [
-                            "series",
-                            "properties.series"
-                          ]
-                        }
+                        "required": [
+                          "getFnv"
+                        ]
                       },
-                      "required": [
-                        "getFnv"
-                      ]
+                      {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "column",
+                              "properties.column"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "color"
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "mark": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "cells"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "chart": {
+                                "properties": {
+                                  "type": {
+                                    "enum": [
+                                      "ring",
+                                      "dots"
+                                    ]
+                                  }
+                                },
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "chart"
+                            ]
+                          }
+                        ],
+                        "type": "object"
+                      }
                     },
-                    {
-                      "properties": {
-                        "color": {
-                          "enum": [
-                            "series",
-                            "properties.series"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "color"
-                      ]
-                    }
-                  ],
-                  "properties": {
-                    "mark": {
-                      "properties": {
-                        "chart": {
-                          "properties": {
-                            "type": {
-                              "enum": [
-                                "lines",
-                                "dots"
-                              ]
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "chart"
-                      ],
-                      "type": "object"
-                    }
+                    "required": [
+                      "mark"
+                    ]
                   },
-                  "required": [
-                    "mark"
-                  ]
-                }
-              ],
+                  {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "getFnv": {
+                            "enum": [
+                              "series",
+                              "properties.series"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "getFnv"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "series",
+                              "properties.series"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "color"
+                        ]
+                      }
+                    ],
+                    "properties": {
+                      "mark": {
+                        "properties": {
+                          "chart": {
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "lines",
+                                  "dots"
+                                ]
+                              }
+                            },
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "chart"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "mark"
+                    ]
+                  }
+                ]
+              },
               "not": {
                 "required": [
                   "colorMapInterpolator"
@@ -10049,7 +10051,7 @@
       "type": "object"
     },
     "StarredColumns": {
-      "description": "Several columns of a table, as an entry of a list of columns: a text that ends in `*`, such as `2020_*`, is every column with numbers whose name starts with what stands before the star, in the order of the table, but for those the list has already. A column of exactly that name comes first. A run refuses a text that fits no column.",
+      "description": "Several columns of a table, as an entry of a list of columns: a text that ends in `*`, such as `2020_*`, is every column with numbers whose name starts with what stands before the star, in the order of the table, but for those the list has already. A column of exactly that name comes first. One whose name starts with two underscores, which a page keeps for itself, is never among them. A run refuses a text that fits no column.",
       "pattern": "\\*$",
       "type": "string"
     },

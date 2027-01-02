@@ -2,7 +2,7 @@
   "package": "@urban-toolkit/autk-grammar",
   "version": "5.7.7",
   "source": "vendored tarball",
-  "tarball": "utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.7-candidate-997935d.tgz",
+  "tarball": "utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.7-candidate-1dc3b96.tgz",
   "id": "https://autarkjs.org/schema/autk-grammar/v1.json",
-  "sha256": "2726ea9b947dac36b22740858031a8112ed40126f93392cf4760812fa3a2f663"
+  "sha256": "61a7bd5eb03b687e4af055ffdf23e32493f90bdc0e16dd2c6173dddabada5732"
 }
