@@ -16,9 +16,8 @@ it, in a fence of any tag or in none (:func:`candidates_blocks`); one that did
 not become a card keeps its rows visible as text, without the tags, the fence
 or the JSON keys (#269, #356); a report is its turn's card wherever the model
 wrote it (:func:`report_blocks`); and a block that only shows something is read
-although its last bracket is missing, one of candidates although its last
-brackets are (:func:`_mended`). Bounds are enforced here, server-side, never
-trusted from the model.
+although its last bracket is missing (:func:`_mended`). Bounds are enforced
+here, server-side, never trusted from the model.
 
 Part types (v1) and their bounds — the single place limits are named:
 
@@ -1395,29 +1394,20 @@ _SHOWN_KEYS = frozenset({"suggestedPrompts", "cards", reports.TYPE})
 _BLOCK_KEYS = _SHOWN_KEYS | {"dataflowPlan", "datasetCandidates", *REQUEST_KEYS}
 
 
-#: A string of JSON, whose own brackets close nothing.
-_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
-
-
 def _mended(body: str) -> dict | None:
     """What a *body* that is no JSON holds when it misses only its last
-    bracket, as models leave it out of a block that ends in a list, or, when
-    it holds candidates, only brackets at its end; None when it is broken
-    otherwise, when one part would hold another's key, since the bracket it
-    misses is then an earlier one, or when it does more than show something
-    (:data:`_SHOWN_KEYS`, or candidates): a request and a plan are asked for
-    again, with what is wrong with them."""
-    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
-    missing = "}"
-    if "datasetCandidates" in named:
-        brackets = _JSON_STRING_RE.sub("", body)
-        missing = "".join(_CLOSES[_OPENS.index(brackets[at])] for at in reversed(_left_open(brackets)))
+    bracket, as models leave it out of a block that ends in a list; None when
+    it is broken otherwise, when one part would hold another's key, since the
+    bracket it misses is then an earlier one, or when it does more than show
+    something (:data:`_SHOWN_KEYS`): a request and a plan are asked for again,
+    with what is wrong with them, and candidates are :func:`candidates_blocks`'
+    to read."""
     try:
-        payload = json.loads(body + missing)
+        payload = json.loads(body + "}")
     except ValueError:
         return None
-    shown = named <= _SHOWN_KEYS | {"datasetCandidates"}
-    return payload if isinstance(payload, dict) and set(payload) == named and shown else None
+    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
+    return payload if isinstance(payload, dict) and set(payload) == named and named <= _SHOWN_KEYS else None
 
 
 def parse_parts(body: str) -> list[dict] | None:
@@ -1805,7 +1795,8 @@ class CandidatesBlock(NamedTuple):
     #: Where it begins and ends in the text, its fence included.
     start: int
     end: int
-    #: Its JSON as the model wrote it, and what that holds: None when it does not parse.
+    #: Its JSON, with any bracket it misses at its end, and what that holds:
+    #: None when it does not parse, its JSON then as the model wrote it.
     body: str
     payload: dict | None
     #: Whether the text ends before its fence closes, and before its JSON is whole.
@@ -1822,6 +1813,8 @@ _FENCE_BEFORE_RE = re.compile(r"`{3,}([^`\n]*)\n\s*\Z")
 #: closes the block, and with one it opens another.
 _NEXT_FENCE_RE = re.compile(r"(?:\n[ \t]*|(?<=[}\]])[ \t]*)`{3,}(\w?)")
 _CANDIDATES_KEY_RE = re.compile(r"\bdatasetCandidates[\"']?\s*:")
+#: A string of JSON, whose own brackets close nothing.
+_JSON_STRING_RE = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
 _JSON_DECODER = json.JSONDecoder()
 
 
@@ -1831,7 +1824,7 @@ def candidates_blocks(text: str) -> list[CandidatesBlock]:
     (:func:`extract_content`) and in the reply of a Dataset Finder another
     agent asked (``delegates._extract_candidates_reply``) alike. It is a JSON
     object that begins a line, in a fence of any tag or in none. In a fence
-    that closes it may miss brackets at its end (:func:`_mended`), and in one
+    that closes it may miss brackets at its end (:func:`_closed`), and in one
     that never does it is read when it is whole. One that does not parse is
     a block too, with no payload."""
     found: list[CandidatesBlock] = []
@@ -1861,8 +1854,23 @@ def _block_from(text: str, at: int) -> CandidatesBlock:
         return CandidatesBlock(start, closes.end() if closes else end, text[at:end], payload, False)
     if closes is not None:
         body = text[at:closes.start()]
-        return CandidatesBlock(start, closes.end(), body, _mended(body), False)
+        return CandidatesBlock(start, closes.end(), *(_closed(body) or (body, None)), False)
     return CandidatesBlock(start, len(text), text[at:], None, fence is not None)
+
+
+def _closed(body: str) -> tuple[str, dict] | None:
+    """*body* with the brackets it leaves open closed at its end, and what
+    that holds, when that is all it misses: its rows are all there. None when
+    it is broken otherwise, or when one part would hold another's key, since
+    a bracket it misses is then an earlier one, as :func:`_mended` tells."""
+    brackets = _JSON_STRING_RE.sub("", body)
+    whole = body + "".join(_CLOSES[_OPENS.index(brackets[at])] for at in reversed(_left_open(brackets)))
+    try:
+        payload = json.loads(whole)
+    except (ValueError, RecursionError):
+        return None
+    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
+    return (whole, payload) if isinstance(payload, dict) and named <= set(payload) else None
 
 
 def _asks(reply: str, parts: list[dict]) -> bool:
@@ -1882,9 +1890,9 @@ def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[s
     words around it kept: a list of data is a card wherever it stands, one
     card when the reply writes it twice. What only shows something beside the
     candidates, in their block, comes with them, but for follow-up prompts
-    when the reply's last block has its own. A block that breaks the contract
-    stays, and so does every one of a reply that asks for something
-    (:func:`_asks`)."""
+    when the reply's last block has its own. Of a block that breaks the
+    contract, and of every one of a reply that asks for something
+    (:func:`_asks`), the words keep the rows' text."""
     offered: list[tuple[CandidatesBlock, list[dict]]] = []
     for block in candidates_blocks(visible) if isinstance(visible, str) else ():
         held = parse_parts(block.body) if block.payload is not None else None
@@ -1892,7 +1900,7 @@ def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[s
         if "datasetCandidates" in types and types <= {"datasetCandidates", "card", "suggestedPrompts", reports.TYPE}:
             offered.append((block, held))
     if not offered or _asks(reply, parts):
-        return visible, parts
+        return _without_candidates_markup(visible), parts
     prompted = any(part["type"] == "suggestedPrompts" for part in parts)
     words, cards, at = [], [], 0
     for block, held in offered:
@@ -1900,8 +1908,9 @@ def _with_its_candidates(reply: str, visible: str, parts: list[dict]) -> tuple[s
         at = block.end
         cards += [part for part in held if part not in (*cards, *parts)
                   and not (prompted and part["type"] == "suggestedPrompts")]
-    words.append(visible[at:])
-    return "\n\n".join(piece.strip() for piece in words if piece.strip()), [*cards, *parts][:MAX_PARTS]
+    # Each piece on its own: a fence one leaves open does not reach over the card.
+    words = [str(_without_candidates_markup(piece)).strip() for piece in (*words, visible[at:])]
+    return "\n\n".join(filter(None, words)), [*cards, *parts][:MAX_PARTS]
 
 
 def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]]:
@@ -1932,9 +1941,7 @@ def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]
     is returned byte for byte.
     """
     visible, parts = _split_parts(reply)
-    if not calls:
-        visible, parts = _with_its_candidates(reply, visible, parts)
-    return _without_candidates_markup(visible), parts
+    return (_without_candidates_markup(visible), parts) if calls else _with_its_candidates(reply, visible, parts)
 
 
 def _split_parts(reply: str) -> tuple[str, list[dict]]:

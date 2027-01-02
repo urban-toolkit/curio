@@ -174,28 +174,15 @@ class TestParseParts:
         REQUEST,
         DELEGATION,
         PLAN,
+        CANDIDATES,
         {**PROMPTS, "futurePartType": {}},
-        {**CANDIDATES, **PLAN},
-    ], ids=["tool", "delegation", "plan", "unknown-key", "a-plan-beside-candidates"])
+    ], ids=["tool", "delegation", "plan", "candidates", "unknown-key"])
     def test_a_block_that_asks_for_something_is_never_mended(self, payload):
         """It is asked for again, with what is wrong with it."""
         body = json.dumps(payload)
 
         assert content.parse_parts(body)
         assert content.parse_parts(body[:-1]) is None
-
-    @pytest.mark.parametrize("payload", [CANDIDATES, {**CANDIDATES, **PROMPTS}], ids=["alone", "beside-prompts"])
-    def test_candidates_that_miss_only_brackets_at_their_end_are_read(self, payload):
-        """Every row is there, so the person gets the card. What misses more,
-        or a bracket before others, is broken."""
-        body = json.dumps(payload)
-        whole = content.parse_parts(body)
-        brackets = len(body) - len(body.rstrip("]}"))
-
-        assert whole and brackets > 1
-        assert all(content.parse_parts(body[:-missing]) == whole for missing in range(1, brackets + 1))
-        assert content.parse_parts(body[:-brackets - 1]) is None
-        assert content.parse_parts(body + "}") is None
 
     @pytest.mark.parametrize("held", [REPORT, CANDIDATES], ids=["a-report", "candidates"])
     def test_a_block_that_misses_an_earlier_bracket_is_not_mended(self, held):
@@ -853,6 +840,22 @@ class TestCandidatesWhereverTheyStand:
         assert "\n- A photo · " in f"\n{visible}" and "\n- Another photo · " in visible
         assert all(line in visible for line in words.splitlines())
 
+    @pytest.mark.parametrize("payload", [CANDIDATES, {**CANDIDATES, **PROMPTS}, {**CANDIDATES, "futurePartType": {}}],
+                             ids=["alone", "beside-prompts", "beside-an-unknown-key"])
+    def test_a_list_that_misses_only_brackets_at_its_end_is_a_card(self, payload):
+        """Every row is there. One that misses more, or a bracket before
+        others, is broken, and so is a plan's block that holds one."""
+        body = json.dumps(payload)
+        brackets = len(body) - len(body.rstrip("]}"))
+        misplaced = f"{json.dumps(PROMPTS)[:-2]}, {json.dumps(CANDIDATES)[1:]}"
+
+        assert brackets > 1
+        for missing in range(brackets + 1):
+            reply = f"A.\n\n{candidate_blocks.fenced(body[:len(body) - missing])}\n\nB."
+            assert content.extract_content(reply) == ("A.\n\nB.", content.parse_parts(body)), missing
+        for broken in (body[:-brackets - 1], body + "}", misplaced, json.dumps({**payload, **PLAN})[:-1]):
+            assert content.extract_content(f"A.\n\n{candidate_blocks.fenced(broken)}\n\nB.")[1] == [], broken
+
     def test_what_its_block_shows_beside_it_comes_with_it(self):
         beside = {**CANDIDATES, **CARDS, **REPORT, **PROMPTS}
 
@@ -888,6 +891,19 @@ class TestCandidatesWhereverTheyStand:
         assert content.extract_content(f"{code}\n{json.dumps(CANDIDATES)}\n\n  {after}") == (
             f"{code}\n\n{after}", content.parse_parts(json.dumps(CANDIDATES)))
 
+    @pytest.mark.parametrize("before, kept, after", [
+        ("```curio.v1\n{}", "- Trees · catalog · data.test.trees\n- Parks · spaceship", ""),
+        ("```python\nx = 1\n```", "```python\nx = 1\n```", "{}"),
+    ], ids=["its-fence-never-closes", "after-code"])
+    def test_a_list_that_is_no_card_takes_no_word_with_it_from_around_one_that_is(self, before, kept, after):
+        broken = json.loads(json.dumps(CANDIDATES))
+        broken["datasetCandidates"]["lanes"]["catalog"].append({"name": "Parks", "sourceType": "spaceship"})
+        before, after = (words.replace("{}", json.dumps(broken)) for words in (before, after))
+        reply = "\n\n".join(filter(None, [before, _tail(CANDIDATES), after, "Which one?"]))
+
+        assert content.extract_content(reply) == (
+            "\n\n".join(filter(None, [kept, after, "Which one?"])), content.parse_parts(json.dumps(CANDIDATES)))
+
     @pytest.mark.parametrize("asked", [REQUEST, DELEGATION], ids=["a-tool", "a-delegation"])
     def test_a_reply_that_ends_with_a_request_is_that_request_and_its_list_stays_lines(self, asked):
         reply = f"A.\n\n{_tail(CANDIDATES)}\n\nB.\n\n{_tail(asked)}"
@@ -905,8 +921,21 @@ class TestCandidatesWhereverTheyStand:
             visible, parts = content.extract_content(reply)
             assert parts == [] and ITS_LINE in visible, reply
 
-    def test_a_reply_beside_a_native_call_is_that_call_and_its_list_stays_lines(self):
-        reply = f"A.\n\n{_tail(CANDIDATES)}\n\nB."
+    @pytest.mark.parametrize("asked, parts", [(REQUEST, []), (DELEGATION, []), (PLAN, ["dataflowPlan"])],
+                             ids=["a-tool", "a-delegation", "a-plan"])
+    def test_a_list_that_misses_a_bracket_changes_nothing_of_a_request_or_a_plan_before_it(self, asked, parts):
+        """Where a reply asks for something, its block is broken JSON, though
+        it could be read: the request before it is the turn's to read
+        (``tool_rounds``), and the plan is the reply's."""
+        visible, found = content.extract_content(f"{_tail(asked)}\n\nA.\n\n{candidate_blocks.fenced(json.dumps(CANDIDATES)[:-1])}")
+
+        assert [part["type"] for part in found] == parts
+        assert visible.endswith(f"A.\n\n{ITS_LINE}")
+
+    @pytest.mark.parametrize("missing", [0, 1], ids=["whole", "short-of-a-bracket"])
+    def test_a_reply_beside_a_native_call_is_that_call_and_its_list_stays_lines(self, missing):
+        body = json.dumps(CANDIDATES)
+        reply = f"A.\n\n{candidate_blocks.fenced(body[:len(body) - missing])}\n\nB."
 
         assert content.extract_content(reply, calls=True) == (f"A.\n\n{ITS_LINE}\n\nB.", [])
 
