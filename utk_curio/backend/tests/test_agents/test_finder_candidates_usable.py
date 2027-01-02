@@ -1208,6 +1208,17 @@ class TestOnlyTheDataIsOffered:
         monkeypatch.setattr(content, "CANDIDATE_MIN_FIT", 987)
         assert "a fit of 987" in delegates._discovery_reply_contract()
 
+    def test_the_finder_is_told_one_thing_of_an_aerial_photo(self):
+        """Its instruction and its delegate's contract asked it to offer one,
+        and to leave a map's base layer, which a photo is too, off the card."""
+        from utk_curio.backend.tests.test_agents.test_python_prose import AGENTS
+
+        instruction = AGENTS / "agent.curio.dataset-finder@1" / "prompts" / "discovery_instruction.md"
+        for told in (instruction.read_text(encoding="utf-8"), delegates._discovery_reply_contract()):
+            assert "base layer" not in told
+            assert "an aerial photo" in told and " reads is a row" in told
+            assert "such as a street map or a photo only drawn under a map" in told
+
     def test_a_row_with_no_fit_is_still_offered(self, app, monkeypatch):
         """The floor is the Finder's own rating: a row it gave none is kept."""
         part = _minted(app, monkeypatch, {
