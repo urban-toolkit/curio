@@ -353,16 +353,20 @@ def model():
     until("the queue holds its job", 60, lambda: door("states")["jobs"])
     print(wrf("show", "1").stdout)
     check("wrf start starts it", wrf("start", "1").returncode == 0)
-    told = []
+    told, took = [], []
 
     def state():
+        began = time.monotonic()
         now = curio.ask(ensemble)["test_3h"]
+        if now["state"] == "running":
+            took.append(time.monotonic() - began)
         if (now["state"], now["step"], now["done"]) not in told:
             told.append((now["state"], now["step"], now["done"]))
             print("    ", *told[-1], f"{now['left_s']} s left" if now["left_s"] is not None else "", flush=True)
         return now["state"] in ("done", "failed", "stopped") and now
 
     ended = until("the run ends", 60 * 60, state)
+    check(f"each of {len(took)} asks was answered in two seconds while the model ran, as a dataflow that opens waits: {max(took, default=0):.2f} s at most", took and max(took) < 2)
     print(wrf("log", "1").stdout)
     check("it is done, with the files of four hours and three domains", ended and ended["state"] == "done" and len(ended["files"]) == 12, ended)
     small = MADE / "small"
