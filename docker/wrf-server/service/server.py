@@ -26,7 +26,7 @@ from pathlib import Path
 
 from document import PACKAGE, Checks, Refused
 from store import FAILED, ON_HOLD, RUNNING, STOPPED, WAITS, Store
-from work import FOR_NEW_RUNS, GB, QueueSilent, Work, forecast_begins, forecast_problem, gmt, hours_done, in_gb, one_line
+from work import FOR_NEW_RUNS, GB, QueueSilent, Work, forecast_begins, forecast_problem, gmt, hours_done, in_gb, lines_of, one_line
 
 PROTOCOL = 1
 PORT, COMMANDS = 8443, "/run/wrf/commands.sock"
@@ -86,7 +86,7 @@ class Desk:
             theirs = one_line(request["version"], 40)
             words = "" if theirs == self.version else (f"\n{self.address} has version {self.version} of Weather Simulations, and this Curio has {theirs}. "
                                                        "Its owner updates it.")
-            return 422, {"refused": f"{refused}{words}"}
+            return 422, {"refused": lines_of(str(refused)) + words}
         except TimeoutError:
             return 503, {"refused": f"{self.address} is busy. Run this node again in a moment."}
         new = set()
@@ -111,7 +111,7 @@ class Desk:
     def _turn(self, run, made):
         """What is before a run that waits its turn: the run right before it by its name, when the same document has that one, or
         else how many there are. Of a run that somebody else asked for, nothing more is told."""
-        before = [other for other in self.store.live() if other["state"] != ON_HOLD and other["started"] < run["started"]]
+        before = [other for other in self.work.ahead() if other["started"] < run["started"]]
         if not before:
             return None
         name = next((line["name"] for line in made["lines"] if line["id"] == before[-1]["id"]), None)
@@ -200,7 +200,7 @@ class Desk:
         lines += ["", f"{self.work.free() / GB:.0f} GB are free."]
         if self.work.queue_says:
             lines.append(f"The queue does not answer: {self.work.queue_says}")
-        for address, (times, last) in self.turned_away.items():
+        for address, (times, last) in list(self.turned_away.items()):
             lines.append(f"{address} was turned away {'once' if times == 1 else f'{times:,} times'}, last on {gmt(last)}. up.sh --allow names the addresses that may ask.")
         return "\n".join(lines)
 

@@ -230,6 +230,9 @@ def test_a_run_that_waits_its_turn_says_what_is_before_it_and_nothing_of_a_stran
     assert [run["says"] for run in said.values()] == ["1 run is before it", "starts after root", "starts after bmj"]
     alone = place.ask(ensemble(other("damped", 1)), send=False)["damped"]
     assert alone["says"] == "3 runs are before it"
+    place.queue.says(strangers["id"], "COMPLETED")
+    place.work.look()
+    assert [run["says"] for run in place.ask(document, send=False).values()] == [None, "starts after root", "starts after bmj"]  # the model has gone on
     assert "secret_plan" not in json.dumps([said, alone]) and strangers["id"] not in json.dumps([said, alone]) and "ben" not in json.dumps([said, alone])
     assert place.ask(ensemble(other("secret_plan", 7)), send=False)["secret_plan"]["says"] is None  # it runs
 
@@ -314,6 +317,28 @@ def test_a_reading_that_began_before_a_new_start_changes_nothing_of_it(place):
 
     now = place.store.numbered(1)
     assert (now["state"], now["unread"], now["attempt"]) == (WAITS, 1, 2)
+
+
+def test_old_news_of_a_run_changes_nothing(place):
+    """Two threads read a run at the same moment. The one that writes first has the last word."""
+    run = place.ask(ensemble("root"))["root"]
+    place.work.look()
+    place.start(run)
+    place.work.look()
+    old = place.store.numbered(1)
+    place.model(run, outputs=4)
+    place.ends(run)
+    place.round()
+    assert place.store.numbered(1)["state"] == DONE
+
+    assert not place.store.update(old, state=RUNNING, step="last hours")
+    place.work._told(old, {"job": 1, "state": "RUNNING", "why": "None"})
+    place.work.look()
+    assert place.store.numbered(1)["state"] == DONE
+
+    failed = {**place.store.numbered(1), "state": FAILED}
+    place.work._clear(failed)  # as a run that is started again in this very moment
+    assert len(list(place.folder(run).glob("*.nc"))) == 4
 
 
 def test_a_run_in_trouble_holds_no_other_run_up(place, capsys):
@@ -426,20 +451,29 @@ def test_an_early_forecast_lies_one_folder_higher_and_begins_before_the_run(plac
 
 
 @pytest.mark.parametrize("content", [b"GRIB" + b"x" * 1000, b"", b"77"])
-def test_a_file_that_came_cut_off_is_not_taken(place, archive, content):
+def test_a_file_that_came_cut_off_is_not_taken(place, archive, content, capsys):
     started(place)
     archive.files.update({f"/gfs.20220331/00/atmos/gfs.t00z.pgrb2.0p25.f{hour:03d}": content for hour in (0, 3)})
-    with pytest.raises(OSError):
-        place.work.fetch()
-    assert all(path.suffix == ".part" for path in (place.path / "gfs/20220331").iterdir())
+    place.work.fetch()
+    assert all(path.suffix == ".part" for path in (place.path / "gfs/20220331").iterdir()) and "run 1: OSError" in capsys.readouterr().out
 
 
-def test_a_disk_that_fills_gets_no_more_of_a_forecast(place, archive):
+def test_a_forecast_in_trouble_holds_no_other_up(place, archive):
+    runs = place.ask(ensemble("root", {"name": "later", "from": "root", "period": {"start": "2022-04-01T00:00Z"}}))
+    place.work.look()
+    for run in runs.values():
+        place.start(run)
+    archive.files.update({f"/gfs.{day}/00/atmos/gfs.t00z.pgrb2.0p25.f{hour:03d}": content for day, content in (("20220331", b"cut off"), ("20220401", b"GRIB7777")) for hour in (0, 3)})
+    place.work.fetch()
+    assert [(place.path / "gfs" / day / "00-3.ready").exists() for day in ("20220331", "20220401")] == [False, True]
+
+
+def test_a_disk_that_fills_gets_no_more_of_a_forecast(place, archive, capsys):
     started(place)
     archive.files.update({f"/gfs.20220331/00/atmos/gfs.t00z.pgrb2.0p25.f{hour:03d}": b"GRIB7777" for hour in (0, 3)})
     place.disk = 30.5 * GB
-    with pytest.raises(OSError, match="the disk is too full for a forecast"):
-        place.work.fetch()
+    place.work.fetch()
+    assert "the disk is too full for a forecast" in capsys.readouterr().out
     assert archive.asked == [] and list((place.path / "gfs/20220331").iterdir()) == []
 
 

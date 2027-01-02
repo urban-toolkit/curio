@@ -64,6 +64,11 @@ def one_line(text, most=MOST_SAID):
     return text if len(text) <= most else f"{text[:most // 4]} ... {text[len(text) - (most - most // 4 - 5):]}"
 
 
+def lines_of(text, most=4000):
+    """*text* for people, line by line."""
+    return "\n".join(one_line(line) for line in text[:most].splitlines())
+
+
 def tail(path, most=65536):
     """The end of a text that the queue's container writes, or nothing when a link or something else stands in its place."""
     try:
@@ -217,12 +222,16 @@ class Work:
         with self.hands:
             jobs = self.door("states")
             live = self.store.live()
-            self._each([run for run in live if run["state"] != ON_HOLD], lambda run: self._told(run, jobs.get(run["id"])))
+            self._each([run for run in live if run["state"] != ON_HOLD and not run["whole"]], lambda run: self._told(run, jobs.get(run["id"])))
             self._each([run for run in live if run["state"] == ON_HOLD and jobs.get(run["id"], {}).get("state") not in LIVE], self.hand_over)
             for run in {run for run, job in jobs.items() if job["state"] in LIVE} - {run["id"] for run in live}:
                 self.door(f"stop {run}")
                 if not self.store.found([run]):
                     shutil.rmtree(self.place / "runs/shared" / run, ignore_errors=True)
+
+    def ahead(self):
+        """The runs that the model still has to run or is running, in the order they were started."""
+        return [run for run in self.store.live() if run["state"] != ON_HOLD and not run["whole"]]
 
     def hand_over(self, run):
         """Write the files of a run into its folder, and give the queue its job, on hold."""
@@ -328,16 +337,23 @@ class Work:
 
     def fetch(self):
         """Download the forecasts of the runs that were started."""
-        runs = self.store.rows("SELECT * FROM runs WHERE state IN ('waits its turn', 'running') AND whole = 0 ORDER BY started")
-        for forecast in dict.fromkeys(forecast_of(run["about"]) for run in runs):
-            ready = self.place / "gfs" / f"{forecast}.ready"
-            if ready.exists():
-                continue
-            try:
-                self._fetch(forecast)
-                ready.touch()
-            except NoForecast as error:
-                self._without_forecast([run for run in runs if forecast_of(run["about"]) == forecast], str(error))
+        self._each(self.ahead(), self._bring)
+
+    def _bring(self, run):
+        """The forecast of a run, and then its .ready file, for which the run's job waits."""
+        forecast = forecast_of(run["about"])
+        ready = self.place / "gfs" / f"{forecast}.ready"
+        if ready.exists():
+            return
+        try:
+            self._fetch(forecast)
+            ready.touch()
+        except NoForecast as error:
+            begins = datetime.strptime(run["about"]["start"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+            if self.store.clock() - begins.timestamp() < DAY:
+                raise  # it may still come
+            self.store.update(run, state=FAILED, says=str(error), ended=self.store.clock(), step=None)
+            self.rounds[self.look].set()
 
     def _fetch(self, forecast):
         cycle, _, last = forecast.partition("-")
@@ -373,14 +389,6 @@ class Work:
                 raise OSError(f"{name} of {day} came cut off")
         part.replace(file)
 
-    def _without_forecast(self, runs, says):
-        """A file that is missing of a forecast that is a day old does not come any more."""
-        for run in runs:
-            begins = datetime.strptime(run["about"]["start"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
-            if self.store.clock() - begins.timestamp() > DAY:
-                self.store.update(run, state=FAILED, says=says, ended=self.store.clock(), step=None)
-                self.rounds[self.look].set()
-
     # --- The disk ---
 
     def tidy(self):
@@ -392,20 +400,25 @@ class Work:
         self._each(ended, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < CLEAR_BELOW else None)
         self._drop_forecasts(now)
         if self.free() < LEAST:
-            for run in self.store.rows("SELECT * FROM runs WHERE state = 'running' AND whole = 0"):
-                self.stop(run, f"It was stopped, as the disk of {self.store.address} was almost full.")
+            for run in self.ahead():
+                if run["state"] == RUNNING:
+                    self.stop(run, f"It was stopped, as the disk of {self.store.address} was almost full.")
 
     def _clear(self, run):
         """Take the model's own files of a run away. What tells of the run stays: its settings and its logs."""
-        folder, settings = self.folder(run), json.loads(run["files"])
-        if folder.is_dir():
-            (folder / "prepared.json").unlink(missing_ok=True)  # first, as another run takes only what is written down there
-            for path in folder.iterdir():
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
-                elif path.name not in settings and path.suffix != ".log":
-                    path.unlink()
-        self.store.update(run, heavy=0)
+        with self.hands:  # so that nobody starts it meanwhile
+            now = self.store.numbered(run["number"])
+            if (now["state"], now["attempt"]) != (run["state"], run["attempt"]):
+                return
+            folder, settings = self.folder(run), json.loads(run["files"])
+            if folder.is_dir():
+                (folder / "prepared.json").unlink(missing_ok=True)  # first, as another run takes only what is written down there
+                for path in folder.iterdir():
+                    if path.is_dir() and not path.is_symlink():
+                        shutil.rmtree(path)
+                    elif path.name not in settings and path.suffix != ".log":
+                        path.unlink()
+            self.store.update(run, heavy=0)
 
     def _drop_forecasts(self, now):
         """A forecast goes two days after the last run that needed it has ended. One that no run has needed stays: a person
@@ -438,13 +451,14 @@ class Work:
         left = self.free() - forecast - folder
         if left < LEAST:
             raise ValueError(f"needs {in_gb(forecast, folder)}. That leaves {max(left, 0) // GB:.0f} GB free, and {LEAST // GB} is the least")
-        before = [other for other in self.store.live() if other["state"] in (WAITS, RUNNING) and not other["whole"]]
+        before = self.ahead()
         with self.hands:
             for path in self.folder(run).glob(f"{run['id']}_d[0-9][0-9]_*.nc"):  # so that each output there is of this start
                 path.unlink()
             self.hand_over(run)
-            self.store.update(run, state=WAITS, started=self.store.clock(), ended=None, says=None, step=None, left_s=None,
-                              attempt=run["attempt"] + 1, whole=0, unread=1, heavy=1)
+            if not self.store.update(run, state=WAITS, started=self.store.clock(), ended=None, says=None, step=None, left_s=None,
+                                     attempt=run["attempt"] + 1, whole=0, unread=1, heavy=1):
+                raise ValueError("has changed just now. Look at it again")
         self.rounds[self.fetch].set()
         return self._when(run, before)
 
@@ -461,4 +475,4 @@ class Work:
     def stop(self, run, says="Its owner stopped it."):
         with self.hands:
             self.door(f"stop {run['id']}")
-        self.store.update(run, state=STOPPED, says=says, ended=self.store.clock(), step=None, left_s=None)
+            self.store.update(self.store.numbered(run["number"]), state=STOPPED, says=says, ended=self.store.clock(), step=None, left_s=None)

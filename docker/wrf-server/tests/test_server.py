@@ -204,6 +204,13 @@ def test_no_file_but_one_of_an_answer_is_given(place, port):
         assert port.request("GET", f"/files/{digest}")[0] == 404
 
 
+def test_a_refusal_that_quotes_a_broken_letter_still_comes(port):
+    document = ensemble("root")
+    document["physics"]["cumulus"] = "Kane\ud800\x1b[2J"
+    status, said = port.ask(document)
+    assert status == 422 and "is not one of" in said["refused"] and said["refused"].replace("\n", "").isprintable()
+
+
 def test_what_a_log_says_comes_as_plain_text_cut_short(place, port):
     run = port.ask(ensemble("root"))[1]["runs"][0]
     place.work.look()

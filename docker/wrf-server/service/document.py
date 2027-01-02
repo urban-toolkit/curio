@@ -73,7 +73,7 @@ def _refuse_setting(section, name, known):
     if section == "time_control":
         raise Refused("namelist: this server takes no setting of time_control, which says what files a run reads and writes.")
     if name not in known.get(section, ()):
-        raise Refused(f"namelist: WRF has no setting {name[:60]!r} in {section[:60]}.")
+        raise Refused(f"namelist: WRF has no setting {name[:60]!r} in {section[:60]!r}.")
 
 
 def _values_of(name, value):
@@ -134,7 +134,7 @@ class Checks:
         except subprocess.TimeoutExpired:
             return {"refused": "This document takes too long to check."}
         if done.returncode:
-            print("a document could not be checked:", done.stderr.decode(errors="replace").strip()[-500:], flush=True)
+            print("a document could not be checked:", ascii(done.stderr.decode(errors="replace").strip()[-500:]), flush=True)
             return {"refused": "This server cannot check the document."}
         if len(done.stdout) > LONGEST_ANSWER:
             return {"refused": "The settings files of these runs are too long."}

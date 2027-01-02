@@ -53,13 +53,17 @@ def wrf(*words):
 
 
 def until(what, seconds, holds):
-    """Wait until *holds* gives something, and return it."""
+    """Wait until *holds* gives something, and return it. A wait in vain shows what the queue and the service say."""
     end, told = time.monotonic() + seconds, None
     while time.monotonic() < end:
         if told := holds():
             break
         time.sleep(1)
-    check(f"{what}, within {seconds} s", told, wrf().stdout)
+    check(f"{what}, within {seconds} s", told)
+    if not told:
+        print(wrf().stdout, run("docker", "exec", "wrf-queue", "squeue", "--states=all", "--format=%i %j %T %r %V %S").stdout,
+              run("docker", "exec", "wrf-queue", "tail", "-n", "40", "/var/log/slurm/slurmctld.log").stdout,
+              *(run("docker", "logs", "--tail", "25", name).stdout for name in ("wrf-service", "wrf-queue")), sep="\n", flush=True)
     return told
 
 

@@ -143,11 +143,12 @@ class Store:
         return found[0] if found else None
 
     def update(self, run, **columns):
-        """New values for columns of *run*, a row as it was read. When the run was started anew since, they are about an earlier
-        start, and nothing changes."""
+        """New values for columns of *run*, a row as it was read. When somebody has changed its state since, or has started it
+        anew, they are old news and nothing changes. Returns whether they were written."""
         with self.change() as db:
-            db.execute(f"UPDATE runs SET {', '.join(f'{name} = ?' for name in columns)} WHERE id = ? AND attempt = ?",
-                       (*columns.values(), run["id"], run["attempt"]))
+            done = db.execute(f"UPDATE runs SET {', '.join(f'{name} = ?' for name in columns)} WHERE id = ? AND attempt = ? AND state = ?",
+                              (*columns.values(), run["id"], run["attempt"], run["state"]))
+            return done.rowcount > 0
 
     def add_file(self, run, name, digest, size, attempt):
         with self.change() as db:

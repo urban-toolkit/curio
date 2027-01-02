@@ -65,7 +65,8 @@ def test_the_files_of_a_run_have_its_id_in_the_place_of_its_name_and_hold_no_pro
 @pytest.mark.parametrize("top, words", [
     ({"namelist": {"time_control": {"auxhist23_interval": 180}}}, "takes no setting of time_control"),
     ({"namelist": {"fdda": {"gfdda_inname": "../../secrets/keys"}}}, "gfdda_inname is a text here"),
-    ({"namelist": {"physics": {"madeup": 1}}}, "WRF has no setting 'madeup' in physics"),
+    ({"namelist": {"physics": {"madeup": 1}}}, "WRF has no setting 'madeup' in 'physics'"),
+    ({"namelist": {"madeup\ud800": {"khdif": 1}}}, "WRF has no setting 'khdif' in 'madeup\\ud800'"),
     ({"namelist": {"dynamics": {"khdif": 10 ** 40}}}, "khdif has a number of 41 digits"),
     ({"namelist": {"domains": {"eta_levels": [1.0] * 2001}}}, "have 2,001 values"),
     ({"script": "rm -rf /"}, "'script' was unexpected"),
