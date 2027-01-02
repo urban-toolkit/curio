@@ -96,10 +96,10 @@ WRF runs `MYJ` with the surface layer `Janjic` alone, `YSU` and `MRF` with `MM5`
 or `MM5 Old`, and `MYNN3` and `BouLac` with any of the three.
 
 **`MYNN3` with `Kessler`, `WSM3` or `Eta (Ferrier)` needs one more line in WRF
-4.8.1.** These three have no snow. The code of MYNN reads it all the same, from
-memory that nothing has set, and a run crashes at random, after minutes or after
-hours. Before WRF is compiled, add the second of these lines below the first, in
-`phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90`:
+4.8.1.** These three have no snow of their own. The code of MYNN reads it all the
+same, from memory that nothing has set, and a run crashes at random, after minutes
+or after hours. Before WRF is compiled, add the second of these lines below the
+first, in `phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90`:
 
 ```fortran
     sqi(k) = zero

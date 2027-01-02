@@ -45,8 +45,8 @@ SCHEMES = {
         "5-layer": {"sf_surface_physics": 1, "fractional_seaice": 0},
     },
 }
-#: The microphysics that have no snow. WRF 4.8.1 reads it all the same in the code of MYNN, from memory that nothing has
-#: set, and crashes at random, unless a line is added to that code (the README).
+#: The microphysics that have no snow of their own. WRF 4.8.1 reads it all the same in the code of MYNN, from memory that
+#: nothing has set, and crashes at random, unless a line is added to that code (the README).
 NO_SNOW = ("Kessler", "WSM3", "Eta (Ferrier)")
 #: The surface layers that WRF runs each boundary layer with (``phys/module_physics_init.F``).
 SURFACE_LAYERS = {
