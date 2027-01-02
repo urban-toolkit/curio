@@ -24,11 +24,11 @@ describe("The deploy's limit on one cached file", () => {
             .split(/^ {2}deploy-(?:dev|stable):$/m)
             .slice(1)
             .map((job) => job.match(/printf ' {4}command: \[[^\n]*/)?.[0] ?? "");
-        // Each also names its search URL after its LLM endpoint, its monitor
-        // folder, and its backend processes, after the mounts.
+        // Each also names its search URL and its servers for runs after its LLM
+        // endpoint, its monitor folder, and its backend processes, after the mounts.
         for (const command of [dev, stable]) {
             expect(command).toMatch(
-                /"24576"%s%s%s%s%s%s%s%s%s\]\\n' "\$llm_args" "\$search_args" "\$weights_args" "\$cache_args" "\$download_args" "\$guest_args" "\$monitor_args" "\$mounts_args" "\$processes_args" >> "\$site"$/,
+                /"24576"%s%s%s%s%s%s%s%s%s%s\]\\n' "\$llm_args" "\$search_args" "\$servers_args" "\$weights_args" "\$cache_args" "\$download_args" "\$guest_args" "\$monitor_args" "\$mounts_args" "\$processes_args" >> "\$site"$/,
             );
         }
     });

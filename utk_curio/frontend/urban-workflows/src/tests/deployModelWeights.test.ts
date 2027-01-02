@@ -33,7 +33,8 @@ describe("The deploy's fetched model weights", () => {
         // Before the top-level secrets the site file may end with.
         for (const job of workflow.split(/^ {2}deploy-(?:dev|stable):$/m).slice(1)) {
             expect(job.indexOf("volumes: [")).toBeGreaterThan(-1);
-            expect(job.indexOf("volumes: [")).toBeLessThan(job.indexOf("secrets: [curio_llm_endpoint]"));
+            expect(job.indexOf("secrets: [%s]")).toBeGreaterThan(-1);
+            expect(job.indexOf("volumes: [")).toBeLessThan(job.indexOf("secrets: [%s]"));
             expect(job.indexOf("curio_volumes='")).toBeGreaterThan(-1);
             expect(job.indexOf("curio_volumes='")).toBeLessThan(job.indexOf("volumes: ["));
         }

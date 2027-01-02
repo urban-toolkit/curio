@@ -48,7 +48,11 @@ describe("The deploy's LLM endpoint", () => {
         expect(text.match(/grep -q -e '"--llm-endpoint-file"' utk_curio\/main\.py/g)).toHaveLength(2);
         expect(text.match(/llm_args=', "--llm-endpoint-file", "\/run\/secrets\/curio_llm_endpoint"'/g)).toHaveLength(2);
         // The checkout's file, the one the job sent, by its absolute path.
-        expect(text.match(/file: %s\/\.secrets\/llm-endpoint\\n' "\$PWD"/g)).toHaveLength(2);
+        expect(
+            text.match(
+                /^( +)if \[ -n "\$llm_args" \]; then\n\1 {2}curio_secrets=curio_llm_endpoint\n\1 {2}secret_files="curio_llm_endpoint: \{file: \$PWD\/\.secrets\/llm-endpoint\}"\n\1fi$/gm,
+            ),
+        ).toHaveLength(2);
         expect(text).not.toMatch(/--llm-(models|model|provider|base-url)\b/);
     });
 
