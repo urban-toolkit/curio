@@ -1,10 +1,21 @@
 """The search rule Curio applies where it filters rows itself
 (``app/common/text_match.py``): its catalogs' searches, a WFS server's layer
-list, storage and service rows, and the source roster."""
+list, storage and service rows, and the source roster.
+
+The searches the page answers itself match by the same rule, written again in
+``src/contracts/textMatch.ts``. ``src/contracts/textMatch.cases.json`` holds
+the two alike: ``src/tests/contracts/textMatchCases.test.ts`` runs it there,
+and ``test_a_search_finds_what_the_page_finds`` here."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
+
+from utk_curio.common import shared_constants
+
+CASES = json.loads((shared_constants.CONTRACTS_DIR / "textMatch.cases.json").read_text(encoding="utf-8"))["cases"]
 
 
 @pytest.fixture()
@@ -12,6 +23,11 @@ def tm():
     from utk_curio.backend.app.common import text_match
 
     return text_match
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_a_search_finds_what_the_page_finds(tm, case):
+    assert tm.matches(case["query"], *case["texts"]) is case["found"]
 
 
 class TestFold:

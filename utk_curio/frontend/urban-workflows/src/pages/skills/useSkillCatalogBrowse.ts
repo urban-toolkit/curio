@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { matchesWords } from "../../contracts/textMatch";
 import { skillServes, skillsApi, type SkillCard } from "../../services/agents";
 
 /** Which skills the rail shows: all, or the core ones. */
@@ -32,14 +33,10 @@ export interface SkillCatalogBrowseState {
 /** What a skill's action is, as its failure names it. */
 type SkillVerb = "publish" | "unpublish" | "remove";
 
-/** Whether *skill* matches the search *query*: its name, its description or
- *  what it serves. */
+/** Whether *skill* matches the search *query*: each word of it in its name, its
+ *  description or what it serves (`contracts/textMatch.ts`). */
 export function matchesSkillSearch(skill: SkillCard, query: string): boolean {
-  const wanted = query.trim().toLowerCase();
-  if (!wanted) return true;
-  return [skill.name, skill.description, ...skillServes(skill)].some((text) =>
-    text.toLowerCase().includes(wanted),
-  );
+  return matchesWords(query, skill.name, skill.description, ...skillServes(skill));
 }
 
 /**

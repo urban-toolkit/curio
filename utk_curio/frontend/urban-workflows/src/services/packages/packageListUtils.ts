@@ -1,3 +1,4 @@
+import { matchesWords } from "../../contracts/textMatch";
 import { PackagePayload } from "./types";
 import { SortMode } from "./types";
 
@@ -69,17 +70,10 @@ export function catalogAndOwnPackages(
 }
 
 /**
- * Returns true when the package matches a free-text search query
- * against its name, publisher, description and packageId fields.
+ * Returns true when each word of a free-text search query is in the package's
+ * name, publisher, description or packageId (`contracts/textMatch.ts`).
  */
 export function matchesSearch(pkg: PackagePayload, query: string): boolean {
-  if (!query.trim()) return true;
-  const q = query.trim().toLowerCase();
-  return (
-    pkg.name.toLowerCase().includes(q) ||
-    pkg.publisher.toLowerCase().includes(q) ||
-    pkg.description.toLowerCase().includes(q) ||
-    pkg.packageId.toLowerCase().includes(q)
-  );
+  return matchesWords(query, pkg.name, pkg.publisher, pkg.description, pkg.packageId);
 }
 

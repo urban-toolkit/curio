@@ -4,7 +4,9 @@ Used wherever Curio filters rows itself rather than asking a portal to: the
 Data and Scenario Catalogs' searches, what agents search of the Data,
 Scenario, Node and Model Catalogs, and in the Discovery Catalog a WFS server's
 layer list, a storage or service source's declared resources, and the source
-roster.
+roster. The searches the page answers itself match by the twin of
+:func:`matches`, ``src/contracts/textMatch.ts``: change both, with the cases
+both run, ``textMatch.cases.json``.
 
 A search is a handful of words. A row matches when every word appears
 somewhere in its text, in any order, as a whole word or inside a longer one.
