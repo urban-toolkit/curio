@@ -379,6 +379,24 @@ describe("The whole builds' job", () => {
         expect(`${read(STACK)}${jobLines("builds").join("\n")}`).not.toContain("CURIO_SANDBOX_TOKEN");
     });
 
+    test("the page's code its servers run in Node is the checkout's, and answers as it is built", () => {
+        const frontend = "utk_curio/frontend/urban-workflows";
+        const [stage, image] = read(IMAGE).split(/^FROM \$\{MAIN\}\n/m);
+        expect(stage).toMatch(/^FROM \$\{MAIN\} AS page_code$/m);
+        for (const source of ["webpack.autk-data.config.js", "src/", "vendor/"]) {
+            expect(stage).toContain(`\nCOPY ${frontend}/${source} `);
+        }
+        expect(JSON.parse(read(`${frontend}/package.json`)).scripts["build:autk-data"]).toContain("webpack.autk-data.config.js");
+        // It is asked a mode its entry knows, which main's would take for a document to compile.
+        const mode = /^RUN npm run build:autk-data [\s\S]*\| node dist\/autk-data-compile\.cjs (\w+) \| grep /m.exec(stage)?.[1];
+        expect(read(`${frontend}/src/adapters/node/autkDataCompileServer.ts`)).toContain(`process.argv[2] === '${mode}'`);
+        // Its bundle goes over the folder the checkout's own code went in.
+        const copies = [...image.matchAll(/^COPY (.+)$/gm)].map((match) => match[1]);
+        const placed = copies.indexOf(`--from=page_code /src/dist/autk-data-compile.cjs ${frontend}/dist/`);
+        expect(placed).toBeGreaterThan(copies.indexOf("utk_curio/ utk_curio/"));
+        expect(copies).toContain("utk_curio/ utk_curio/");
+    });
+
     test("its ports, its project and its runs' place in the queue are no other job's", () => {
         const own = jobLines("builds").join("\n");
         const ports = ["CURIO_E2E_BACKEND_PORT", "CURIO_E2E_FRONTEND_PORT"].map((name) => new RegExp(`^ {6}${name}: "(\\d+)"$`, "m").exec(own)?.[1]);
