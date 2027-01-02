@@ -72,10 +72,18 @@ c.check("sent, both runs are new and on hold", [(run["state"], run["new"], run["
 c.check("sent again, neither is new, and the node is up to date", not any(run["new"] for run in bring(True)[1].values()) and seen(True) == got.stamps, (seen(True), got.stamps))
 c.until("the queue holds their jobs", 40, lambda: [job["why"] for job in c.door("states")["jobs"]] == ["JobHeldUser"] * 2)
 c.check("wrf shows who asks", "ana, curio.your-uni.edu" in c.wrf().stdout, c.wrf().stdout)
+c.pace(15)  # a minute for each run, so that Curio sees it go on
 c.wrf("start", "1", "2")
 c.until("once started, the node is out of date", 30, lambda: seen(True) != got.stamps and bring()[1]["root"]["state"] == "running")
 waiting = bring()[1]["bmj"]
 c.check("the second run waits its turn, and says after which", (waiting["state"], waiting["says"]) == ("waits its turn", "starts after root"), waiting)
+c.until("the first hours come while the model goes on", 90, lambda: 0 < bring()[1]["root"]["done"] < 3)
+(here / "early").mkdir()
+got, runs = bring()
+early = runs_of(make_load_runs(staging.stage_server_runs(server_runs.handed(json.loads(json.dumps(got.handed))), here / "early"))(setup), output_file=lambda name: str(here / f"early-{name}"))
+c.check("and the node shows them",
+        early["runs"]["hours"].tolist() == [f"{runs['root']['done']} of 3", "0 of 3"] and early["fields"][0]["rain"].count == len(runs["root"]["files"]) and "rain" not in early["fields"][1],
+        (early["runs"], runs))
 c.until("the first run is done", 180, lambda: bring()[1]["root"]["state"] == "done")
 c.until("and the second", 180, lambda: bring()[1]["bmj"]["state"] == "done")
 got, runs = bring()
