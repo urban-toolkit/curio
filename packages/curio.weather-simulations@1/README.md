@@ -87,20 +87,6 @@ gives a run a menu, on a dashboard too.
 WRF runs `MYJ` with the surface layer `Janjic` alone, `YSU` and `MRF` with `MM5`
 or `MM5 Old`, and `MYNN3` and `BouLac` with any of the three.
 
-**`MYNN3` with `Kessler`, `WSM3` or `Eta (Ferrier)` needs one more line in WRF
-4.8.1.** These three have no snow of their own. The code of MYNN reads it all the
-same, from memory that nothing has set, and a run crashes at random, after minutes
-or after hours. Before WRF is compiled, add the second of these lines below the
-first, in `phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90`:
-
-```fortran
-    sqi(k) = zero
-    sqs(k) = zero
-```
-
-The [scheme's own repository](https://github.com/NCAR/MYNN-EDMF) has that line. The
-node names the runs that it concerns.
-
 ### The other settings
 
 `namelist` reaches every setting that WRF has a name for, those of its further
@@ -247,9 +233,8 @@ of the script itself, until a person releases it. The script then:
 3. runs `real.exe` and `wrf.exe`, and checks that every hour has its file, such as
    `root_d01_2030-01-31_00:00:00.nc`.
 
-It stops with the last lines of a program that fails, of the process that broke off
-when the model runs on several. What a run has taken stays in its folder when the
-other run's is deleted.
+It stops with the last lines of a program that fails. What a run has taken stays in
+its folder when the other run's is deleted.
 
 - **Boundary data.** It prepares GFS alone, from the files a person brought,
   under NOAA's names: `gfs.t00z.pgrb2.0p25.f000` and one for every 3 hours after
