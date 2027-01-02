@@ -194,7 +194,8 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=30 --filter=blob:none origin main
-          for sha in $(git log --first-parent -n 30 --format=%H FETCH_HEAD); do
+          # The image the other models' runs of 2027-01-02 had.
+          for sha in 8524fa1c49003ad7edbdeb74a663a8b75364c4ca; do
             image="ghcr.io/${GITHUB_REPOSITORY,,}-ci:${sha}"
             started=$(date +%s)
             if docker pull --quiet "$image" > /dev/null 2>&1; then

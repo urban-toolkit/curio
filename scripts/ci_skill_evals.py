@@ -361,6 +361,13 @@ def cmd_run(args) -> int:
     said = "; ".join(f"{model} by {grader_of[model] or 'itself'}" for model in models)
     _say(f"{len(models)} model(s), each graded: {said}; "
          f"{len(scope.get('measures') or {})} skill(s) measured; {_limits()}")
+    try:
+        from openai import OpenAI
+
+        listed = [one.id for one in OpenAI(api_key=api_key, base_url=base_url, timeout=30).models.list()]
+        _say(scrub("offered: " + (", ".join(sorted(name for name in listed if "claude" in name or "curio" in name)) or "none")))
+    except Exception as exc:  # noqa: BLE001 - a listing that fails keeps no model from being asked
+        _say(scrub(f"offered: not listed, {type(exc).__name__}"))
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
         probes = dict(zip(asked, pool.map(lambda model: probe(model, base_url, api_key, scrub), asked)))
     for model, answer in probes.items():

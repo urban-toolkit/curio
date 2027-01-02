@@ -423,7 +423,8 @@ def from_input(value: str, *, root: Path) -> dict | None:
             "sam3-tracking", "shade", "tile2net", "trips", "vega-lite-charts", "view-field", "widgets"}
     if value in asked:
         return {"version": 1, "measure": value, "why": [f"the dispatch asked for {value}, of the skills left"],
-                "measures": _all([name for name in evals if name in rest], asked[value])}
+                "measures": _all([name for name in evals if name in (
+                    {"shade", "vega-lite-charts", "widgets"} if value == "smoke" else rest)], asked[value])}
     names = [name.strip() for name in value.removeprefix("skills:").split(",") if name.strip()]
     unknown = [name for name in names if name not in evals]
     if unknown:
