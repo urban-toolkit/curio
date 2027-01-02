@@ -841,17 +841,20 @@ export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], na
 }
 
 /**
- * The named layers that input *circle* brings among *frames* in *workspace*,
- * the default one when none is given, each with whether it has a row: what a
- * map that asks the input for a layer is given (contracts/autkGrammar
- * `withLayersFound`). One that the node calls by its own circle's number
- * (`byTheirCircles`) is asked for by the name it came with.
+ * The named layers that input *circle* brings among *frames*, those of a node of
+ * *circles* wired circles, in *workspace*, the default one when none is given,
+ * each with whether it has a row: what a map that asks the input for a layer is
+ * given (contracts/autkGrammar `withLayersFound`). All that comes on a node's
+ * only circle is its input's, each of a Data Pool's tabs among it. One that the
+ * node calls by its own circle's number (`byTheirCircles`) is asked for by the
+ * name it came with.
  */
-export function layersOfInput(frames: readonly GrammarFrame[], circle: number, workspace?: string): InputLayer[] {
+export function layersOfInput(frames: readonly GrammarFrame[], circle: number, workspace: string | undefined, circles: number): InputLayer[] {
   const hasRows = ({ dataType, payload }: GrammarFrame): boolean => (dataType === "geodataframe"
     ? asList((payload as any)?.features).length > 0
     : dataType === "raster" || toRows({ data: payload }).length > 0);
-  return frames.filter((frame) => frame.circle === circle && autkWorkspaceOf(frame) === workspace && (frame.name || frame.came))
+  const brought = circles < 2 && circle === 0 ? frames : frames.filter((frame) => frame.circle === circle);
+  return brought.filter((frame) => autkWorkspaceOf(frame) === workspace && (frame.name || frame.came))
     .map((frame) => ({
       rows: hasRows(frame),
       ...(frame.came ? { name: frame.came[frame.came.length - 1], table: autkTableName(frame) } : { name: frame.name! }),

@@ -1810,7 +1810,7 @@ export const useAutkGrammarBehavior = (
                 // node's input with its edits (mapEditsPreview); a compute
                 // step, which draws nothing, reads what it was fed.
                 const read = await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input));
-                asked = withLayersFound(spec, (input, workspace) => layersOfInput(read.frames, input, workspace));
+                asked = withLayersFound(spec, (input, workspace) => layersOfInput(read.frames, input, workspace, circlesIn(data.input)));
                 spec = asked.spec;
                 let prepared = drawnSourcesFrom(read, spec);
                 // The new layers a Map Editor node feeding the map makes are

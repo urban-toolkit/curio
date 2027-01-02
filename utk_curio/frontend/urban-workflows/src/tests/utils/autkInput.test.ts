@@ -833,7 +833,7 @@ describe("a layer chip in the document reads the frame its input carries (#662)"
     expect(problems).toEqual([]);
 
     const held = await readAutkCircles(nodeInputFromSlots(slots, [0, 1]));
-    const { spec, unread } = withLayersFound(JSON.parse(code), (input, workspace) => layersOfInput(held.frames, input, workspace));
+    const { spec, unread } = withLayersFound(JSON.parse(code), (input, workspace) => layersOfInput(held.frames, input, workspace, 2));
     expect(unread).toEqual([]);
     const loaded = tables(autkSourcesFrom(held, spec));
     expect(spec.map.layerRefs.map(({ dataRef }: any) => loaded[dataRef])).toEqual([pieces, near]);

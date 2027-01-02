@@ -54,6 +54,7 @@ import { act, waitFor } from "@testing-library/react";
 import { MapEvent } from "@urban-toolkit/autk-map";
 import { closeAutkDb, newAutkDb } from "../../../adapters/node/autkDbClose";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
+import { nodeInputFromSlots } from "../../../utils/inputSlots";
 import { inWorkspace } from "../../_support/autkDbOfMaps";
 import { layersOf, layOutCanvases, mapsMade } from "../../_support/autkMapWithoutGpu";
 import { flowEdges, flowNodes, inputsByPath, resetAutkNodeMocks, showToast } from "../../_support/autkNodeMocks";
@@ -423,6 +424,17 @@ describe("a map that asks an input for a city's layers", () => {
         inputsByPath.current.city = cityOf(...kinds.map((kind): [string, string, object] => [`${prefix}${kind}`, kind, shapes[kind]]));
         expect(await drawnOf(both, ASKS)).toEqual({ said: DREW, layers: [...kinds.map((kind) => `${prefix}${kind}`), "Streets"] });
         expect(mockMade).toEqual([]);
+    });
+
+    test("draws them of a city a Data Pool hands on a tab at a time, on its only circle and on one of two", async () => {
+        const tab = (kind: string, geometry: object) => ({ ...table(collection(row(0, geometry))), layerName: `town_${kind}`, layerType: kind });
+        const pool = { dataType: "outputs", data: [tab("surface", SURFACE), tab("parks", PARK), tab("roads", line(0))] };
+        const alone = nodeInputFromSlots([pool], [0]);
+        expect(await drawnOf(alone, { map: { layerRefs: asks("input_0", "surface", "roads") } })).toEqual({ said: DREW, layers: ["town_surface", "town_roads"] });
+        mapsMade.length = 0;
+        expect(await drawnOf(nodeInputFromSlots([FROM_STREETS, pool], [0, 1]), ASKS)).toEqual({
+            said: DREW, layers: ["town_surface", "town_parks", "town_roads", "Streets"],
+        });
     });
 
     test("leaves out one with no row, as one that is not there", async () => {
