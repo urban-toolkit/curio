@@ -334,11 +334,23 @@ def ask(
 
 
 def _bring_files(server: Server, answer: dict, until: float, stopped: Callable[[], bool]) -> None:
-    """Have every file of *answer* here, :data:`ABREAST` at a time, each once.
-    Raises :class:`NoAnswer`, and :class:`_Stopped` for a run that was."""
+    """Have every file of *answer* here, :data:`ABREAST` at a time, each once,
+    in the room they take (``server_runs_store.take_room``). Raises
+    :class:`NoAnswer`, and :class:`_Stopped` for a run that was."""
     sizes = {file["sha256"]: file["size"] for run in answer["runs"] for file in run["files"]}
     left = [(sha256, size) for sha256, size in sizes.items() if not server_runs_store.use(sha256, size)]
-    total, came, over = len(left), queue.SimpleQueue(), threading.Event()
+    if not left:
+        return
+    try:
+        give_back = server_runs_store.take_room(sum(size for _sha256, size in left))
+    except server_runs_store.NoRoom:
+        raise NoAnswer(
+            f"Curio has no room for the files of these runs: it keeps at most {server_runs_store.MOST_HELD >> 30} GiB of "
+            "such files, and others are in use now. Run this node again later."
+        ) from None
+    except OSError as problem:
+        raise _not_kept(server, problem) from problem
+    total, came, over, workers = len(left), queue.SimpleQueue(), threading.Event(), []
 
     def work() -> None:
         while not over.is_set():
@@ -352,9 +364,20 @@ def _bring_files(server: Server, answer: dict, until: float, stopped: Callable[[
             except BaseException as problem:  # noqa: BLE001 - raised on the run's own thread
                 came.put(problem)
 
-    for _ in range(min(ABREAST, total)):
-        threading.Thread(target=sink_keys.carrying(work), name="server-runs", daemon=True).start()
+    def ended() -> None:
+        """Give the room back once no file is still written."""
+        for worker in workers:
+            worker.join()
+        try:
+            give_back()
+        except OSError:
+            log.exception("could not give back the room of a server's files")
+
     try:
+        for _ in range(min(ABREAST, total)):
+            worker = threading.Thread(target=sink_keys.carrying(work), name="server-runs", daemon=True)
+            worker.start()
+            workers.append(worker)
         for count in range(total):
             if stopped():
                 raise _Stopped
@@ -363,19 +386,27 @@ def _bring_files(server: Server, answer: dict, until: float, stopped: Callable[[
             problem = came.get()
             if problem is not None:
                 raise problem
-    finally:
+    except BaseException:
+        # Nobody waits for the files that are under way.
         over.set()
+        threading.Thread(target=ended, name="server-runs-ended", daemon=True).start()
+        raise
+    ended()
 
 
 def _bring_file(server: Server, sha256: str, size: int, within: float) -> None:
     status, data = _told_by(server, "GET", f"/files/{sha256}", size, within)
-    if status != 200 or hashlib.sha256(data).hexdigest() != sha256:
+    if status != 200 or len(data) != size or hashlib.sha256(data).hexdigest() != sha256:
         raise NoAnswer(f"{server.name} did not give a file that it named. Run this node again.")
     try:
         server_runs_store.keep(sha256, data)
     except OSError as problem:
-        said = os.strerror(problem.errno) if problem.errno else type(problem).__name__
-        raise NoAnswer(f"Curio could not keep a file of {server.name} ({said}). Run this node again.") from problem
+        raise _not_kept(server, problem) from problem
+
+
+def _not_kept(server: Server, problem: OSError) -> NoAnswer:
+    said = os.strerror(problem.errno) if problem.errno else type(problem).__name__
+    return NoAnswer(f"Curio could not keep a file of {server.name} ({said}). Run this node again.")
 
 
 def _unreadable(server: Server) -> str:

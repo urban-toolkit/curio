@@ -816,6 +816,114 @@ def test_the_sweep_removes_the_files_no_run_read_for_the_days_of_a_result():
     assert _here() == sorted([stays, read_again]) and kept.KEPT_DAYS == 7 and not store.use(gone, 100)
 
 
+def test_a_file_that_a_run_asks_for_as_the_sweep_goes_stays(monkeypatch):
+    """The sweep looks at all of them first, which takes a while."""
+    older, newer = (_kept_file(n, ago=ago * DAY) for n, ago in enumerate((9, 8)))
+    remove = store._removed
+
+    def asked_for_meanwhile(path, *how):
+        if path.name == older:
+            assert store.use(newer, 100)
+        return remove(path, *how)
+
+    monkeypatch.setattr(store, "_removed", asked_for_meanwhile)
+
+    assert store.sweep(list) == 1 and _here() == [newer]
+
+
+def _held() -> int:
+    return sum(path.stat().st_size for path in (server_runs.root() / "files").rglob("*") if path.is_file())
+
+
+def _bytes_of(answer: dict) -> int:
+    return sum(file["size"] for run in answer["runs"] for file in run["files"])
+
+
+def _nothing_is_under_way() -> None:
+    """Every run has given its room back, which one that failed does once no file of it is still written."""
+    ends = time.monotonic() + 20
+    while True:
+        with store._COMING.held() as coming:
+            if not coming:
+                return
+        assert time.monotonic() < ends, "the room of a run that ended is still taken"
+        time.sleep(0.05)
+
+
+NO_ROOM = (
+    "Curio has no room for the files of these runs: it keeps at most 0 GiB of such files, and others are in use now. Run "
+    "this node again later."
+)
+
+
+def test_what_comes_makes_room_of_the_files_unread_the_longest_or_does_not_come(server, monkeypatch):
+    _started(server, hours=2)
+    old, older, just_now = (_kept_file(n, ago=ago) for n, ago in enumerate((2 * DAY, 3 * DAY, 60)))
+    monkeypatch.setattr(store, "MOST_HELD", _bytes_of(_ask()) + 200)
+
+    assert len(_bring().handed) == 1
+
+    assert older not in _here() and {old, just_now} < set(_here()) and _held() == store.MOST_HELD
+    _nothing_is_under_way()
+    # A third hour has no room beside what was read in the last one, and no file of it is asked for.
+    server.compute(3)
+    monkeypatch.setattr(store, "MOST_HELD", _held() - 100)
+    sent = list(server.sent)
+    assert _bring().refused == NO_ROOM
+    assert server.sent == sent and just_now in _here() and _held() <= store.MOST_HELD
+    _nothing_is_under_way()
+
+
+class _GivesWhenTold(RunServer):
+    """Gives its files once the test says so."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.begun, self.may = threading.Event(), threading.Event()
+
+    def file(self, sha256):
+        self.begun.set()
+        while not self.may.wait(0.05) and not self.over.is_set():
+            pass
+        return super().file(sha256)
+
+
+def test_the_room_of_files_under_way_is_no_other_runs(monkeypatch):
+    other = {"server": "localhost", "ensemble": {"hours": 3, "runs": [{"name": "root", "rain": 7}]}}
+    with asked_by_this_curio(monkeypatch, _GivesWhenTold()) as server:
+        run_servers.ask(config.RUN_SERVERS["localhost"], other["ensemble"], **MODEL, asker=ANA(1))
+        _started(server, hours=1)
+        monkeypatch.setattr(store, "MOST_HELD", _bytes_of(_ask()) + 10)
+        first: list = []
+        bringing = threading.Thread(target=lambda: first.append(_bring()), daemon=True)
+        bringing.start()
+        assert server.begun.wait(30), "no file was asked for"
+
+        assert _here() == [] and _bring(other).refused == NO_ROOM
+
+        server.may.set()
+        bringing.join(30)
+        assert len(first[0].handed) == 1 and len(_here()) == 2 and _held() <= store.MOST_HELD
+        for sha256 in _here():
+            os.utime(server_runs.file_at(sha256), (time.time() - DAY,) * 2)
+        assert len(_bring(other).handed) == 1 and _held() <= store.MOST_HELD
+
+
+def test_a_run_that_fails_gives_its_room_back(server, monkeypatch):
+    _started(server, hours=1)
+    answer, ask = _ask(), run_servers.ask
+    monkeypatch.setattr(store, "MOST_HELD", _bytes_of(answer) + 10)
+    monkeypatch.setattr(run_servers, "ask", lambda *_args, **_how: answer)
+    server.instead = saying(200, b"another")
+    assert "did not give a file that it named" in _bring().refused
+
+    _nothing_is_under_way()
+
+    server.instead = None
+    monkeypatch.setattr(run_servers, "ask", ask)
+    assert len(_bring().handed) == 1
+
+
 def test_past_the_most_it_holds_the_files_unread_the_longest_go_and_none_of_the_last_hour(monkeypatch):
     oldest, older, newer, just_now = (_kept_file(n, ago=ago) for n, ago in enumerate((3 * DAY, 2 * DAY, DAY, 60)))
     monkeypatch.setattr(store, "MOST_HELD", 250)
