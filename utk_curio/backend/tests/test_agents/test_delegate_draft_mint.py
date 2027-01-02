@@ -1506,8 +1506,8 @@ def _the_contracts_shape_filled_in() -> dict:
     from utk_curio.backend.app.agents.application.turns.delegates import _contract
 
     text = json.dumps(_contract("build-request")["shape"])
-    for place, value in {"<name>": "count-trees", "<library>": "pandas",
-                         "<the lowest version the code needs>": "2.1"}.items():
+    for place, value in {"<name>": "count-trees", "<library>": "pandas", "<the lowest version the code needs>": "2.1",
+                         "<a type the input circle takes>": "DATAFRAME", "<a type the output gives>": "VALUE"}.items():
         assert place in text, place
         text = text.replace(place, value)
     shape = json.loads(text)
@@ -1546,6 +1546,25 @@ def test_the_build_request_contract_shows_where_a_node_types_code_and_versions_g
             [template] = manifest["templates"]
             assert built.read(template["source"]).decode("utf-8") == COUNT_TREES
     assert manifest["dependencies"] == {"python": {"pandas": ">=2.1"}, "js": {}, "packages": {}}
+    assert (template["inputPorts"], template["outputPorts"]) == (
+        [{"types": ["DATAFRAME"], "cardinality": "1"}], [{"types": ["VALUE"], "cardinality": "1"}])
+
+
+def test_the_build_request_contract_names_every_type_of_a_port_and_who_needs_a_backend():
+    """A writer shown two empty lists made ports up, and one shown a backend
+    and not told whose it is gave it to a node of plain code: both drafts came
+    to nothing. The types are those the manifest's schema takes."""
+    from pathlib import Path
+
+    from utk_curio.backend.app.agents.application.turns.delegates import _contract
+
+    schema = json.loads((Path(__file__).resolve().parents[4] / "docs" / "schemas" / "node-package.v4.json").read_text(
+        encoding="utf-8"))
+    *most, last = schema["$defs"]["port"]["properties"]["types"]["items"]["enum"]
+    rules = _contract("build-request")["rules"]
+    assert any(f"The types are {', '.join(most)} and {last}" in rule for rule in rules), rules
+    assert any(rule.startswith("backend, a template's backendHandler and the server-code permission belong to a package "
+                               "whose node runs a handler on the server, and to no other") for rule in rules), rules
 
 
 def test_every_text_on_a_draft_says_what_a_new_node_opens_with():

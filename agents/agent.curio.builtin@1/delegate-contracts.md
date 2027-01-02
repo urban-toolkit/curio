@@ -42,8 +42,8 @@ own words on a row's coordinate.
           "hasCode": false,
           "hasWidgets": false,
           "hasGrammar": false,
-          "inputPorts": [],
-          "outputPorts": [],
+          "inputPorts": [{"types": ["<a type the input circle takes>"], "cardinality": "1"}],
+          "outputPorts": [{"types": ["<a type the output gives>"], "cardinality": "1"}],
           "backendHandler": "<declared backend handler name this template's Run invokes (backend templates only)>"
         }
       ],
@@ -88,6 +88,8 @@ own words on a row's coordinate.
   "rules": [
     "every template the draft adds (all of a create's, the new ones of an extend) needs the top-level justification, which the user reads first on the review card, and a label no existing template has: a template that already does the job is reused (insteadOfAuthoring), never drafted again, unless the caller says that the user asked for a package of their own: the justification then says they asked, and names the template that comes closest",
     "a template whose nodes run code (hasCode true) names in its source the file of files that a new node of it opens with, and that file holds the whole code. With no source every new node opens empty: no other key of a template holds code, and nodes only adds nodes to this dataflow",
+    "inputPorts holds one port for each input circle and outputPorts one for the output, each with its types and its cardinality and no other key. The types are DATAFRAME, GEODATAFRAME, VALUE, LIST, JSON and RASTER",
+    "backend, a template's backendHandler and the {{backend.server_code_permission}} permission belong to a package whose node runs a handler on the server, and to no other: a template of plain Python or JavaScript code leaves all three out",
     "dependencies, beside the manifest and never in it, is the one place the build reads versions: every library and package the draft needs, in an extend the target's own too. Give a Python library the lowest version its code needs and no upper bound, such as '>=2.1': it must fit the version Curio runs on",
     "a presentation-only template is engine 'javascript', editor 'none', hasCode false, empty ports, no source",
     "the behavior source registers EXACTLY the template's behavior key: window.curio.registerBehavior(key, (data, nodeState) => ({ contentComponent: <React element> })). Import react normally, render React elements only, never raw HTML",
