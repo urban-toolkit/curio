@@ -3,6 +3,8 @@ overlay, honest failure accumulation, journal writes."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from utk_curio.backend.app.execution import runner, runtime_journal
@@ -612,6 +614,114 @@ class TestDev118NotExecutableTarget:
         # What reaches c is a's own output, forwarded unchanged.
         assert rec.calls[-1][1]["file_path"] == report["nodes"]["a"]["output"]["path"]
         assert rec.calls[-1][1]["dataType"] == report["nodes"]["a"]["output"]["dataType"]
+
+
+AUTK = "curio.builtin/autk-grammar"
+#: An Autark node that only loads the streets of an extract, and one that
+#: loads them and draws them.
+CITY = json.dumps({"data": [{
+    "type": "osm", "outputTableName": "table_osm", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
+    "queryArea": {"bbox": [-74.0125, 40.7032, -74.005, 40.7085]}, "autoLoadLayers": {"layers": ["roads"]},
+}]})
+CITY_MAP = json.dumps({**json.loads(CITY), "map": {"layerRefs": [{"dataRef": "table_osm_roads"}]}})
+#: One that bins the rows of its input, which its data section reads.
+BINS_ITS_INPUT = json.dumps({"data": [{
+    "type": "heatmap", "outputTableName": "bins", "joinDataRef": "input_0", "near": {"distance": 100},
+    "grid": {"rows": 4, "columns": 4},
+}]})
+
+
+class TestAnAutarkNodeThatLoadsData:
+    """Such a node's run in the browser posts its data section, compiled, to
+    the sandbox, and a run on the server posts the same. A run through a node
+    below one handed that node nothing: whole builds' first Python step below
+    an OpenStreetMap load failed with "nothing arrived on input circle 0"."""
+
+    def _flow(self, content, *, above=()):
+        nodes = [*above, _node("city", AUTK, content), _node("count")]
+        ids = [node["id"] for node in nodes]
+        return _spec(nodes, [{"id": f"e{n}", "source": a, "target": b, "targetHandle": "in"}
+                             for n, (a, b) in enumerate(zip(ids, ids[1:]))])
+
+    def test_a_run_through_a_node_below_it_loads_it_and_hands_its_tables_on(self, tmp_curio):
+        from utk_curio.common.autk_data_compiler import compile_data_spec
+
+        rec = _RecordingExec(data_type="list")
+        report = runner.run_through_node(KEY, PID, self._flow(CITY), "count", exec_fn=rec, session_id="s-1",
+                                         exec_user_key=KEY)
+        assert report["ok"] is True, report
+        assert [endpoint for endpoint, _ in rec.calls] == ["/execJs", "/exec"], rec.calls
+        load, count = (payload for _endpoint, payload in rec.calls)
+        # What a play of it posts: the compiler's code as it is, whose imports
+        # start their lines, no input, no circles and no dataset of its own.
+        assert load["code"] == compile_data_spec(CITY)
+        assert load["code"].lstrip("\n").startswith("import { AutkDb")
+        assert (load["file_path"], load["dataType"], load["save_dataset"]) == ("", "", False), load
+        assert "input_slots" not in load
+        assert (load["nodeType"], load["session_id"], load["user_key"]) == (AUTK, "s-1", KEY), load
+        assert (count["file_path"], count["dataType"]) == ("art-1", "list"), count
+        assert report["nodes"]["city"]["output"] == {"path": "art-1", "dataType": "list"}, report["nodes"]
+
+    def test_a_load_that_fails_is_named_and_nothing_below_it_runs(self, tmp_curio):
+        rec = _RecordingExec(fail_for=["lower_mnt.osm.pbf"])
+        report = runner.run_through_node(KEY, PID, self._flow(CITY), "count", exec_fn=rec)
+        assert (report["ok"], report["blocker"]) == (False, "city"), report
+        assert report["nodes"]["city"]["stderrTail"] == "Traceback: KeyError boom"
+        assert len(rec.calls) == 1
+
+    def test_a_load_made_earlier_in_the_batch_is_not_made_again(self, tmp_curio):
+        rec = _RecordingExec()
+        made = {"path": "art-city", "dataType": "list"}
+        report = runner.run_through_node(KEY, PID, self._flow(CITY), "count", exec_fn=rec, prior_outputs={"city": made})
+        assert report["ok"] is True
+        assert [(endpoint, payload["file_path"]) for endpoint, payload in rec.calls] == [("/exec", "art-city")]
+
+    def test_one_that_reads_its_input_is_handed_it_with_no_circles_named(self, tmp_curio):
+        rec = _RecordingExec()
+        report = runner.run_through_node(
+            KEY, PID, self._flow(BINS_ITS_INPUT, above=[_node("labels")]), "count", exec_fn=rec)
+        assert report["ok"] is True, report
+        assert [endpoint for endpoint, _ in rec.calls] == ["/exec", "/execJs", "/exec"], rec.calls
+        load = rec.calls[1][1]
+        assert (load["file_path"], load["dataType"]) == ("art-1", "dataframe") and "input_slots" not in load, load
+
+    def test_a_map_above_a_node_still_hands_on_its_input_and_loads_nothing(self, tmp_curio):
+        """A guard: only a document that does nothing but load is what its
+        node puts out. What a map or a GPU pass makes, only a browser does."""
+        rec = _RecordingExec()
+        runner.run_through_node(KEY, PID, self._flow(CITY_MAP), "count", exec_fn=rec)
+        assert [endpoint for endpoint, _ in rec.calls] == ["/exec"], rec.calls
+
+    def test_the_target_loads_its_own_data_alone_when_asked(self, tmp_curio):
+        """What feeds a map whose data section reads none of it is not run,
+        and the load, which is not what the map puts out, leaves no record."""
+        rec = _RecordingExec()
+        report = runner.run_through_node(
+            KEY, PID, self._flow("", above=[_node("labels")]), "city", exec_fn=rec, candidate_content=CITY_MAP,
+            load_data=True)
+        assert report["ok"] is True and report["notExecutable"] is False, report
+        assert [endpoint for endpoint, _ in rec.calls] == ["/execJs"], rec.calls
+        assert runtime_journal.read_record(KEY, PID, "city") is None
+
+    @pytest.mark.parametrize("refused", [True, False], ids=["the-document", "this-server"])
+    def test_a_load_that_does_not_compile_is_the_documents_or_this_servers(self, tmp_curio, monkeypatch, refused):
+        """A document the compiler refuses is its node's failure, with the
+        compiler's words. No Node here, or none in time, is the server's."""
+        from utk_curio.common import autk_data_compiler
+
+        def _compile(_text):
+            raise autk_data_compiler.AutkCompileError("map[0].layerRefs is now layers", refused=refused)
+
+        monkeypatch.setattr(autk_data_compiler, "compile_data_spec", _compile)
+        rec = _RecordingExec()
+        report = runner.run_through_node(KEY, PID, self._flow(CITY), "count", exec_fn=rec)
+        assert report["ok"] is False and rec.calls == []
+        if refused:
+            assert report["blocker"] == "city" and report["infrastructure"] is None, report
+            assert report["nodes"]["city"]["stderrTail"] == "map[0].layerRefs is now layers"
+        else:
+            assert report["blocker"] is None, report
+            assert report["infrastructure"] == "map[0].layerRefs is now layers", report
 
 
 class TestDev118PriorOutputs:

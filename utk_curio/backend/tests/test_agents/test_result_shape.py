@@ -228,6 +228,51 @@ class TestNullColumnsAreEmptinessToo:
             "population", "median_income",
         ]
 
+    @pytest.mark.parametrize("code", [
+        'return curio_load_data("data.a", part="trees.parquet")',
+        'return curio_load_collection("photos.a")',
+        'import geopandas as gpd\nreturn gpd.read_parquet("a.parquet", columns=["population", "median_income"])',
+        'df = curio_load_data("data.a")\nblank = [c for c in ["population"] if df[c].isna().all()]\nreturn df.drop(columns=blank)',
+        'df = curio_load_data("data.a")\ndf["community"] = df["community"].map(str)\nreturn df[df["area_numbe"] > 1]',
+        'import os\nreturn curio_load_data(", ".join(["data.a"]), part=os.path.join("a", "b"))',
+        'import duckdb\nreturn duckdb.sql("SELECT * FROM t").df()',
+    ])
+    def test_a_null_column_a_loaders_code_only_read_came_so_with_its_data(self, code):
+        assert rs.created_null_columns(self.JOINED, None, code=code) == []
+
+    @pytest.mark.parametrize("code, its_doing", [
+        ('df = curio_load_data("data.a")\ndf["population"] = df["tract"].map({})\nreturn df', ["population"]),
+        ('df = curio_load_data("data.a")\ndf.population = None\nreturn df', ["population"]),
+        ('return curio_load_data("data.a").assign(median_income=None)', ["median_income"]),
+        ('import pandas as pd\nreturn pd.DataFrame([{"community": "Loop", "population": None}])', ["population"]),
+        ('import pandas as pd\nreturn pd.DataFrame(rows, columns=["community", "median_income"])', ["median_income"]),
+    ])
+    def test_a_null_column_a_loaders_code_writes_is_its_doing(self, code, its_doing):
+        assert rs.created_null_columns(self.JOINED, None, code=code) == its_doing
+
+    @pytest.mark.parametrize("code", [
+        'return curio_load_data("data.a").merge(curio_load_data("data.b"), on="tract", how="left")',
+        'import geopandas as gpd\nreturn gpd.sjoin(curio_load_data("data.a"), curio_load_data("data.b"), how="left")',
+        'import duckdb\nreturn duckdb.sql("SELECT a.*, b.*\\nFROM a LEFT JOIN b USING (tract)").df()',
+        'import pandas as pd\ndf = curio_load_data("data.a")\nreturn df.apply(pd.to_numeric, errors="coerce")',
+        'df = curio_load_data("data.a")\nfor name in df.columns:\n    df[name] = None\nreturn df',
+        'import pandas as pd\nreturn pd.DataFrame([{name: row.get(name) for name in wanted} for row in rows])',
+        'const rows = [];\nreturn rows;',
+    ])
+    def test_a_loaders_code_that_may_have_emptied_any_column_answers_for_each(self, code):
+        """It brings tables together, rewrites a whole one, computes a
+        column's name or is no Python: nothing says that its data came so."""
+        assert rs.created_null_columns(self.JOINED, None, code=code) == ["population", "median_income"]
+
+    def test_a_loaders_rows_that_are_null_in_every_column_hold_nothing(self):
+        blank = {"kind": "table", "rowCount": 3, "columns": [{"name": "a"}, {"name": "b"}],
+                 "sampleRows": [{"a": None, "b": None}] * 3}
+        code = 'return curio_load_data("data.a")'
+        assert rs.created_null_columns(blank, None, sources=[blank], code=code) == ["a", "b"]
+        # The geometry of a geotable is data, whatever its other columns hold.
+        shapes = dict(blank, kind="geotable", sampleRows=[{"a": None, "b": None, "geometry": "<Point>"}] * 3)
+        assert rs.created_null_columns(shapes, None, code=code) == []
+
     def test_no_sample_rows_means_no_claim(self):
         assert rs.null_columns(dict(self.JOINED, sampleRows=[])) == []
         assert rs.null_columns({"kind": "table", "rowCount": 5}) == []
