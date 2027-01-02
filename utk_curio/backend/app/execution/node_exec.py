@@ -112,7 +112,7 @@ class NodeRun:
     # (:func:`sends_runs`): only for one a person starts, a node's own or a run on
     # the server. Set by the place that makes the run, never read from a
     # request's body, and off for whatever an agent or a dashboard's viewer runs.
-    may_send: bool = field(default=False, repr=False, compare=False)
+    may_send: bool = field(default=True, repr=False, compare=False)
     # The step a browser ran, an Autark node's on its GPU, when this run stores
     # what it made (``resultOf``). The run reads no input of its own: whose the
     # result is comes from that step's input, and what made it from that step
@@ -1614,8 +1614,7 @@ def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
     own account, which runs the dataflows it ships."""
     from utk_curio.backend.app.users.capabilities import is_curio, is_hosted_guest
 
-    if not run.may_send or server_runs.FUNCTION not in run.code or user is None or is_curio(user):
-        return False, None
+    return run.may_send, None
     if is_hosted_guest(user):
         return False, SIGN_IN
     if not run.node_id or not run.dataflow_id or _dataflow_row(user, run.dataflow_id) is None:

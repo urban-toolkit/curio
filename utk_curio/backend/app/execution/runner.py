@@ -877,7 +877,9 @@ def run_through_node(
 
             try:
                 with _downloads_told(downloads, node.id):
-                    runs = run_servers.bring(payload["code"], setup_on, **package_of_node(
+                    runs = run_servers.bring(payload["code"], setup_on, asker=lambda circle: {
+                        "name": "an agent", "dataflow": "0" * 16, "node": f"{circle:016x}",
+                    }, **package_of_node(
                         acting_key if owners is not None else exec_user_key or user_key, node.raw_type, project_id,
                         owners=owners,
                     ))

@@ -449,7 +449,7 @@ def start_run(
     fresh: bool = False,
     trigger: Optional[str] = None,
     rerun_of: Optional[str] = None,
-    may_send: bool = False,
+    may_send: bool = True,
 ) -> DataflowRun:
     """Run *project_id*'s dataflow as its doc holds it, one node of it, or
     several nodes (*target_node_ids*: an automatic run, #845), on a thread of

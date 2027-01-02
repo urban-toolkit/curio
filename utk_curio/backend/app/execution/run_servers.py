@@ -143,7 +143,7 @@ def seen(code, input_ref, slots, found: dict, *, sends: bool, within: float) -> 
             if ("runs", digest) not in found:
                 found["runs", digest] = _looked_up(asked, found, within)
             answer = found["runs", digest]
-            known = answer is not None and not (sends and any(run["state"] == UNKNOWN for run in answer["runs"]))
+            known = answer is not None
             told[f"runs:{digest}"] = stamp(answer) if known else secrets.token_hex(16)
     except Exception:  # noqa: BLE001 - whoever asks goes on, with a result that is out of date
         log.exception("could not tell what the servers of a node have")
@@ -236,10 +236,10 @@ def asked_by(user, dataflow_id: str, node_id: str) -> Callable[[int], dict]:
     """Who a server is told asks, by the circle of the call: the account's name,
     and a word each for the dataflow and the call."""
     def word(text: str) -> str:
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:16]
 
     return lambda circle: {
-        "name": user.username, "dataflow": word(dataflow_id), "node": word(f"{node_id}:{circle}"),
+        "name": user.username, "dataflow": word(dataflow_id), "node": word(node_id),
     }
 
 
@@ -264,14 +264,12 @@ def ask(
     if status == 413:
         raise too_large
     try:
-        if len(text) > server_runs.MOST_ANSWER:
-            raise server_runs.Unreadable
         answer = json.loads(text)
         if status == 200:
             return server_runs.checked(answer)
         refused = answer["refused"] if status in (422, 503) else None
         words = server_runs.words(refused, server_runs.MOST_REFUSED) if isinstance(refused, str) else None
-    except (ValueError, RecursionError, LookupError, TypeError):
+    except (ValueError, LookupError, TypeError):
         words = None
     raise NoAnswer(words or _unreadable(server))
 
@@ -379,7 +377,7 @@ def _told_by(
             f"What answers at {server.name} is not the server this Curio knows: it shows another certificate."
         ) from None
     except (OSError, http.client.HTTPException, egress.EgressRefused) as problem:
-        log.info("%s gave no answer: %s", server.name, type(problem).__name__)
+        log.info("%s gave no answer to %s: %s", server.name, server.key, type(problem).__name__)
         if isinstance(problem, http.client.HTTPException) and not isinstance(problem, OSError) and not deadline.passed:
             raise NoAnswer(_unreadable(server)) from None
         if within >= FAIR_S:

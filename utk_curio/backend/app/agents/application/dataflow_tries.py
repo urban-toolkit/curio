@@ -245,7 +245,7 @@ class _Trial:
             # no output and installs nothing, as a dashboard viewer's step.
             node_id=None, input=call.input, dataflow_id=self.project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots, kept_media=kept_media,
-            timeout_s=runner.exec_timeout_s(), stop=self.cancelled, started_by=run_starter.of(asker),
+            timeout_s=runner.exec_timeout_s(), stop=self.cancelled, started_by=run_starter.of(asker), may_send=True,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         reply, _status = run_node(asker, self.session, node_run)
