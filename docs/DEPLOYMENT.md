@@ -696,6 +696,11 @@ certificate=<the server's certificate, DER in base64, on one line>
 
 Lines starting with `#` or `;` are comments.
 
+On the machine of a server made with `docker/wrf-server/`,
+`docker/wrf-server/wrf key <this Curio's host>` prints the section. Such a server
+answers only the addresses that its owner allowed: this Curio's requests come
+from the address of the machine it runs on.
+
 To set it up on a server:
 
 1. Write the file as you write the [LLM endpoint file](#llm-configurations):
