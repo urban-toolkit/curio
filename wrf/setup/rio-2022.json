@@ -1,0 +1,25 @@
+{
+  "description": "ProWis's run of its paper's Figure 1a, to try WRF on a server of our own",
+  "period": { "start": "2022-03-31T00:00Z", "hours": 48 },
+  "domains": {
+    "cellSize": 18000,
+    "boxes": [
+      [-49.7767, -27.6107, -38.2233, -17.0869],
+      [-47.1509, -24.9376, -40.674, -20.2434],
+      [-44.5835, -23.6053, -41.6076, -21.88]
+    ]
+  },
+  "boundaryData": "GFS",
+  "physics": {
+    "microphysics": "Kessler",
+    "cumulus": "Kain-Fritsch",
+    "boundaryLayer": "MYNN3",
+    "surfaceLayer": "MM5",
+    "landSurface": "Noah-MP"
+  },
+  "runs": [
+    { "name": "root" },
+    { "name": "test_3h", "from": "root", "period": { "hours": 3 } },
+    { "name": "bmj", "from": "root", "physics": { "cumulus": "BMJ" } }
+  ]
+}

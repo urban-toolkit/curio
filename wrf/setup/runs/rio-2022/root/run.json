@@ -1,0 +1,30 @@
+{
+ "run": "root",
+ "from": null,
+ "start": "2022-03-31T00:00Z",
+ "end": "2022-04-02T00:00Z",
+ "hours": 48,
+ "everyHours": 1,
+ "boundaryData": "GFS",
+ "domains": [
+  [
+   67,
+   66
+  ],
+  [
+   112,
+   88
+  ],
+  [
+   154,
+   97
+  ]
+ ],
+ "physics": {
+  "microphysics": "Kessler",
+  "cumulus": "Kain-Fritsch",
+  "boundaryLayer": "MYNN3",
+  "surfaceLayer": "MM5",
+  "landSurface": "Noah-MP"
+ }
+}

@@ -1,0 +1,74 @@
+name: WRF server trial
+
+# Builds the image of a WRF server, starts its queue, and runs the weather model for three hours of weather, twice: the
+# second run takes the prepared data of the first. It builds and tests nothing of Curio's, and its branch is not for main.
+on:
+  push:
+    branches: [tmp/wrf-server-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+      - name: Room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+          nproc; free -g; df -h / /mnt || true
+          place=$HOME/wrf
+          if mountpoint -q /mnt && [ "$(df --output=avail /mnt | tail -1)" -gt "$(df --output=avail / | tail -1)" ]; then
+            sudo mkdir -p /mnt/wrf && sudo chown "$USER" /mnt/wrf && place=/mnt/wrf
+          fi
+          mkdir -p "$place" && cp -R wrf/setup "$place/setup" && mkdir -p "$place/runs" && cp -R wrf/trial-runs/trial "$place/runs/trial"
+          echo "PLACE=$place" >> "$GITHUB_ENV"
+      - name: Image
+        run: |
+          date
+          docker build --progress plain --build-arg JOBS=4 -t wrf:4.8.1 "$PLACE/setup" > build.log 2>&1 || { tail -n 120 build.log; exit 1; }
+          date
+          grep -E '^#[0-9]+ DONE' build.log
+          docker image ls wrf
+      - name: Data
+        run: |
+          time bash "$PLACE/setup/get_data.sh" 20220331 00 3
+          du -sh "$PLACE/land" "$PLACE/gfs"; df -h "$PLACE"
+      - name: Queue
+        run: |
+          bash "$PLACE/setup/up.sh"
+          "$PLACE/bin/sinfo"
+          ls "$PLACE/runs" "$PLACE/runs/rio-2022"
+      - name: Runs
+        run: bash wrf/trial.sh "$PLACE" kessler thompson
+      - name: A port of this machine
+        run: |
+          bash "$PLACE/setup/reach.sh"
+          curl -s -m 5 "http://$(hostname -I | cut -d' ' -f1):8443/"
+      - name: What the model wrote
+        run: |
+          mkdir -p kept
+          for file in "$PLACE"/runs/trial/kessler/kessler_d0*.nc; do
+            docker run --rm -v "$PLACE/runs:$PLACE/runs:ro" -v "$PWD/kept:/kept" wrf:4.8.1 nccopy -d 5 \
+              -V Times,XTIME,XLAT,XLONG,RAINC,RAINNC,RAINSH,T2,Q2,PSFC,U10,V10,HGT,P,PB,PH,PHB,T,QVAPOR,U,V,W,MAPFAC_M,MAPFAC_U,MAPFAC_V \
+              "$file" "/kept/$(basename "$file" | tr : -)"
+          done
+          docker run --rm -v "$PLACE/runs:$PLACE/runs:ro" wrf:4.8.1 bash -c "ncdump -h $PLACE/runs/trial/kessler/kessler_d03_2022-03-31_03:00:00.nc" > kept/header.txt
+          cp "$PLACE"/runs/trial/*/job-*.log kept/ || true
+          cp "$PLACE/runs/trial/thompson/namelist.input" kept/thompson-namelist.input
+          ls -l kept
+      - if: failure()
+        run: |
+          docker logs --tail 50 wrf || true
+          docker exec wrf tail -n 50 /var/log/slurm/slurmctld.log /var/log/slurm/slurmd.log || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: kept
+          path: |
+            kept
+            memory-*.tsv
+            build.log
+          retention-days: 7

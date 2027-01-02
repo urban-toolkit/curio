@@ -1,0 +1,5 @@
+#!/bin/bash
+# sbatch, squeue, scontrol, scancel and sinfo, passed on to the queue in the container under your own user number.
+# up.sh links it under each of those names in bin/. The run folders have the same path inside the container.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+exec docker exec -u "$(id -u):$(id -g)" -w "$ROOT" wrf "$(basename "$0")" "$@"
