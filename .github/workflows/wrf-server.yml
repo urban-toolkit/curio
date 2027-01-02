@@ -7,6 +7,8 @@ name: WRF server
 #               stands a program that leaves its files
 #   model       WRF itself: builds it, and runs three hours of weather from the request to the small files. By hand alone
 on:
+  push:
+    branches: ['tmp/wrf-docker-*']
   pull_request:
     paths:
       - docker/wrf-server/**
