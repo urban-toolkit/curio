@@ -260,6 +260,37 @@ def a_run(curio):
     print(wrf().stdout)
 
 
+LARGEST = """
+import sys
+sys.path.insert(0, "/checkout/tests")
+from datetime import datetime
+import model_output
+for hour in (0, 1):
+    model_output.write(f"/made/{hour}.nc", time=datetime(2022, 3, 31, hour), hour=hour, west=-60, south=-35, cell=9000, rows=479, columns=479, levels=10)
+"""
+READ = """
+import runpy, sys
+sys.argv[0] = "/app/hour.py"
+runpy.run_path(sys.argv[0], run_name="__main__")
+said = dict(line.split(":", 1) for line in open("/proc/self/status"))
+print(*(int(said[peak].split()[0]) * 1024 // 10 ** 6 for peak in ("VmPeak", "VmHWM")))
+"""
+
+
+def the_largest_run():
+    say("An hour of the largest domain that the server takes, in the service's own container")
+    large = PLACE / "runs/large"
+    large.mkdir()
+    made = run("docker", "run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{large}:/made", "wrf-tests", "python3", "-c", LARGEST)
+    began = time.monotonic()
+    done = run("docker", "exec", "wrf-service", "python3", "-I", "-c", READ, large / "1.nc", large / "0.nc", 1, large / "small.tif")
+    took, peaks = time.monotonic() - began, [int(one) for one in done.stdout.split()]
+    print(f"     {took:.1f} s, and at most {peaks} MB of address space and of memory")
+    check("it takes less than 80 % of the 1,200 MB that it may ask for, and of the 2,147 MB of the container",
+          len(peaks) == 2 and peaks[0] < 0.8 * 1200 and peaks[1] < 0.8 * 2147, made.stderr + done.stdout + done.stderr)
+    shutil.rmtree(large)
+
+
 def job_of(run_id):
     """The newest job that the queue has of a run, or one without a number when it has none or does not answer."""
     try:
@@ -500,6 +531,7 @@ def main(what):
         curio = first_start()
         turned_away(curio)
         two_containers()
+        the_largest_run()
         a_run(curio)
         a_link_in_the_folders_place(curio)
         a_folder_that_moves(curio)
