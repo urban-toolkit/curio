@@ -1873,13 +1873,15 @@ def test_the_line_of_the_readme_hands_on_one_variable(answer, wrf_runs, ensemble
 
 def _through_an_isolated_run(value, folder: Path):
     """*value* as the node below reads it, when the node that returned it ran in a process of its own with *folder* for its files: described,
-    its description checked, its files moved into the store, and loaded from there."""
+    its description checked, its files moved into the store, and loaded from there. Its own rasters are closed by then, as that process is gone."""
     from utk_curio.sandbox.isolation import child, protocol
     from utk_curio.sandbox.util.parsers import load_artifact
+    from utk_curio.sandbox.util.rasters import close_datasets
     from utk_curio.sandbox.util.staging import persist_output
 
-    told = protocol.parse_child_result(json.dumps({"ok": True, "output": child.serialize_output(value, str(folder))}), scratch_dir=str(folder))
-    return load_artifact(persist_output(told["output"]))
+    described = json.dumps({"ok": True, "output": child.serialize_output(value, str(folder))})
+    close_datasets(value)
+    return load_artifact(persist_output(protocol.parse_child_result(described, scratch_dir=str(folder))["output"]))
 
 
 def _told(raster) -> tuple:
@@ -1913,6 +1915,7 @@ def test_forty_runs_go_through_what_an_isolated_run_may_open_and_hand_on(store, 
     import resource
 
     from utk_curio.sandbox.isolation.supervisor import DEFAULT_LIMITS
+    from utk_curio.sandbox.util.rasters import close_datasets
 
     runs, folder = [{"name": f"run-{number}"} for number in range(40)], tmp_path_factory.mktemp("scratch")
     same = {"id": "0123456789abcdef", "state": "done", "finished": 2}
@@ -1921,6 +1924,7 @@ def test_forty_runs_go_through_what_an_isolated_run_may_open_and_hand_on(store, 
     try:
         back = _through_an_isolated_run(wrf_runs(answer(_storm(runs=runs), {run["name"]: same for run in runs}), into=folder)["fields"], folder)
         over = ensembles.ensemble_over_time(back)
+        close_datasets(back)
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, before)
     assert len(back) == 40 and len(over["runs"]) == 40 * 2 * len(UNITS)
