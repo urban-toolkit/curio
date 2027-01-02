@@ -287,6 +287,24 @@ def test_a_run_that_the_queue_forgot_is_lost_unless_its_log_says_that_it_is_whol
     assert said["root"]["says"].startswith(f"{NAME} lost this run")
 
 
+def test_a_queue_that_forgot_the_last_start_of_a_run_and_knows_an_earlier_one_has_lost_it(place):
+    run = place.ask(ensemble("root"))["root"]
+    place.work.look()
+    place.start(run)
+    place.ends(run, "CANCELLED", "slurmstepd: error: *** JOB 1 ON queue CANCELLED ***")
+    place.work.look()
+    assert place.ask(ensemble("root"))["root"]["state"] == STOPPED
+
+    place.start(run)
+    place.model(run, outputs=2)
+    place.work.look()
+    assert place.ask(ensemble("root"))["root"]["state"] == RUNNING and len(place.queue.jobs) == 2
+    place.queue.jobs.pop()
+    place.work.look()
+    said = place.ask(ensemble("root"))["root"]
+    assert said["state"] == FAILED and said["says"].startswith(f"{NAME} lost this run")
+
+
 def test_new_hours_take_the_place_of_those_of_an_earlier_start(place):
     document = ensemble("root")
     run = place.ask(document)["root"]
@@ -394,7 +412,7 @@ def test_no_link_that_the_model_s_container_leaves_is_followed(place):
     place.work.look()
     place.start(run)
     folder = place.folder(run)
-    log = folder / f"job-{place.queue.job(run['id'])['job']}.log"
+    log = folder / "job-1.log"
     log.symlink_to(place.path / "secrets/keys")
     place.queue.says(run["id"], "FAILED")
     place.work.look()

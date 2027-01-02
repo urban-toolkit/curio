@@ -234,7 +234,7 @@ class Work:
         return [run for run in self.store.live() if run["state"] != ON_HOLD and not run["whole"]]
 
     def hand_over(self, run):
-        """Write the files of a run into its folder, and give the queue its job, on hold."""
+        """Write the files of a run into its folder, and give the queue its job, on hold. Returns the job's number."""
         folder = self.folder(run)
         folder.mkdir(parents=True, exist_ok=True)
         for name, text in json.loads(run["files"]).items():
@@ -243,23 +243,26 @@ class Work:
             with new.open("x", encoding="utf-8") as out:  # a file of its own, and never what a link there leads to
                 out.write(text)
             new.replace(folder / name)
-        self.door(f"submit {run['id']}")
+        job = self.door(f"submit {run['id']}").get(run["id"])
+        if job is None:
+            raise QueueSilent("the queue took no job")
+        return job["job"]
 
-    def log(self, run, job=None):
-        """The end of the log of a run's job, or of its newest when no job is named."""
+    def log(self, run):
+        """The end of the log of a run's last start."""
         try:
-            folder = self.folder(run)
-            if job is not None:
-                return tail(folder / f"job-{job['job']}.log")
-            logs = [(path.lstat().st_mtime, path) for path in folder.glob("job-*.log")]
-            return tail(max(logs)[1]) if logs else ""
+            return tail(self.folder(run) / f"job-{run['job']}.log")
         except OSError:
             return ""
 
     def _told(self, run, job):
-        """Write down what the queue, or the log of its job, says of a run that was started."""
-        now, log = self.store.clock(), self.log(run, job)
-        state = job["state"] if job else "COMPLETED" if "the run is whole" in log else "LOST"
+        """Write down what the queue says of a run that was started. Its newest job can be one of an earlier start: a queue that
+        was cut off forgets its last seconds. Then the run's log alone tells whether it came to its end."""
+        now, log = self.store.clock(), self.log(run)
+        if job is None or job["job"] != run["job"]:
+            state = "COMPLETED" if "the run is whole" in log else "LOST"
+        else:
+            state = job["state"]
         ended = {"ended": run["ended"] or now, "step": None, "left_s": None}
         if state == "PENDING" and job["why"] == "JobHeldUser" and now - run["started"] > 60:
             news = {"state": ON_HOLD, "started": None}  # it was marked as started, and then not released
@@ -455,9 +458,9 @@ class Work:
         with self.hands:
             for path in self.folder(run).glob(f"{run['id']}_d[0-9][0-9]_*.nc"):  # so that each output there is of this start
                 path.unlink()
-            self.hand_over(run)
+            job = self.hand_over(run)
             if not self.store.update(run, state=WAITS, started=self.store.clock(), ended=None, says=None, step=None, left_s=None,
-                                     attempt=run["attempt"] + 1, whole=0, unread=1, heavy=1):
+                                     attempt=run["attempt"] + 1, job=job, whole=0, unread=1, heavy=1):
                 raise ValueError("has changed just now. Look at it again")
         self.rounds[self.fetch].set()
         return self._when(run, before)

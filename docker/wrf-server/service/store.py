@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS runs (
   step TEXT, says TEXT, left_s INTEGER,
   asked REAL NOT NULL, started REAL, ended REAL,
   attempt INTEGER NOT NULL DEFAULT 0,        -- how often it was started
+  job INTEGER,                               -- the queue's number of the job of the last start
   whole INTEGER NOT NULL DEFAULT 0,          -- the model wrote every file
   unread INTEGER NOT NULL DEFAULT 0,         -- hours of it may still have to be read
   heavy INTEGER NOT NULL DEFAULT 0           -- the model's own files are in its folder
