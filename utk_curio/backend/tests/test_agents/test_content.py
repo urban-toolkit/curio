@@ -1010,13 +1010,16 @@ class TestPromptsWithWordsAfterThem:
 
     def test_the_words_beside_a_request_hold_no_list_and_no_prompts(self):
         """What a turn keeps of a reply once it took its request out."""
-        asked, listed = f"A.\n\n{_tail(REQUEST)}", f"A.\n\n{_tail(CANDIDATES)}"
+        asked, listed, request = f"A.\n\n{_tail(REQUEST)}", f"A.\n\n{_tail(CANDIDATES)}", candidate_blocks.fenced(json.dumps(REQUEST), "json")
 
-        assert content.words_beside(listed, content.parse_parts(json.dumps(CANDIDATES))) == "A."
-        assert content.words_beside(f"A.\n\n{_tail(PROMPTS)}\n\nB.", []) == "A.\n\nB."
-        assert content.words_beside(asked, []) == asked  # a call that did not run
-        # A list that no card of the turn shows stays to read.
-        assert content.words_beside(listed, []) == content.words_beside(f"A.\n\n{json.dumps(CANDIDATES)}", []) == f"A.\n\n{ITS_LINE}"
+        assert content.words_beside(listed, f"{request}\n\n{listed}") == "A."
+        assert content.words_beside(f"A.\n\n{_tail(PROMPTS)}\n\nB.", f"{request}\n\nA.\n\n{_tail(PROMPTS)}\n\nB.") == "A.\n\nB."
+        assert content.words_beside(asked, f"{asked}\n\n{request}") == asked  # a call that did not run
+        # A list that is no card of the reply's stays to read, beside one that is.
+        for bare in (listed, f"A.\n\n{json.dumps(CANDIDATES)}"):
+            assert content.words_beside(bare, f"{bare}\n\n{request}") == f"A.\n\n{ITS_LINE}"
+        other = _tail(json.loads(candidate_blocks.listed("Parks", lane="catalog")))
+        assert ITS_LINE in content.words_beside(f"{listed}\n\n{other}", f"{listed}\n\n{request}\n\n{other}")
 
 
 class TestReportBlocks:

@@ -2012,15 +2012,15 @@ def extract_content(reply: str, *, calls: bool = False) -> tuple[str, list[dict]
     return lists_as_lines(visible), parts
 
 
-def words_beside(text: str, kept: list[dict]) -> str:
-    """The words of *text*, a reply without the request or the plan the turn
+def words_beside(text: str, reply: str) -> str:
+    """The words of *text*, *reply* without the request or the plan the turn
     read in it (``tool_rounds``): a card and follow-up prompts are no words of
-    it. A list of data that is no card among *kept*, the reply's parts, stays
-    as its rows' text, and another request or plan, which did not run, as the
-    model wrote it (:func:`calls_in_curio_blocks`)."""
+    it. A list of data that is no card of *reply*'s (:func:`extract_content`)
+    stays as its rows' text, and another request or plan, which did not run,
+    as the model wrote it (:func:`calls_in_curio_blocks`)."""
     visible, parts = extract_content(text, calls=True)
-    types, held = {part["type"] for part in parts}, {part["type"] for part in kept}
-    lost = types & set(_ASKING_TYPES) or (types & set(CARD_TYPES) and not held & set(CARD_TYPES))
+    cards = extract_content(reply)[1]
+    lost = any(part["type"] in _ASKING_TYPES or (part["type"] in CARD_TYPES and part not in cards) for part in parts)
     return lists_as_lines(text) if lost else visible
 
 
