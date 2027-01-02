@@ -1107,7 +1107,9 @@ class TestNodeBuilderPackages:
     def test_a_package_the_user_asks_for_outright_is_written(self):
         # One request skips the ladder, and it is asked for in so many words:
         # a package of the user's own, or their own node or code as one.
-        # Whoever wants a node still gets a template, or a package to add.
+        # Whoever wants a node still gets a template, or a package to add. In
+        # the trial of 2027-01-02 a rule that only said this was no request
+        # for a package had Haiku look for none, so it says what to do.
         from utk_curio.backend.app.agents.application.turns.delegates import _build_request_contract
 
         text = _holds(self.COORD)
@@ -1115,8 +1117,9 @@ class TestNodeBuilderPackages:
         assert ("with one exception: a user who asks for a package of their own, or for their own node or code as a "
                 "package, gets it written (rung 3), though a listed template runs the same code") in rule
         assert "a need beyond the package contract stays a finding" in rule
-        assert ("Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it "
-                "takes the ladder.") in rule
+        assert ("A user who wants a ready-made or reusable node, such as one for code they paste often, has not asked "
+                "for that: a code template they would fill in again does not give it to them, so look for a package "
+                "that has the node and propose adding it (rung 2).") in rule
         two, three = _section(text, "### The node type ladder").split("\n2. ", 1)[1].split("\n3. ", 1)
         assert "only when NO listed template can adequately hold the task" in two
         assert "only when neither list offers a usable template, or the user asked for a package of their own" in three

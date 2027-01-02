@@ -12,7 +12,7 @@ metadata:
 ---
 ## Reuse first
 
-Reuse first, and take the rungs of the node type ladder in order, stopping at the first that works. Writing a package is the LAST resort, never the first move, with one exception: a user who asks for a package of their own, or for their own node or code as a package, gets it written (rung 3), though a listed template runs the same code. Asking once is enough, and a need beyond the package contract stays a finding. Wanting a node, even a ready-made or reusable one for code they paste often, is no such request: it takes the ladder.
+Reuse first, and take the rungs of the node type ladder in order, stopping at the first that works. Writing a package is the LAST resort, never the first move, with one exception: a user who asks for a package of their own, or for their own node or code as a package, gets it written (rung 3), though a listed template runs the same code. Asking once is enough, and a need beyond the package contract stays a finding. A user who wants a ready-made or reusable node, such as one for code they paste often, has not asked for that: a code template they would fill in again does not give it to them, so look for a package that has the node and propose adding it (rung 2).
 
 ### The node type ladder
 
