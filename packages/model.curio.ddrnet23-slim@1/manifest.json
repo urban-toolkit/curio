@@ -74,6 +74,7 @@
       ],
       "paletteOrder": 0,
       "source": "sources/image-segmentation.py",
+      "summary": "How much of each image each class covers",
       "widgets": [
         {"name": "classes", "type": "text-list", "label": "Classes", "default": []}
       ]

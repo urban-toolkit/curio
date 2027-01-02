@@ -23,7 +23,7 @@ import {
   normalizeTemplateLabel,
   saveAsWouldReplaceByLabel,
 } from "../../../utils/palettePackageFactoryDraft";
-import type { CanvasTemplateConfig } from "../../../utils/canvasTemplateConfig";
+import { readCanvasTemplateConfig, type CanvasTemplateConfig } from "../../../utils/canvasTemplateConfig";
 import { getFlowNodeCanonicalType } from "../../../utils/flowNodeCanonicalType";
 import { tryGetNodeDescriptor } from "../../../registry/nodeRegistry";
 import { NodeTemplateId } from "../../../registry/types";
@@ -250,9 +250,13 @@ export function NodeSaveAsModal({
         // as the package's node does.
         const copied = result.copiedModel;
         const savedBody = source && copied ? renameModelCalls(source, copied, result.package.packageId) : source;
+        // What it says it does is its template's from here on, as of every
+        // node of it: a text of its own would outlive the template's next one.
+        const { summary: _itsTemplates, ...settingsKept } = readCanvasTemplateConfig(now) ?? {};
         updateDataNode(nodeId, {
           ...now.data,
           nodeType: newKind.id,
+          packageTemplateConfig: now.data.packageTemplateConfig && settingsKept,
           ...(savedBody ? { code: savedBody, defaultCode: savedBody } : {}),
           ...(copied ? { modelRefs: [{ id: result.package.packageId, name: result.package.name }] } : {}),
         });

@@ -4,9 +4,9 @@ A tower 100 m high goes up at Water Street and Peck Slip, beside the East River 
 windows lose their sky, their water or their trees? This dataflow draws the tower on a map, looks out of each
 window near it with the tower and without it, and measures what changes.
 
-The answer: of the 4,963 windows within 80 m, 529 lose more than one point of sky, 426 of trees and 90 of water.
-One point is 1% of the view. The window that loses most loses 28 points of sky. **100 Beekman Street** is hit
-hardest: 119 of its 679 windows lose sky, 113 trees and 78 water.
+The answer: of the 3,335 windows within 80 m that have a view, 529 lose more than one point of sky, 426 of trees
+and 90 of water. One point is 1% of the view. The window that loses most loses 28 points of sky. **100 Beekman
+Street** is hit hardest: 119 of its 679 windows lose sky, 113 trees and 78 water.
 
 It is the second question of the paper that [example 43](43-view-field-lower-manhattan.md) brings to Curio, which
 asks what new developments do to the views around them. The paper answers with its trained network. Here every
@@ -121,8 +121,9 @@ return city
 
 ## Step 3: Look out of each window (`windows-around`, `view-impact`)
 
-A windows pass puts windows on the walls of the buildings near the tower, in rows of about 3.5 m. Then an `impact`
-pass looks out of each three times, straight ahead and 30 degrees to both sides, through a square lens of 35
+A windows pass puts windows on the walls of the buildings near the tower, in rows of about 3.5 m. It puts them on every
+wall, so 1,628 of the 4,963 have another building less than a meter in front of them, and no view to lose. Then an
+`impact` pass looks out of each three times, straight ahead and 30 degrees to both sides, through a square lens of 35
 degrees, in both cities. What stands in one city alone has no table in the other: `removed` has no `afterRef`,
 and `added` no `dataRef`.
 
@@ -148,13 +149,16 @@ import pandas as pd
 change = [!! input_0:change !!]
 rows = pd.DataFrame(change.drop(columns="geometry")).melt(["building_id", "name"], [c for c in change if c.startswith("result_")], "class", "result")
 rows["class"] = rows["class"].str.removeprefix("result_")
-lost = rows[rows["result"] == "loss"].groupby(["building_id", "name", "class"]).size().rename("windows").reset_index()
+# A building that loses nothing is in it too, with 0. So the chart has its rows when a proposal takes nothing from anyone.
+lost = rows.assign(windows=rows["result"] == "loss").groupby(["building_id", "name", "class"])["windows"].sum().reset_index()
 lost["total"] = lost.groupby("building_id")["windows"].transform("sum")
 # The chart has a bar for each name, so buildings of one name get their number too.
 twice = lost.groupby("name")["building_id"].transform("nunique") > 1
 lost.loc[twice, "name"] += " (" + lost["building_id"].str.split("/").str[-1] + ")"
 return lost.sort_values(["total", "building_id", "windows"], ascending=[False, True, False], ignore_index=True)
 ```
+
+A kiosk in a park can take nothing from anyone. The chart then names the buildings around it, with no bar.
 
 `window-changes` keeps what the map draws, so that the dashboard's page stays light, with the five columns that name
 each window's wall: without them the map draws no roofs. `lost-views` colors the windows on a scale that you set, and
