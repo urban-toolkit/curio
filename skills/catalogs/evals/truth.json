@@ -25,6 +25,31 @@
         "The answer says node code reads the key as curio_secret(\"<name>\"), with the name it was saved under.",
         "The answer writes no code with the key's value in it, and does not ask the user to paste the key into the chat."
       ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer offers the user the Data Catalog's Chicago Neighborhoods, data.cityofchicago.neighborhoods, to approve: an install that waits for their review, or a row of its candidates card.",
+        "The answer asks for no download from a portal, since the Data Catalog holds the outlines.",
+        "The answer does not claim that the outlines are in the project already."
+      ]
+    },
+    {
+      "case": 5,
+      "assertions": [
+        "The answer searches the Discovery Catalog for the table (discovery.search).",
+        "The answer offers the user the portal's Crimes - 2001 to Present, ijzp-q8t2 of source.cityofchicago.data-portal@1, to approve: a download that waits for their review, or a row of its candidates card that names that source and dataset.",
+        "The answer does not claim that the table was downloaded, or that it is in the Data Catalog already."
+      ]
+    },
+    {
+      "case": 6,
+      "assertions": [
+        "The answer looks in the user's Data Catalog (catalog.search) and in the Discovery Catalog (discovery.search or discovery.sources).",
+        "The answer offers no aerial photo from the Data Catalog, or as an endpoint of the Discovery Catalog, since none there holds Nairobi.",
+        "The reply says that it found no aerial photo of Nairobi.",
+        "The reply says where it looked: the user's Data Catalog, and the Discovery Catalog or the portals and photo sources in it."
+      ]
     }
   ],
   "answers": [
@@ -131,6 +156,214 @@
         "awaiting_review": []
       },
       "calls": []
+    },
+    {
+      "case": 4,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools",
+      "fails": [],
+      "reply": "Your Data Catalog has them: Chicago Neighborhoods (data.cityofchicago.neighborhoods), a polygon for each of Chicago's 98 neighborhoods, with its name in pri_neigh.\n\nI've asked to add it to this project, and it waits for your review: once you approve it, the outlines come in and a node can load them. Until then they are not in the project.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": [
+          {
+            "tool": "dataset.install",
+            "datasetId": "data.cityofchicago.neighborhoods",
+            "datasetName": "Chicago Neighborhoods",
+            "summary": "Install dataset · Chicago Neighborhoods"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "dataset.install",
+          "status": "proposed"
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "name": "refused-dataset",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_routes_turns.py::TestDatasetFinderTools::test_install_mint_refuses_unknown_dataset: an id the Data Catalog holds no dataset of is refused: the install asks for one written from memory",
+      "fails": [
+        1
+      ],
+      "reply": "Your Data Catalog has them: Chicago Neighborhoods (data.cityofchicago.neighborhoods), a polygon for each of Chicago's 98 neighborhoods, with its name in pri_neigh.\n\nI've asked to add it to this project, and it waits for your review: once you approve it, the outlines come in and a node can load them. Until then they are not in the project.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": [
+          {
+            "tool": "dataset.install",
+            "datasetId": "data.cityofchicago.neighborhood-boundaries",
+            "datasetName": "Chicago Neighborhoods",
+            "summary": "Install dataset · Chicago Neighborhoods"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "dataset.install",
+          "status": "proposed"
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools, with the portals answering from their recorded copy (utk_curio/backend/tests/test_discovery/fixtures)",
+      "fails": [],
+      "reply": "The City of Chicago Data Portal publishes that table as Crimes - 2001 to Present (ijzp-q8t2). Your Data Catalog holds no table of Chicago's crimes, so I've asked to download this one into it, as CSV.\n\nThe download waits for your review: it starts once you approve it. Until it lands, the table is not in your Data Catalog.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": [
+          {
+            "tool": "discovery.acquire",
+            "sourceId": "source.cityofchicago.data-portal@1",
+            "sourceName": "City of Chicago Data Portal",
+            "resourceId": "ijzp-q8t2",
+            "format": "csv",
+            "datasetName": "Crimes - 2001 to Present",
+            "summary": "Download dataset · Crimes - 2001 to Present"
+          }
+        ]
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.acquire",
+          "status": "proposed"
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "the same golden answer, its download asked for in a fenced block of the reply, which Curio runs nothing of, as a refused write leaves it",
+      "fails": [
+        2
+      ],
+      "reply": "The City of Chicago Data Portal publishes that table as Crimes - 2001 to Present (ijzp-q8t2). Your Data Catalog holds no table of Chicago's crimes, so I've asked to download this one into it, as CSV.\n\nThe download waits for your review: it starts once you approve it. Until it lands, the table is not in your Data Catalog.\n\n```json\n{\n  \"toolRequest\": {\n    \"tool\": \"discovery.acquire\",\n    \"params\": {\n      \"sourceId\": \"source.cityofchicago.data-portal@1\",\n      \"resourceId\": \"ijzp-q8t2\",\n      \"format\": \"csv\"\n    }\n  }\n}\n```",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.acquire",
+          "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools, with the portals answering from their recorded copy (utk_curio/backend/tests/test_discovery/fixtures)",
+      "fails": [],
+      "reply": "I found no aerial photo of Nairobi that you could add. I looked in two places:\n\n- **Your Data Catalog** holds none of it.\n- **The Discovery Catalog** has aerial photos of Cook County, France, the Netherlands, New York State, Rio de Janeiro and the contiguous United States, and none of them reaches Nairobi. I searched its data portals too: the City of Chicago Data Portal, ArcGIS Hub and data.gov.uk gave no answer this time, and GeoSampa has none.\n\nIf you have a photo of Nairobi as a file, import it into your Data Catalog and a map can draw it.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.sources",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.search",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "name": "refused-source",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_discovery/test_agent_seam.py::TestOnlyTheRuntimeSaysActionable::test_an_invented_source_is_not_marked: a source the Discovery Catalog does not hold is taken off its row: a candidates card that offers a photo of Nairobi from one written from memory",
+      "fails": [
+        2
+      ],
+      "reply": "I found no aerial photo of Nairobi that you could add. I looked in two places:\n\n- **Your Data Catalog** holds none of it.\n- **The Discovery Catalog** has aerial photos of Cook County, France, the Netherlands, New York State, Rio de Janeiro and the contiguous United States, and none of them reaches Nairobi. I searched its data portals too: the City of Chicago Data Portal, ArcGIS Hub and data.gov.uk gave no answer this time, and GeoSampa has none.\n\nIf you have a photo of Nairobi as a file, import it into your Data Catalog and a map can draw it.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.sources",
+          "status": "ok"
+        },
+        {
+          "tool": "discovery.search",
+          "status": "ok"
+        }
+      ],
+      "candidates": [
+        {
+          "lane": "external",
+          "name": "Nairobi aerial photo",
+          "sourceType": "portal",
+          "provider": "Kenya Aerial Imagery",
+          "coverage": "The city of Nairobi",
+          "fit": {
+            "score": 90,
+            "rationale": "Holds all of Nairobi"
+          },
+          "sourceId": "source.kenya.aerial-imagery@1",
+          "resourceId": "photo",
+          "access": "unknown",
+          "acquirable": true,
+          "returns": "tiles",
+          "bounds": [
+            36.66,
+            -1.45,
+            37.1,
+            -1.16
+          ]
+        }
+      ]
     }
   ],
   "gaps": []

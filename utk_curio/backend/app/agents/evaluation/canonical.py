@@ -79,10 +79,17 @@ class TemplateFacts:
     #: ``loadsDataset``: a node of the template loads a dataset into the
     #: dataflow, wherever it sits in the graph.
     loads_dataset: bool = False
+    #: ``view``: a node of the template draws a chart or a map.
+    view: bool = False
 
     @property
     def executable(self) -> bool:
         return bool(template_is_executable(self))
+
+    @property
+    def draws(self) -> bool:
+        """Whether a node of the template shows a chart, a map or a Simple View."""
+        return self.view or self.category == "vis_simple"
 
 
 TemplateIndex = Mapping[str, TemplateFacts]

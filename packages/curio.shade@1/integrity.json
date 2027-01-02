@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "6782ce35f9ac2a2d341bde9bf8486cf15c4e07c5defe34b90b9a10785e4c0286",
-    "manifest.json": "53f098667803cee3392def349a60a33a854bc25f09c4578838c4f3cfd97d501e",
+    "manifest.json": "714cb6773cf539de72a2e9c7c5fd8d76e263d470e6d2577aeed1d06537f6ec6a",
     "skills/shade/SKILL.md": "24f51a62a826ff1230dfde102e34da223ed268849be15b734f0b82f4515d82c7",
     "skills/shade/evals/evals.json": "de30a32d4401021a2adb42a3ac0b93a4dea214af3af16d911c86f0fd2bb956f7",
     "skills/shade/evals/files/drawn-square.json": "7b0adc694a38029a9cc305777da0b4572accb286ed9ebe9b83d793f11beebbfd",

@@ -180,6 +180,20 @@ def _carry_forward_error(result: dict | None) -> dict | None:
     return {"code": code, "error": error, "kind": str(attempt.get("kind") or "")}
 
 
+def recorded_failure(user_key: str, project_id: str, node_id: str, code: object, *, asker) -> dict | None:
+    """The failure the run journal holds of *code*, the node's, as *asker*
+    reads it: its text only when they may read every dataset its run read.
+    None when its last run did not fail on that code."""
+    from utk_curio.backend.app.execution import run_text, runtime_journal
+
+    try:
+        seen = run_text.RunText(asker, store_key=user_key, dataflow_id=project_id)
+        failed = runtime_journal.last_failure(user_key, project_id, node_id, seen=seen.shown)
+        return failed if runtime_journal.failure_matches(failed, code) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _solve_attempts_part(
     spec: dict | None, node_id: str, label: str, result: dict | None,
     *, user_key: str | None = None,

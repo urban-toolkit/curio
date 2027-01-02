@@ -75,6 +75,7 @@ test("the Dockerfile and each compose file that starts a frontend are found", ()
         "docker/docker-compose.ci-isolated.yml",
         "docker/docker-compose.ci-exec-user.yml",
         "docker/docker-compose.ci-stress.yml",
+        "docker/docker-compose.ci-builds.yml",
     ]));
 });
 

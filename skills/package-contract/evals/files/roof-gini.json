@@ -1,0 +1,69 @@
+{
+  "dataflow": {
+    "categories": {"city": ["Chicago"], "topic": ["Greenery"], "complexity": ["Beginner"]},
+    "nodes": [
+      {
+        "id": "green-roofs",
+        "type": "curio.builtin/data-loading",
+        "title": "Green roofs",
+        "x": 200,
+        "y": 200,
+        "content": "roofs = curio_load_data(\"data.cityofchicago.green-roofs\")\n\nreturn roofs",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load Chicago's green roofs: one row per roof, with PRE_DIR (object, the side of the city its address is on) and VEGETATED_SQFT (int64).",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "gini-by-side",
+        "type": "curio.builtin/python-computation",
+        "title": "Gini by side of the city",
+        "x": 1000,
+        "y": 200,
+        "content": "import pandas as pd\n\nroofs = pd.DataFrame([!! input_0 !!])\nroofs = roofs[roofs[\"VEGETATED_SQFT\"] > 0]\n\n\ndef gini(sizes):\n    # 0 when every roof is as large as the next, near 1 when one of them has it all.\n    sizes = sorted(sizes)\n    n = len(sizes)\n    ranked = sum(rank * size for rank, size in enumerate(sizes, start=1))\n    return 2 * ranked / (n * sum(sizes)) - (n + 1) / n\n\n\nby_side = roofs.groupby(\"PRE_DIR\")[\"VEGETATED_SQFT\"]\nreturn by_side.agg(gini).rename(\"gini\").reset_index()",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "How unequal the green roofs' sizes are on each side of the city: PRE_DIR (object), gini (float64, from 0 to 1).",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "gini-chart",
+        "type": "curio.builtin/vis-vega",
+        "title": "Gini chart",
+        "x": 1800,
+        "y": 200,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"How unequal green roofs are, by side of the city\",\n  \"width\": 320,\n  \"height\": 200,\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"x\": {\"field\": \"PRE_DIR\", \"type\": \"nominal\", \"title\": \"Side of the city\"},\n    \"y\": {\"field\": \"gini\", \"type\": \"quantitative\", \"title\": \"Gini coefficient\"}\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "A bar for each side of the city.",
+        "metadata": {
+          "keywords": []
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-green-roofsout-gini-by-sidein",
+        "source": "green-roofs",
+        "target": "gini-by-side",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-gini-by-sideout-gini-chartin",
+        "source": "gini-by-side",
+        "target": "gini-chart",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      }
+    ],
+    "name": "Green roofs by side of the city",
+    "task": "",
+    "timestamp": 1798761600000,
+    "provenance_id": "roof-gini"
+  }
+}

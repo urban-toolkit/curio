@@ -14,6 +14,7 @@ import pandas as pd
 import shapely
 import torch
 
+from .looks import foot_and_roof, in_a_piece
 from .network import ViewField
 
 __all__ = ["estimate_views"]
@@ -22,18 +23,21 @@ __all__ = ["estimate_views"]
 SHARE = "share_"
 #: What a window is known by, as an Autark node's windows pass gives it.
 WINDOW = {"normal", "width", "height"}
-#: How far past the box around the views it learned a field still says something, in metres.
-PAST = 10.0
+#: How far past the views it learned a field still says something: in metres past the box around them, and in degrees of tilt.
+PAST, TILTED = 10.0, 1.0
 
 
-def estimate_views(field, places, *, points=10, seed=0):
+def estimate_views(field, places, buildings=None, *, points=10, seed=0):
     """Ask a trained *field* what is seen from each row of *places*, as a share of the view for each class.
 
     *field* is what Train View Field gives. *places* are points whose third coordinate is the eye's height, in any coordinate
     system. Each looks to its ``bearing``, in degrees clockwise from north, and up by its ``pitch``, or level without one. Or
     they are windows, as an Autark node's windows pass gives them, with ``normal``, ``width`` and ``height``: each counts as
-    the mean of *points* random points on it, looking straight out. A field knows nothing past the area and the heights of
-    the views it learned, so a place there is left out.
+    the mean of *points* random points on it, looking straight out.
+
+    A field knows nothing past the area, the heights and the tilts of the views it learned, nor inside one of *buildings*, a
+    row for each piece. A place there is left out. A window there, or one with a building less than a metre in front of it,
+    keeps its row and has no shares, since a map draws a roof only over walls whose windows it has.
 
     Returns *places*, in the field's own coordinate system, with a column ``share_<class>`` for each class. Those of a view
     add up to 1. They are estimates: Train View Field says how far off its field is.
@@ -43,31 +47,59 @@ def estimate_views(field, places, *, points=10, seed=0):
     if settings["crs"] and places.crs is not None:
         places = places.to_crs(settings["crs"])
         at = _points(places)
-    known = _within_reach(at, settings)
-    if len(places) and not known.any():
-        (west, south, _), (east, north, top) = settings["box"]
-        raise ValueError(f"The field knows nothing here. It learned what is seen in an area {(east - west) / 1000:.1f} by {(north - south) / 1000:.1f} km, "
-                         f"up to {top:.0f} m above the ground, and every place asked about lies outside it.")
-    if not known.all():
-        print(f"{(~known).sum():,} of {len(places):,} places lie outside the area or the heights that the field learned, and are left out.")
-        places = places[known]
-    if WINDOW <= set(places.columns):
+    if windows := WINDOW <= set(places.columns):
         out = np.array([json.loads(way) if isinstance(way, str) else way for way in places["normal"]], float).reshape(-1, 3)
-        middle, (width, height) = _points(places), places[["width", "height"]].to_numpy(float).T
+        known = _known(at, np.zeros(len(at)), np.c_[at[:, :2] + out[:, :2], at[:, 2]], buildings, settings, windows)
+        wide, high = places[["width", "height"]].to_numpy(float).T
         aside, up = np.random.default_rng(seed).uniform(-0.5, 0.5, (2, points, len(places)))
-        at = np.stack([middle[:, 0] - out[:, 1] * aside * width, middle[:, 1] + out[:, 0] * aside * width, middle[:, 2] + up * height], -1)
-        bearing = np.broadcast_to(np.degrees(np.arctan2(out[:, 0], out[:, 1])), at.shape[:2])
-        eyes = np.concatenate([at, np.zeros((*at.shape[:2], 1)), bearing[..., None]], -1).reshape(-1, 5)
-        shares = ask(net, settings, eyes)[0].reshape(points, len(places), -1).mean(0)
+        on_it = np.stack([at[:, 0] - out[:, 1] * aside * wide, at[:, 1] + out[:, 0] * aside * wide, at[:, 2] + up * high], -1)
+        bearing = np.broadcast_to(np.degrees(np.arctan2(out[:, 0], out[:, 1])), on_it.shape[:2])
+        eyes = np.concatenate([on_it, np.zeros((*on_it.shape[:2], 1)), bearing[..., None]], -1)[:, known].reshape(-1, 5)
+        shares = np.full((len(places), len(settings["classes"])), np.nan)
+        shares[known] = ask(net, settings, eyes)[0].reshape(points, known.sum(), shares.shape[1]).mean(0)
         # To a centimetre: a dashboard carries every digit of its thousands of windows.
-        places = places.assign(normal=out.round(4).tolist(), width=width.round(2), height=height.round(2))
-        places = places.set_geometry(shapely.points(middle.round(2)), crs=places.crs)
+        places = places.assign(normal=out.round(4).tolist(), width=wide.round(2), height=high.round(2))
+        places = places.set_geometry(shapely.points(at.round(2)), crs=places.crs)
     elif "bearing" in places:
-        shares = ask(net, settings, eyes_of(places))[0]
+        eyes = eyes_of(places)
+        known = _known(at, eyes[:, 3], at, buildings, settings, windows)
+        places, shares = places[known], ask(net, settings, eyes[known])[0]
     else:
         raise ValueError("The places say nothing of where they look. They need a bearing, in degrees clockwise from north, "
                          "or the normal, width and height of windows.")
     return places.assign(**{f"{SHARE}{name}": shares[:, i].round(4) for i, name in enumerate(settings["classes"])})
+
+
+def _known(at, tilt, front, buildings, settings, windows):
+    """Which of the places *at* the field can speak of, with a line for those it cannot, or an error when it can of none. What
+    may lie in a building is the place itself, or what a window has in *front* of it."""
+    low, high = np.asarray(settings["box"])
+    lowest, steepest = settings.get("tilt", (-90.0, 90.0))
+    kind, (wide, deep, _) = "window" if windows else "place", (high - low) / 1000
+    # Each reason: the places it holds for, in words for some of them, and in words for all.
+    reasons = [(
+        ((at < low - PAST) | (at > high + PAST)).any(axis=1), "lie outside the area or the heights that the field learned",
+        f"what is seen in an area {wide:.1f} by {deep:.1f} km, up to {high[2]:.0f} m above the ground, and every {kind} asked about lies outside it",
+    ), (
+        (tilt < lowest - TILTED) | (tilt > steepest + TILTED), "look up or down more than the views that the field learned",
+        f"looks from {lowest:.0f} to {steepest:.0f} degrees up, and every {kind} asked about looks up or down more",
+    )]
+    if buildings is not None and len(buildings):
+        if buildings.crs is not None and settings["crs"]:
+            buildings = buildings.to_crs(settings["crs"])
+        reasons.append((
+            in_a_piece(front, shapely.STRtree(buildings.geometry.to_numpy()), *foot_and_roof(buildings)),
+            "face a building less than a metre away" if windows else "lie in a building",
+            f"what is seen from outside the buildings, and every {kind} asked about {'faces one less than a metre away' if windows else 'lies in one'}",
+        ))
+    known = ~np.logical_or.reduce([which for which, _, _ in reasons])
+    said = [f"{which.sum():,} of {len(at):,} {kind}s {some}" for which, some, _ in reasons if which.any()]
+    if len(at) and not known.any():
+        why = [f"It learned {every}" for which, _, every in reasons if which.all()] or [", and ".join(said)]
+        raise ValueError(f"The field knows nothing here. {why[0]}.")
+    for each in said:
+        print(f"{each}, and {'have no shares' if windows else 'are left out'}.")
+    return known
 
 
 def eyes_of(table):
@@ -77,12 +109,6 @@ def eyes_of(table):
     if np.isnan(way).any():
         raise ValueError(f"{np.isnan(way).any(axis=1).sum():,} places say nothing of where they look. Give each a bearing and a pitch, in degrees.")
     return np.c_[_points(table), way]
-
-
-def _within_reach(at, settings):
-    """Which places lie in the box around the views that the field learned, or nearly."""
-    low, high = np.asarray(settings["box"])
-    return ((at >= low - PAST) & (at <= high + PAST)).all(axis=1)
 
 
 def _points(table):

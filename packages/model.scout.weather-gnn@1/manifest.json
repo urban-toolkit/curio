@@ -67,6 +67,7 @@
         }
       ],
       "source": "sources/weather-routing.py",
+      "summary": "Routes that avoid rain and wind",
       "widgets": [
         {
           "name": "forecast",

@@ -139,6 +139,26 @@ class TestTheChoice:
         chosen = examples.select("a map and a bar chart of points per zip code over time")
         assert 0 < len(chosen) <= examples.TOP_K == 2
 
+    def test_an_example_too_long_for_a_block_takes_no_others_place(self):
+        """A long example shares the most words with any question. With
+        seventeen of them, 44% of the questions of the skills' evaluations got
+        no example at all."""
+        too_long = {key for key, example in _pool().items() if examples.render([example]) is None}
+        assert too_long and len(too_long) < len(_pool()), "the pool no longer has both kinds"
+        assert {key for key, example in _pool().items() if not example.fits} == too_long
+        # Asked in its own words, a long one brings in the closest that can be shown.
+        for key in sorted(too_long):
+            asked = f"{_pool()[key].entry.line} {_pool()[key].spec['dataflow'].get('task') or ''}"
+            chosen = examples.select(asked)
+            assert len(chosen) == examples.TOP_K and not too_long & set(_keys(chosen)), key
+            assert chosen[0].entry.line in examples.block_for(asked), key
+
+    def test_a_question_about_copies_of_photos_is_shown_the_example_that_writes_some(self):
+        asked = ("In a Python node, make a black-and-white copy of each Lincoln Park street photo, "
+                 "and return the copies as rows a Simple View can show as cards.")
+        assert _keys(examples.select(asked))[:1] == ["29-pytorch-street-photos"]
+        assert "curio_derived_file(" in examples.block_for(asked)
+
     def test_the_choice_is_the_same_every_time(self):
         assert _keys(examples.select(IMAGES)) == _keys(examples.select(IMAGES))
 
@@ -413,6 +433,8 @@ class TestAnEvaluationNeverSeesItsExample:
         assert line not in (examples.delegated_block(nb, capability, marked, {"subtask": IMAGES}) or "")
 
     def test_the_live_tool_marks_the_project_it_creates(self):
+        """The project a build starts in, as ``run_fixture`` posts it: Curio
+        answers that post and nothing after it, so no agent is asked."""
         from utk_curio.backend.app.agents.evaluation import authorization
         from utk_curio.backend.app.agents.evaluation import live as live_mod
         from utk_curio.backend.app.agents.evaluation.fixtures import load_fixtures
@@ -422,6 +444,8 @@ class TestAnEvaluationNeverSeesItsExample:
         class _Client(live_mod.HttpClient):
             def json(self, path, *, method="GET", payload=None):
                 posted.append((path, method, payload))
+                if len(posted) > 1:
+                    raise ConnectionError("Curio answers no more")
                 return {"id": "p1"}
 
         run = live_mod.LiveRun(
@@ -429,8 +453,9 @@ class TestAnEvaluationNeverSeesItsExample:
             report=live_mod.RunReport(run_id="r-1"),
         )
         fixture = next(f for f in load_fixtures(validate=False) if f.fixture_id == SIXTEEN)
-        assert run._create_project(fixture) == "p1"
-        ((path, method, payload),) = posted
+        record = run.run_fixture(fixture, example={})
+        assert "Curio answers no more" in record.error, record.error
+        path, method, payload = posted[0]
         assert (path, method) == ("/api/projects", "POST")
         marker = authorization.marker_of(payload["spec"])
         assert (marker.run_id, marker.fixture_id) == ("r-1", SIXTEEN)

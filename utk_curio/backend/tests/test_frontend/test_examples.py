@@ -218,7 +218,7 @@ EXAMPLE_INVARIANTS = [
     # windows see, what one place sees, and where such a view can be had, which a
     # render pass then checks. Seven interaction edges link the plots of the
     # views, the places found, and the Map Editor of the area to its map.
-    ("43-view-field-lower-manhattan.json", 34, 43,
+    ("43-view-field-lower-manhattan.json", 34, 46,
      {"curio.builtin/note": 5, "curio.openstreetmap/openstreetmap-buildings": 1,
       "curio.builtin/data-loading": 1, "curio.view-field/train-view-field": 1,
       "curio.view-field/estimate-views": 2, "curio.view-field/find-views": 1,
@@ -346,10 +346,10 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
-    # The city's shapes, of its layers and its buildings; the field with the
-    # windows, with one place, and with the ground and the buildings to search;
-    # the places found and the city, for the pass and two maps; the facades; and
-    # the views held out with those found.
+    # The city's shapes, of its layers and its buildings; the field and the
+    # city's buildings with the windows, with one place, and with the ground to
+    # search; the places found and the city, for the pass and two maps; the
+    # facades; and the views held out with those found.
     "43-view-field-lower-manhattan.json": 9,
     # The city's shapes; the city as loaded and as drawn; the pass, of the
     # windows and of the two cities; and the map of the windows.

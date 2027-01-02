@@ -70,21 +70,21 @@ Change the settings of ONE node already on the canvas, as picking them in the no
 
 ## catalog.search
 
-Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, `installed`, and description. `installed` says whether this project uses the dataset: a row that says false is in the user's Data Catalog all the same. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`: node content loads the dataset by that line, by its id, which the sandbox resolves when the node runs. For a dataset of several files it loads them all; when the node needs one, load that one alone with `part`, as `files` says.
+Search the project's Data Catalog. Params (all optional): {"q": "<words>", "format": "<fmt>", "origin": "<origin>"}; each word of q must be in a dataset's title, description, source or tags. Returns dataset rows with id, name, format, origin, `installed`, and description. `installed` says whether this project uses the dataset: a row that says false is in the user's Data Catalog all the same. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`: node content loads the dataset by that line, by its id, which the sandbox resolves when the node runs. For a dataset of several files it loads them all; when the node needs one, load that one alone with `part`, as `files` says.
 
 ### Parameters
 
-- q: Text to search for.
+- q: Words to search for.
 - format: A dataset format.
 - origin: A dataset origin.
 
 ## models.search
 
-Search the Model Catalog: the trained models node code can run. Params (all optional): {"q": "<text>", "limit": <1 to {{models.search_max_rows}}>}; q matches a model's name, id, description and publisher. Returns model rows with id, name, task, runtime, origin, description, labels (the classes it answers, at most {{models.max_labels}}) and loader. Every row is a model this account has added, and so can run: origin "shipped" comes with Curio, "downloaded" is one of its own, added from the Discovery Catalog or imported. Copy the row's `loader` line into the node's code exactly as given (model = curio_load_model("<id>")); a model id that is not in these results does not run until the user adds it in the Model Catalog. Reads no network.
+Search the Model Catalog: the trained models node code can run. Params (all optional): {"q": "<words>", "limit": <1 to {{models.search_max_rows}}>}; each word of q must be in a model's name, id, description or publisher. Returns model rows with id, name, task, runtime, origin, description, labels (the classes it answers, at most {{models.max_labels}}) and loader. Every row is a model this account has added, and so can run: origin "shipped" comes with Curio, "downloaded" is one of its own, added from the Discovery Catalog or imported. Copy the row's `loader` line into the node's code exactly as given (model = curio_load_model("<id>")); a model id that is not in these results does not run until the user adds it in the Model Catalog. Reads no network.
 
 ### Parameters
 
-- q: Text to search for.
+- q: Words to search for.
 - limit: The most rows to return, 1 to {{models.search_max_rows}}.
 
 ## examples.read
@@ -97,11 +97,11 @@ Read Curio's worked examples: shipped dataflows that show how nodes, code and sp
 
 ## scenarios.search
 
-Search the Scenario Catalog: the scenarios saved in this account's projects, this dataflow's own among them. Params (optional): {"q": "<text>"}; q matches a scenario's name, its description and its project's name. Returns scenario rows with key, name, description, project (the name of the project it is saved in), nodeCount and inThisDataflow (true for this dataflow's own scenarios); when it stops short, scenariosElided says how many rows it left out. A scenario of another project comes into this dataflow, with its saved results, when the user drags its card in from Scenario, Browse all: name the scenario and its project and tell the user so, rather than rebuilding it. Reads no network.
+Search the Scenario Catalog: the scenarios saved in this account's projects, this dataflow's own among them. Params (optional): {"q": "<words>"}; each word of q must be in a scenario's name, its description or its project's name. Returns scenario rows with key, name, description, project (the name of the project it is saved in), nodeCount and inThisDataflow (true for this dataflow's own scenarios); when it stops short, scenariosElided says how many rows it left out. A scenario of another project comes into this dataflow, with its saved results, when the user drags its card in from Scenario, Browse all: name the scenario and its project and tell the user so, rather than rebuilding it. Reads no network.
 
 ### Parameters
 
-- q: Text a scenario's name, its description or its project's name contains.
+- q: Words to search for.
 
 ## discovery.sources
 
@@ -129,11 +129,11 @@ Propose downloading ONE resource from a connected data portal into the Data Cata
 
 ## packages.catalog
 
-List the Nodes Catalog's node packages with this project's install state. Params (optional): {"q": "<text>"} substring filter. Returns rows with dirName, packageId, name, description, installed, and builtin. Recommendation candidates must come from these results only; builtin packages are always present and are never proposed.
+List the Nodes Catalog's node packages with this project's install state. Params (optional): {"q": "<words>"}; each word of q must be in a package's name, id or description. Returns rows with dirName, packageId, name, description, installed, and builtin. Recommendation candidates must come from these results only; builtin packages are always present and are never proposed.
 
 ### Parameters
 
-- q: Text a package's name or description must contain.
+- q: Words to search for.
 
 ## packages.resolve
 
@@ -157,7 +157,7 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - nodes.ref: A short id, unique in this plan, that edges name.
 - nodes.nodeType: A <packageId>/<templateId> id from the Available node templates list.
 - nodes.title: The node's name, a short one, shown in its header; no two of the plan's nodes share one, nor one of them and a node the dataflow keeps, unless they sit in different scenarios, the kept node both in the one it is in now and in the one the plan moves it into.
-- nodes.intent: One line: what this step does and produces.
+- nodes.intent: One line: what this step does and produces; it says synthetic where its code makes the rows up.
 - nodes.expects: The input or output this step expects, in one line.
 - edges.from: A ref from this plan, or an existing node's id.
 - edges.to: A ref from this plan, or an existing node's id.
@@ -205,7 +205,7 @@ Add ONE new node to the canvas. Params: {"nodeType": "<packageId>/<templateId>",
 - nodeType: A <packageId>/<templateId> id from the Available node templates list.
 - content: The node's content: empty for a node that holds none, such as a {{template.label:curio.builtin/data-pool}}.
 - title: The node's name, shown in its header; without one, it is its template's label. A note's title is its heading.
-- goal: The node's purpose, in one line.
+- goal: The node's purpose, in one line; it says synthetic where its code makes the rows up.
 
 ## scenario.duplicate
 
@@ -219,22 +219,22 @@ Duplicate ONE scenario of the dataflow, as Duplicate scenario on its card does: 
 
 ## package.draft.apply
 
-Propose ONE built node package as a reviewed draft. Params: the typed build request, {"mode": "create"|"extend", "baseDigest": "<64-hex, extend only>", "manifest": {...}, "files": {"<path>": {"text"|"base64": "..."}}, The draft's identity is manifest.id + compatibility.major; the package id MUST be reverse-DNS (two or more dot-separated segments, e.g. curio.notes, never a single segment like curio-notes). An optional "target": "<packageId>@<major>" may restate it but must agree. Other params: "behaviorEntries": ["sources/<entry>.tsx", ...], "dependencies": {"python"|"js"|"packages": {name: constraint}}, "previewTemplates": [...], "nodes": [{"templateId": "...", "title": "...", "content": "...", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}}], "justification": "<the closest existing templates and why each is inadequate>"}. A draft that adds a template (every template of a create, a new one in an extend) needs the justification, which the user judges during review, and gives each new template a label no existing template has: one that already does the job is reused, not drafted again. The build service compiles/validates/previews the draft; the user reviews the diff, dependencies, and preview before anything installs. Never claim the package exists before the user applies it.
+Propose ONE built node package as a reviewed draft. Params: the typed build request, {"mode": "create"|"extend", "baseDigest": "<64-hex, extend only>", "manifest": {...}, "files": {"<path>": {"text"|"base64": "..."}}, The draft's identity is manifest.id + compatibility.major; the package id MUST be reverse-DNS (two or more dot-separated segments, e.g. curio.notes, never a single segment like curio-notes). An optional "target": "<packageId>@<major>" may restate it but must agree. Other params: "behaviorEntries": ["sources/<entry>.tsx", ...], "dependencies": {"python"|"js"|"packages": {name: constraint}}, "previewTemplates": [...], "nodes": [{"templateId": "...", "title": "...", "content": "...", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}}], "justification": "<the closest existing templates and why each is inadequate>"}. A draft that adds a template (every template of a create, a new one in an extend) needs the justification, which the user judges during review, and gives each new template a label no existing template has: one that already does the job is reused, not drafted again, unless the user asked for a package of their own. A template whose nodes run code names in its "source" the file of files that a new node of it opens with, such as "sources/<template id>.py", and that file holds the whole code: nodes only adds nodes to this dataflow. The build service compiles/validates/previews the draft; the user reviews the diff, dependencies, and preview before anything installs. Never claim the package exists before the user applies it.
 
 ### Native
 
-Propose ONE built node package as a reviewed draft, from the typed build request in the params. Its identity is manifest.id + compatibility.major; the id MUST be reverse-DNS (two or more dot-separated segments: curio.notes, never curio-notes), and an optional "target": "<packageId>@<major>" must agree with it. A draft that adds a template (every template of a create, a new one in an extend) needs the "justification" and gives each new template a label no existing template has: one that already does the job is reused, not drafted again. The user reviews the built draft's diff, dependencies and preview before anything installs. Never claim the package exists before the user applies it.
+Propose ONE built node package as a reviewed draft, from the typed build request in the params. Its identity is manifest.id + compatibility.major; the id MUST be reverse-DNS (two or more dot-separated segments: curio.notes, never curio-notes), and an optional "target": "<packageId>@<major>" must agree with it. A draft that adds a template (every template of a create, a new one in an extend) needs the "justification" and gives each new template a label no existing template has: one that already does the job is reused, not drafted again, unless the user asked for a package of their own. A template whose nodes run code names in its "source" the file of files that a new node of it opens with, and that file holds the whole code: nodes only adds nodes to this dataflow. The user reviews the built draft's diff, dependencies and preview before anything installs. Never claim the package exists before the user applies it.
 
 ### Parameters
 
 - baseDigest: The installed target's 64-hex digest. Extend only.
 - target: <packageId>@<major>, which must agree with the manifest.
-- manifest: The package manifest, as JSON.
-- files: Each file path mapped to {"text": ...} or {"base64": ...}.
+- manifest: The package manifest, as JSON, with each code template's "source".
+- files: Each file path mapped to {"text": ...} or {"base64": ...}, each "source" among them.
 - behaviorEntries: The behavior sources, such as sources/<entry>.tsx.
-- dependencies: {"python"|"js"|"packages": {name: constraint}}.
+- dependencies: {"python"|"js"|"packages": {name: constraint}}, never in the manifest.
 - previewTemplates: The ids of the templates to preview.
-- nodes: Nodes to add once the package is applied.
+- nodes: Nodes to add to this dataflow once the package is applied.
 - nodes.templateId: A template id from the manifest.
 - nodes.title: The node's title.
 - nodes.content: The node's content.

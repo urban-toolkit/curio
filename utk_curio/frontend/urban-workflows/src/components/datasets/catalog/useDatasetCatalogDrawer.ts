@@ -128,23 +128,9 @@ export function useDatasetCatalogDrawer(presented: boolean) {
     [catalogItems],
   );
 
+  // The search is the server's (`?q=`), which finds a dataset by the words
+  // typed, in any order; the tab alone narrows what it found.
   const items = useMemo(() => {
-    const needle = debouncedSearch.trim().toLowerCase();
-    const matchesSearch = (item: DatasetCatalogItem) => {
-      if (!needle) return true;
-      const haystack = [
-        item.title,
-        item.description,
-        item.sourceLabel,
-        item.format,
-        ...(item.tags ?? []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(needle);
-    };
-
     let list = visibleItems;
     if (tab === "installed") {
       // Only genuinely-installed datasets — matches the palette's
@@ -160,8 +146,8 @@ export function useDatasetCatalogDrawer(presented: boolean) {
     } else if (tab === "computed") {
       list = list.filter((item) => item.origin === "computed" || Boolean(item.producerNodeId));
     }
-    return list.filter(matchesSearch);
-  }, [catalogItems, tab, debouncedSearch, dataflowId]);
+    return list;
+  }, [visibleItems, tab, dataflowId]);
 
   const installedCount = useMemo(
     () => catalogItems.filter((item) => isInThisDataflow(item, Boolean(dataflowId))).length,

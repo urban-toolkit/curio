@@ -157,10 +157,27 @@ def policy_from_env() -> DependencyPolicy:
 # Import scanning + explicit-constraint merge
 # ---------------------------------------------------------------------------
 
+def _one_name(ecosystem: str, name: str) -> str:
+    """The one spelling of *name*: a Python library's as pip reads it, and a
+    package's whether or not it names its major."""
+    return name if ecosystem == "js" else re.sub(r"[-_.]+", "-", name.split("@")[0]).lower()
+
+
+def kept_dependencies(base: Any, request: PackageBuildRequest) -> dict[str, dict[str, str]]:
+    """What *base*, the manifest of the package *request* extends, declares
+    and the draft declares no version of its own of: an extend keeps the rest
+    of its package, so it keeps what that needs. Empty for a new package."""
+    declared = {} if base is None else {"python": base.python_deps, "js": base.js_deps, "packages": base.package_deps}
+    own = {eco: {_one_name(eco, name) for name in request.dependencies.get(eco) or {}} for eco in declared}
+    return {eco: {name: constraint for name, constraint in names.items() if _one_name(eco, name) not in own[eco]}
+            for eco, names in declared.items()}
+
+
 def merge_declared_and_detected(
     request: PackageBuildRequest,
     base_paths: tuple[str, ...] = (),
     imported_modules: frozenset[str] = frozenset(),
+    kept: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], list[Finding]]:
     """Scan the draft's sources and merge with explicit declarations.
 
@@ -174,7 +191,10 @@ def merge_declared_and_detected(
     the modules among the draft's files and *base_paths*, the files an
     extended package keeps, as Save into a package leaves them out. Nor is
     an import of *imported_modules*, the modules of the packages it depends
-    on (``dependencies.packages``).
+    on (``dependencies.packages``). What an extended package declares itself
+    (*kept*, :func:`kept_dependencies`) stays with its constraint, but for a
+    JavaScript library no source of the draft imports: that one needs no
+    registry, and :func:`resolve_dependencies` keeps it as it is written.
     """
     own_modules = module_names_in([*request.files, *base_paths], [
         t.get("source") for t in request.manifest.get("templates") or [] if isinstance(t, dict)
@@ -208,7 +228,11 @@ def merge_declared_and_detected(
                     f"{eco} dependency {name!r} is declared but never imported "
                     "by the draft's sources",
                 ))
-        for name in sorted(detected - set(declared)):
+        for name, constraint in (kept or {}).get(eco, {}).items():
+            if eco == "python" or name in detected:
+                entries[name] = {"constraint": constraint, "source": "declared"}
+        named = {_one_name(eco, name) for name in entries}
+        for name in sorted(name for name in detected if _one_name(eco, name) not in named):
             if eco == "js" and name.lower() in RUNTIME_EXTERNALS:
                 # Behavior sources IMPORT the externals — that is the contract
                 # (the compiler aliases them to the host singletons). A
@@ -755,13 +779,16 @@ def resolve_dependencies(
     cache_dir: Path | None = None,
     # The files an extended package keeps (#468): its modules are no dependency.
     base_paths: tuple[str, ...] = (),
+    # The manifest of that package, whose libraries it keeps (kept_dependencies).
+    base: Any = None,
 ) -> DependencyReport:
     """The resolving phase: scan+merge, JS registry resolution into the
     verified cache, python/package review — one SBOM out (dev/89 §3.4)."""
     policy = policy or policy_from_env()
+    kept = kept_dependencies(base, request)
+    package_deps = {**kept.get("packages", {}), **(request.dependencies.get("packages") or {})}
     python_entries, js_entries, findings = merge_declared_and_detected(
-        request, base_paths,
-        packages_python_modules.dependency_module_names(user_key, request.dependencies.get("packages") or {}),
+        request, base_paths, packages_python_modules.dependency_module_names(user_key, package_deps), kept,
     )
     if fetcher is None and js_entries and policy.js_registry_url:
         fetcher = HttpRegistryFetcher(policy.js_registry_url)
@@ -771,12 +798,17 @@ def resolve_dependencies(
     # ONE store snapshot for both reviews (memo dev/99 §4) — taken after the
     # registry work above so the seed lock is never held across network I/O.
     installed = installed_manifests(user_key)
+    # The build takes the place of the package it extends, so that one's own
+    # versions are none to agree with.
     python_rows, py_findings = review_python_dependencies(
-        python_entries, user_key, installed=installed,
+        python_entries, user_key, installed={name: one for name, one in installed.items() if name != request.target},
     )
     package_rows, pkg_findings = review_package_dependencies(
-        request.dependencies.get("packages") or {}, user_key, installed=installed, target=request.target,
+        package_deps, user_key, installed=installed, target=request.target,
     )
+    # A kept JavaScript library with no version resolved stays as it is written.
+    js_direct += [{"name": name, "constraint": constraint, "source": "declared"}
+                  for name, constraint in kept.get("js", {}).items() if name not in js_entries]
     return DependencyReport(
         python=tuple(python_rows),
         js_direct=tuple(js_direct),

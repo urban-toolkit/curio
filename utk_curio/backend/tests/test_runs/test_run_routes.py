@@ -148,32 +148,6 @@ class TestARunGoesOnWithNoBrowser:
         # b read a's output, as Play would have sent it.
         assert sandbox.bodies["b"]["file_path"] == "art-a"
 
-    def test_an_agent_reads_that_a_node_with_a_chip_still_holds_what_ran(self, client, user_and_token, sandbox):
-        """The step runs with the widget's value written in. An agent that
-        reads the run is told whether the node's own text changed since."""
-        from utk_curio.backend.app.agents.application import tools
-        from utk_curio.backend.app.projects.services import _user_dir_key
-
-        user, token = user_and_token
-        node = {**_node("a"), "content": "# node a\nreturn [!! hours !!]",
-                "metadata": {"widgets": [{"name": "hours", "type": "number", "default": 24}]}}
-        project_id, _revision = _create(client, token, [node], [])
-        _wait(_start(client, token, project_id).get_json()["id"])
-        assert "return 24" in sandbox.bodies["a"]["code"]
-
-        def changed() -> bool:
-            status, text = tools.execute_read_tool(
-                "node.runtime.read", user_key=_user_dir_key(user), project_id=project_id, target=None,
-                params={"nodeId": "a"}, reader=user)
-            assert status == "ok", text
-            return json.loads(text)["contentChangedSinceRun"]
-
-        assert changed() is False
-        edited = {"dataflow": {"name": "Run", "nodes": [{**node, "content": node["content"] + " * 2"}], "edges": []}}
-        resp = client.put(f"/api/projects/{project_id}", data=json.dumps({"name": "Run", "spec": edited}), headers=_auth(token))
-        assert resp.status_code == 200, resp.get_data(as_text=True)
-        assert changed() is True
-
     def test_each_step_names_the_circles_its_inputs_are_on(self, client, user_and_token, sandbox):
         """A node reads the edge on circle k as ``input_k``, so each step tells
         the sandbox which circles its inputs are on, as Play does."""

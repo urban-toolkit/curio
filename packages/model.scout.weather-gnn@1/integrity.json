@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "856e3b56860d24d1ea0904d16e5ae0ff90bb69b12ea5163c017ee717edbeaac4",
-    "manifest.json": "3d63ef70c9edc07acf7427ed2a6dd6030a190804f9804fb1c778de3189cf48b3",
+    "manifest.json": "0f676ddde7af5b46303d5a4a9e61465c477c072cbe7f7b371c0912a66b81b34a",
     "models/weather_gnn.onnx": "602fe4a5df17b2557fa688927b7a7097b06003d23657b8bf583ee1e6ce8c57d7",
     "sources/weather-routing.py": "202c5765933e48feb6c92e11e15984c7fe122a26f421d471161bcb500be088df",
     "sources/weather_routing/__init__.py": "cb2635fea19287f3757f8a7c4715cc868e0eb8f84d59131a506425d2cc688097",

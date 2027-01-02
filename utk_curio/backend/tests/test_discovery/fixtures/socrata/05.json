@@ -1,0 +1,2719 @@
+{
+  "id" : "tf32-rk4u",
+  "name" : "Buildings",
+  "assetType" : "dataset",
+  "attribution" : "City of Chicago",
+  "attributionLink" : "http://www.cityofchicago.org",
+  "averageRating" : 0,
+  "category" : "Buildings",
+  "createdAt" : 1357432578,
+  "description" : "OUTDATED. See the current data at https://data.cityofchicago.org/d/hz9b-7nh8 -- Building footprints in Chicago. The data can be viewed on the Chicago Data Portal with a web browser. However, to view or use the files outside of a web browser, you will need to use compression software and special GIS software, such as ESRI ArcGIS (shapefile) or Google Earth (KML or KMZ), is required. Metadata may be viewed and downloaded at http://bit.ly/HZVDIY.",
+  "diciBackend" : false,
+  "displayType" : "table",
+  "downloadCount" : 2962,
+  "hideFromCatalog" : false,
+  "hideFromDataJson" : false,
+  "indexUpdatedAt" : 1531342928,
+  "locked" : false,
+  "newBackend" : true,
+  "numberOfComments" : 0,
+  "oid" : 15173826,
+  "provenance" : "official",
+  "publicationAppendEnabled" : false,
+  "publicationGroup" : 5828471,
+  "publicationStage" : "published",
+  "rowsUpdatedAt" : 1357432578,
+  "tableId" : 5828471,
+  "totalTimesRated" : 0,
+  "viewCount" : 2709,
+  "viewLastModified" : 1731519922,
+  "viewType" : "tabular",
+  "approvals" : [ {
+    "reviewedAt" : 1412297842,
+    "reviewedAutomatically" : true,
+    "state" : "approved",
+    "submissionId" : 6611596,
+    "submissionObject" : "public_audience_request",
+    "submissionOutcome" : "change_audience",
+    "submittedAt" : 1412297842,
+    "targetAudience" : "public",
+    "workflowId" : 2226,
+    "reviewer" : {
+      "id" : "vewm-vupz",
+      "displayName" : "Jonathan Levy"
+    },
+    "submissionDetails" : {
+      "permissionType" : "READ"
+    },
+    "submissionOutcomeApplication" : {
+      "failureCount" : 0,
+      "status" : "success"
+    },
+    "submitter" : {
+      "id" : "xfsg-d3ug",
+      "displayName" : "dsnstudent"
+    }
+  } ],
+  "clientContext" : {
+    "clientContextVariables" : [ ],
+    "inheritedVariables" : { }
+  },
+  "columns" : [ {
+    "id" : 232210199,
+    "name" : "the_geom",
+    "dataTypeName" : "multipolygon",
+    "fieldName" : "the_geom",
+    "position" : 1,
+    "renderTypeName" : "multipolygon",
+    "tableColumnId" : 33021057,
+    "format" : { }
+  }, {
+    "id" : 232210200,
+    "name" : "BLDG_ID",
+    "dataTypeName" : "number",
+    "fieldName" : "bldg_id",
+    "position" : 2,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021058,
+    "cachedContents" : {
+      "largest" : "889670",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "2"
+      }, {
+        "item" : "882804",
+        "count" : "2"
+      }, {
+        "item" : "282804",
+        "count" : "1"
+      }, {
+        "item" : "616133",
+        "count" : "1"
+      }, {
+        "item" : "461061",
+        "count" : "1"
+      }, {
+        "item" : "366961",
+        "count" : "1"
+      }, {
+        "item" : "777925",
+        "count" : "1"
+      }, {
+        "item" : "524991",
+        "count" : "1"
+      }, {
+        "item" : "533497",
+        "count" : "1"
+      }, {
+        "item" : "443213",
+        "count" : "1"
+      }, {
+        "item" : "187197",
+        "count" : "1"
+      }, {
+        "item" : "491939",
+        "count" : "1"
+      }, {
+        "item" : "394683",
+        "count" : "1"
+      }, {
+        "item" : "554740",
+        "count" : "1"
+      }, {
+        "item" : "545836",
+        "count" : "1"
+      }, {
+        "item" : "874824",
+        "count" : "1"
+      }, {
+        "item" : "475865",
+        "count" : "1"
+      }, {
+        "item" : "226229",
+        "count" : "1"
+      }, {
+        "item" : "99817",
+        "count" : "1"
+      }, {
+        "item" : "847835",
+        "count" : "1"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210201,
+    "name" : "CDB_CITY_I",
+    "dataTypeName" : "text",
+    "fieldName" : "cdb_city_i",
+    "position" : 3,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021059,
+    "cachedContents" : {
+      "largest" : "",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "820154"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210202,
+    "name" : "BLDG_STATU",
+    "dataTypeName" : "text",
+    "fieldName" : "bldg_statu",
+    "position" : 4,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021060,
+    "cachedContents" : {
+      "largest" : "PROPOSED",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "ACTIVE",
+        "count" : "820055"
+      }, {
+        "item" : "PROPOSED",
+        "count" : "95"
+      }, {
+        "item" : "",
+        "count" : "3"
+      }, {
+        "item" : "DEMOLISHED",
+        "count" : "1"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210203,
+    "name" : "F_ADD1",
+    "dataTypeName" : "number",
+    "fieldName" : "f_add1",
+    "position" : 5,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021061,
+    "cachedContents" : {
+      "largest" : "13781",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "331910"
+      }, {
+        "item" : "400",
+        "count" : "241"
+      }, {
+        "item" : "2701",
+        "count" : "188"
+      }, {
+        "item" : "2700",
+        "count" : "181"
+      }, {
+        "item" : "1700",
+        "count" : "180"
+      }, {
+        "item" : "2821",
+        "count" : "178"
+      }, {
+        "item" : "5801",
+        "count" : "176"
+      }, {
+        "item" : "3700",
+        "count" : "176"
+      }, {
+        "item" : "5200",
+        "count" : "175"
+      }, {
+        "item" : "5700",
+        "count" : "174"
+      }, {
+        "item" : "5400",
+        "count" : "173"
+      }, {
+        "item" : "6200",
+        "count" : "171"
+      }, {
+        "item" : "5300",
+        "count" : "170"
+      }, {
+        "item" : "2140",
+        "count" : "168"
+      }, {
+        "item" : "3400",
+        "count" : "167"
+      }, {
+        "item" : "4530",
+        "count" : "167"
+      }, {
+        "item" : "4900",
+        "count" : "167"
+      }, {
+        "item" : "5000",
+        "count" : "165"
+      }, {
+        "item" : "5401",
+        "count" : "164"
+      }, {
+        "item" : "1133",
+        "count" : "163"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210204,
+    "name" : "T_ADD1",
+    "dataTypeName" : "number",
+    "fieldName" : "t_add1",
+    "position" : 6,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021062,
+    "cachedContents" : {
+      "largest" : "13785",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "331910"
+      }, {
+        "item" : "400",
+        "count" : "217"
+      }, {
+        "item" : "2821",
+        "count" : "179"
+      }, {
+        "item" : "4530",
+        "count" : "169"
+      }, {
+        "item" : "1724",
+        "count" : "166"
+      }, {
+        "item" : "1620",
+        "count" : "165"
+      }, {
+        "item" : "2701",
+        "count" : "165"
+      }, {
+        "item" : "2140",
+        "count" : "164"
+      }, {
+        "item" : "5225",
+        "count" : "159"
+      }, {
+        "item" : "1625",
+        "count" : "159"
+      }, {
+        "item" : "5224",
+        "count" : "159"
+      }, {
+        "item" : "1133",
+        "count" : "159"
+      }, {
+        "item" : "2120",
+        "count" : "158"
+      }, {
+        "item" : "2315",
+        "count" : "158"
+      }, {
+        "item" : "1720",
+        "count" : "157"
+      }, {
+        "item" : "2141",
+        "count" : "156"
+      }, {
+        "item" : "1511",
+        "count" : "156"
+      }, {
+        "item" : "4925",
+        "count" : "155"
+      }, {
+        "item" : "2136",
+        "count" : "155"
+      }, {
+        "item" : "2112",
+        "count" : "154"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210205,
+    "name" : "PRE_DIR1",
+    "dataTypeName" : "text",
+    "fieldName" : "pre_dir1",
+    "position" : 7,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021063,
+    "cachedContents" : {
+      "largest" : "W",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "331891"
+      }, {
+        "item" : "S",
+        "count" : "199912"
+      }, {
+        "item" : "W",
+        "count" : "141213"
+      }, {
+        "item" : "N",
+        "count" : "131616"
+      }, {
+        "item" : "E",
+        "count" : "15522"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210206,
+    "name" : "ST_NAME1",
+    "dataTypeName" : "text",
+    "fieldName" : "st_name1",
+    "position" : 8,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021064,
+    "cachedContents" : {
+      "largest" : "ZEMKE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "331882"
+      }, {
+        "item" : "CAMPBELL",
+        "count" : "2785"
+      }, {
+        "item" : "ALBANY",
+        "count" : "2743"
+      }, {
+        "item" : "PAULINA",
+        "count" : "2717"
+      }, {
+        "item" : "ARTESIAN",
+        "count" : "2547"
+      }, {
+        "item" : "TROY",
+        "count" : "2491"
+      }, {
+        "item" : "MAPLEWOOD",
+        "count" : "2487"
+      }, {
+        "item" : "DAMEN",
+        "count" : "2473"
+      }, {
+        "item" : "CALIFORNIA",
+        "count" : "2434"
+      }, {
+        "item" : "OAKLEY",
+        "count" : "2430"
+      }, {
+        "item" : "ST LOUIS",
+        "count" : "2379"
+      }, {
+        "item" : "WASHTENAW",
+        "count" : "2371"
+      }, {
+        "item" : "HERMITAGE",
+        "count" : "2371"
+      }, {
+        "item" : "WHIPPLE",
+        "count" : "2361"
+      }, {
+        "item" : "SPAULDING",
+        "count" : "2344"
+      }, {
+        "item" : "ROCKWELL",
+        "count" : "2328"
+      }, {
+        "item" : "EMERALD",
+        "count" : "2300"
+      }, {
+        "item" : "UNION",
+        "count" : "2283"
+      }, {
+        "item" : "SAWYER",
+        "count" : "2243"
+      }, {
+        "item" : "WINCHESTER",
+        "count" : "2240"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210207,
+    "name" : "ST_TYPE1",
+    "dataTypeName" : "text",
+    "fieldName" : "st_type1",
+    "position" : 9,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021065,
+    "cachedContents" : {
+      "largest" : "WAY",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "337635"
+      }, {
+        "item" : "AVE",
+        "count" : "307783"
+      }, {
+        "item" : "ST",
+        "count" : "131133"
+      }, {
+        "item" : "PL",
+        "count" : "24265"
+      }, {
+        "item" : "BLVD",
+        "count" : "7807"
+      }, {
+        "item" : "RD",
+        "count" : "5342"
+      }, {
+        "item" : "DR",
+        "count" : "2911"
+      }, {
+        "item" : "PKWY",
+        "count" : "1225"
+      }, {
+        "item" : "CT",
+        "count" : "1081"
+      }, {
+        "item" : "TER",
+        "count" : "420"
+      }, {
+        "item" : "HWY",
+        "count" : "394"
+      }, {
+        "item" : "LN",
+        "count" : "78"
+      }, {
+        "item" : "' '",
+        "count" : "53"
+      }, {
+        "item" : "PLZ",
+        "count" : "19"
+      }, {
+        "item" : "ROW",
+        "count" : "4"
+      }, {
+        "item" : "WAY",
+        "count" : "2"
+      }, {
+        "item" : "SD",
+        "count" : "1"
+      }, {
+        "item" : "AV",
+        "count" : "1"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210208,
+    "name" : "UNIT_NAME",
+    "dataTypeName" : "text",
+    "fieldName" : "unit_name",
+    "position" : 10,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021066,
+    "cachedContents" : {
+      "largest" : "Z",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "811859"
+      }, {
+        "item" : "REAR",
+        "count" : "3091"
+      }, {
+        "item" : "OOM",
+        "count" : "1020"
+      }, {
+        "item" : "A",
+        "count" : "559"
+      }, {
+        "item" : "B",
+        "count" : "530"
+      }, {
+        "item" : "C",
+        "count" : "418"
+      }, {
+        "item" : "D",
+        "count" : "360"
+      }, {
+        "item" : "E",
+        "count" : "291"
+      }, {
+        "item" : "F",
+        "count" : "201"
+      }, {
+        "item" : "G",
+        "count" : "130"
+      }, {
+        "item" : "H",
+        "count" : "97"
+      }, {
+        "item" : "1/2",
+        "count" : "69"
+      }, {
+        "item" : "I",
+        "count" : "58"
+      }, {
+        "item" : "J",
+        "count" : "54"
+      }, {
+        "item" : "K",
+        "count" : "45"
+      }, {
+        "item" : "L",
+        "count" : "41"
+      }, {
+        "item" : "3",
+        "count" : "37"
+      }, {
+        "item" : "1",
+        "count" : "36"
+      }, {
+        "item" : "2",
+        "count" : "36"
+      }, {
+        "item" : "M",
+        "count" : "35"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210209,
+    "name" : "NON_STANDA",
+    "dataTypeName" : "text",
+    "fieldName" : "non_standa",
+    "position" : 11,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021067,
+    "cachedContents" : {
+      "largest" : "RSGARAGE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "806787"
+      }, {
+        "item" : "RSGARAGE",
+        "count" : "13067"
+      }, {
+        "item" : "OTHER",
+        "count" : "212"
+      }, {
+        "item" : "MONUMENT",
+        "count" : "83"
+      }, {
+        "item" : "CTAPLAT",
+        "count" : "4"
+      }, {
+        "item" : "8500",
+        "count" : "1"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210216,
+    "name" : "BLDG_NAME1",
+    "dataTypeName" : "text",
+    "fieldName" : "bldg_name1",
+    "position" : 12,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021074,
+    "cachedContents" : {
+      "largest" : "ZURICH INSURANCE CO.",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "816361"
+      }, {
+        "item" : "OLD REPUBLIC STEEL - 114TH STREET PLANT",
+        "count" : "73"
+      }, {
+        "item" : "OLD TOWN VILLAGE WEST",
+        "count" : "50"
+      }, {
+        "item" : "LINCOLN PARK",
+        "count" : "49"
+      }, {
+        "item" : "CARGILL INC",
+        "count" : "45"
+      }, {
+        "item" : "ACME STEEL CO",
+        "count" : "40"
+      }, {
+        "item" : "OHARE AIRPORT STRUCTURES",
+        "count" : "39"
+      }, {
+        "item" : "CTA STATION",
+        "count" : "34"
+      }, {
+        "item" : "GREAT LAKES CARBON CORP",
+        "count" : "34"
+      }, {
+        "item" : "OLD REPUBLIC STEEL - 118TH STREET PLANT",
+        "count" : "33"
+      }, {
+        "item" : "FILLING STATION",
+        "count" : "33"
+      }, {
+        "item" : "RVS CHEMICAL",
+        "count" : "27"
+      }, {
+        "item" : "MARBLEHEAD LIME CO",
+        "count" : "23"
+      }, {
+        "item" : "V M & I CORP",
+        "count" : "22"
+      }, {
+        "item" : "Ward Office",
+        "count" : "19"
+      }, {
+        "item" : "COMMONWEALTH EDISON CO.",
+        "count" : "17"
+      }, {
+        "item" : "DE PAUL UNIVERSITY",
+        "count" : "16"
+      }, {
+        "item" : "ROSEHILL CEMETERY",
+        "count" : "15"
+      }, {
+        "item" : "AUTO REPAIR",
+        "count" : "14"
+      }, {
+        "item" : "OAKVIEW CORPORATE PARK",
+        "count" : "12"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210229,
+    "name" : "BLDG_NAME2",
+    "dataTypeName" : "text",
+    "fieldName" : "bldg_name2",
+    "position" : 13,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021087,
+    "cachedContents" : {
+      "largest" : "XEROX CENTER",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "819125"
+      }, {
+        "item" : "OHARE AIRPORT STRUCTURE",
+        "count" : "259"
+      }, {
+        "item" : "NEW - LTV STEEL CO",
+        "count" : "106"
+      }, {
+        "item" : "CHICAGO FIRE HOUSE",
+        "count" : "87"
+      }, {
+        "item" : "CHICAGO PUBLIC LIBRARY",
+        "count" : "67"
+      }, {
+        "item" : "UNIVERSITY OF CHICAGO",
+        "count" : "53"
+      }, {
+        "item" : "POST OFFICE",
+        "count" : "44"
+      }, {
+        "item" : "CHICAGO POLICE FACILITY",
+        "count" : "22"
+      }, {
+        "item" : "CPS",
+        "count" : "22"
+      }, {
+        "item" : "Loyola University",
+        "count" : "19"
+      }, {
+        "item" : "CITY COLLEGES OF CHICAGO",
+        "count" : "15"
+      }, {
+        "item" : "North Park University",
+        "count" : "13"
+      }, {
+        "item" : "LOYOLA UNIV",
+        "count" : "12"
+      }, {
+        "item" : "NORTH PARK UNIVERSITY",
+        "count" : "11"
+      }, {
+        "item" : "CHICAGO STATE UNIVERSITY",
+        "count" : "10"
+      }, {
+        "item" : "RICHARD J. DALEY COLLEGE",
+        "count" : "8"
+      }, {
+        "item" : "SAINT XAVIER UNIVERSITY",
+        "count" : "5"
+      }, {
+        "item" : "Northeastern IL University",
+        "count" : "5"
+      }, {
+        "item" : "LOYOLA UNIVERSITY LAKE SHORE CAMPUS",
+        "count" : "4"
+      }, {
+        "item" : "ST XAVIER UNIVERSITY",
+        "count" : "4"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210248,
+    "name" : "COMMENTS",
+    "dataTypeName" : "text",
+    "fieldName" : "comments",
+    "position" : 14,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021098,
+    "cachedContents" : {
+      "largest" : "WOLFE PARK FEILD HOUSE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "812909"
+      }, {
+        "item" : "REAR",
+        "count" : "622"
+      }, {
+        "item" : "OHARE BUILDINGS ARE NUMBERED NOT ADDRESSED",
+        "count" : "300"
+      }, {
+        "item" : "Landmarks Edit",
+        "count" : "292"
+      }, {
+        "item" : "MULTI-BLDG COMPLEX",
+        "count" : "269"
+      }, {
+        "item" : "ADDRESSES ASSIGNED BY LGP",
+        "count" : "237"
+      }, {
+        "item" : "ADDR UNKNOWN, TRAILER PARK",
+        "count" : "226"
+      }, {
+        "item" : "COACH HOUSE",
+        "count" : "220"
+      }, {
+        "item" : "ADDR UNKNOWN, MISSING",
+        "count" : "215"
+      }, {
+        "item" : "ADDR UNKNOWN- MISSING",
+        "count" : "196"
+      }, {
+        "item" : "SHARES ADDRESS",
+        "count" : "178"
+      }, {
+        "item" : "CANT ADDRESS- NO REFERENCE",
+        "count" : "170"
+      }, {
+        "item" : "IN REAR",
+        "count" : "160"
+      }, {
+        "item" : "CALUMET WATER TREATMENT PLANT COMPLEX",
+        "count" : "143"
+      }, {
+        "item" : "GARAGE",
+        "count" : "119"
+      }, {
+        "item" : "SE",
+        "count" : "117"
+      }, {
+        "item" : "SPLIT POLYGON- CHANGED ADDRESS",
+        "count" : "112"
+      }, {
+        "item" : "PROBABLY GARAGE-POLYGON NOT ON SM",
+        "count" : "89"
+      }, {
+        "item" : "ADDR UNKNOWN",
+        "count" : "84"
+      }, {
+        "item" : "SHARES ADDRESS W/FRONT HOUSE",
+        "count" : "83"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210262,
+    "name" : "STORIES",
+    "dataTypeName" : "number",
+    "fieldName" : "stories",
+    "position" : 15,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021108,
+    "cachedContents" : {
+      "largest" : "110",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "392801"
+      }, {
+        "item" : "2",
+        "count" : "198203"
+      }, {
+        "item" : "1",
+        "count" : "191987"
+      }, {
+        "item" : "3",
+        "count" : "32909"
+      }, {
+        "item" : "4",
+        "count" : "1905"
+      }, {
+        "item" : "5",
+        "count" : "444"
+      }, {
+        "item" : "6",
+        "count" : "268"
+      }, {
+        "item" : "7",
+        "count" : "191"
+      }, {
+        "item" : "8",
+        "count" : "145"
+      }, {
+        "item" : "9",
+        "count" : "96"
+      }, {
+        "item" : "10",
+        "count" : "94"
+      }, {
+        "item" : "12",
+        "count" : "86"
+      }, {
+        "item" : "13",
+        "count" : "81"
+      }, {
+        "item" : "11",
+        "count" : "67"
+      }, {
+        "item" : "15",
+        "count" : "65"
+      }, {
+        "item" : "14",
+        "count" : "63"
+      }, {
+        "item" : "17",
+        "count" : "52"
+      }, {
+        "item" : "16",
+        "count" : "50"
+      }, {
+        "item" : "20",
+        "count" : "47"
+      }, {
+        "item" : "21",
+        "count" : "45"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210264,
+    "name" : "ORIG_BLDG_",
+    "dataTypeName" : "number",
+    "fieldName" : "orig_bldg_",
+    "position" : 16,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021110,
+    "cachedContents" : {
+      "largest" : "999998",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "1083"
+      }, {
+        "item" : "877934",
+        "count" : "23"
+      }, {
+        "item" : "156512",
+        "count" : "20"
+      }, {
+        "item" : "325385",
+        "count" : "20"
+      }, {
+        "item" : "156513",
+        "count" : "20"
+      }, {
+        "item" : "778460",
+        "count" : "19"
+      }, {
+        "item" : "866256",
+        "count" : "19"
+      }, {
+        "item" : "481738",
+        "count" : "18"
+      }, {
+        "item" : "67392",
+        "count" : "18"
+      }, {
+        "item" : "480320",
+        "count" : "18"
+      }, {
+        "item" : "775791",
+        "count" : "17"
+      }, {
+        "item" : "775779",
+        "count" : "17"
+      }, {
+        "item" : "774183",
+        "count" : "17"
+      }, {
+        "item" : "824779",
+        "count" : "17"
+      }, {
+        "item" : "848095",
+        "count" : "17"
+      }, {
+        "item" : "848094",
+        "count" : "17"
+      }, {
+        "item" : "774240",
+        "count" : "17"
+      }, {
+        "item" : "305588",
+        "count" : "17"
+      }, {
+        "item" : "451576",
+        "count" : "17"
+      }, {
+        "item" : "421593",
+        "count" : "16"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210265,
+    "name" : "FOOTPRINT_",
+    "dataTypeName" : "text",
+    "fieldName" : "footprint_",
+    "position" : 17,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021111,
+    "cachedContents" : {
+      "largest" : "INTERM",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "AERIALS98",
+        "count" : "760489"
+      }, {
+        "item" : "AERIALS",
+        "count" : "57432"
+      }, {
+        "item" : "",
+        "count" : "1159"
+      }, {
+        "item" : "AERIALS02",
+        "count" : "935"
+      }, {
+        "item" : "INTERM",
+        "count" : "103"
+      }, {
+        "item" : "AERIALS04",
+        "count" : "29"
+      }, {
+        "item" : "INTERIM",
+        "count" : "7"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210266,
+    "name" : "CREATE_USE",
+    "dataTypeName" : "text",
+    "fieldName" : "create_use",
+    "position" : 18,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021112,
+    "cachedContents" : {
+      "largest" : "SDE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "759658"
+      }, {
+        "item" : "DT00211",
+        "count" : "20458"
+      }, {
+        "item" : "DT00255",
+        "count" : "16634"
+      }, {
+        "item" : "DS06183",
+        "count" : "11458"
+      }, {
+        "item" : "DS06182",
+        "count" : "6388"
+      }, {
+        "item" : "RYDINGA",
+        "count" : "1524"
+      }, {
+        "item" : "DS01228",
+        "count" : "1438"
+      }, {
+        "item" : "ds06119",
+        "count" : "685"
+      }, {
+        "item" : "pd00483",
+        "count" : "638"
+      }, {
+        "item" : "DS01203",
+        "count" : "575"
+      }, {
+        "item" : "DS06257",
+        "count" : "160"
+      }, {
+        "item" : "ds01228",
+        "count" : "154"
+      }, {
+        "item" : "ds01203",
+        "count" : "125"
+      }, {
+        "item" : "fabian",
+        "count" : "102"
+      }, {
+        "item" : "sde",
+        "count" : "60"
+      }, {
+        "item" : "DS06273",
+        "count" : "39"
+      }, {
+        "item" : "GJG",
+        "count" : "33"
+      }, {
+        "item" : "GIS",
+        "count" : "10"
+      }, {
+        "item" : "ds06257",
+        "count" : "10"
+      }, {
+        "item" : "ds06273",
+        "count" : "4"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210267,
+    "name" : "BLDG_CREAT",
+    "dataTypeName" : "date",
+    "fieldName" : "bldg_creat",
+    "position" : 19,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021113,
+    "cachedContents" : {
+      "largest" : "2010-04-20T07:00:00.000Z",
+      "non_null" : "820149",
+      "null" : "5",
+      "top" : [ {
+        "item" : "1998-04-01T08:00:00.000Z",
+        "count" : "758491"
+      }, {
+        "item" : "2002-12-20T08:00:00.000Z",
+        "count" : "1067"
+      }, {
+        "item" : "2007-07-31T07:00:00.000Z",
+        "count" : "569"
+      }, {
+        "item" : "2007-08-07T07:00:00.000Z",
+        "count" : "456"
+      }, {
+        "item" : "2007-08-30T07:00:00.000Z",
+        "count" : "414"
+      }, {
+        "item" : "2008-01-11T08:00:00.000Z",
+        "count" : "407"
+      }, {
+        "item" : "2007-08-28T07:00:00.000Z",
+        "count" : "379"
+      }, {
+        "item" : "2007-07-26T07:00:00.000Z",
+        "count" : "364"
+      }, {
+        "item" : "2007-07-23T07:00:00.000Z",
+        "count" : "357"
+      }, {
+        "item" : "2007-07-30T07:00:00.000Z",
+        "count" : "357"
+      }, {
+        "item" : "2007-07-19T07:00:00.000Z",
+        "count" : "356"
+      }, {
+        "item" : "2008-02-14T08:00:00.000Z",
+        "count" : "346"
+      }, {
+        "item" : "2007-08-27T07:00:00.000Z",
+        "count" : "336"
+      }, {
+        "item" : "2007-08-10T07:00:00.000Z",
+        "count" : "335"
+      }, {
+        "item" : "2007-08-02T07:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-01-17T08:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-08-20T07:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2007-12-12T08:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2008-02-28T08:00:00.000Z",
+        "count" : "320"
+      }, {
+        "item" : "2007-04-16T07:00:00.000Z",
+        "count" : "314"
+      } ],
+      "smallest" : "1899-12-30T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210268,
+    "name" : "BLDG_ACTIV",
+    "dataTypeName" : "date",
+    "fieldName" : "bldg_activ",
+    "position" : 20,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021114,
+    "cachedContents" : {
+      "largest" : "2010-04-20T07:00:00.000Z",
+      "non_null" : "820052",
+      "null" : "102",
+      "top" : [ {
+        "item" : "1998-04-01T08:00:00.000Z",
+        "count" : "758491"
+      }, {
+        "item" : "2002-12-20T08:00:00.000Z",
+        "count" : "1067"
+      }, {
+        "item" : "2007-07-31T07:00:00.000Z",
+        "count" : "569"
+      }, {
+        "item" : "2007-08-07T07:00:00.000Z",
+        "count" : "456"
+      }, {
+        "item" : "2007-08-30T07:00:00.000Z",
+        "count" : "414"
+      }, {
+        "item" : "2008-01-11T08:00:00.000Z",
+        "count" : "407"
+      }, {
+        "item" : "2007-08-28T07:00:00.000Z",
+        "count" : "379"
+      }, {
+        "item" : "2007-07-26T07:00:00.000Z",
+        "count" : "364"
+      }, {
+        "item" : "2007-07-23T07:00:00.000Z",
+        "count" : "357"
+      }, {
+        "item" : "2007-07-19T07:00:00.000Z",
+        "count" : "356"
+      }, {
+        "item" : "2007-07-30T07:00:00.000Z",
+        "count" : "356"
+      }, {
+        "item" : "2008-02-14T08:00:00.000Z",
+        "count" : "346"
+      }, {
+        "item" : "2007-08-27T07:00:00.000Z",
+        "count" : "336"
+      }, {
+        "item" : "2007-08-10T07:00:00.000Z",
+        "count" : "335"
+      }, {
+        "item" : "2007-01-17T08:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-08-02T07:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-08-20T07:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2007-12-12T08:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2008-02-28T08:00:00.000Z",
+        "count" : "320"
+      }, {
+        "item" : "2007-04-16T07:00:00.000Z",
+        "count" : "314"
+      } ],
+      "smallest" : "1899-12-30T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210269,
+    "name" : "BLDG_END_D",
+    "dataTypeName" : "date",
+    "fieldName" : "bldg_end_d",
+    "position" : 21,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021115,
+    "cachedContents" : {
+      "largest" : "2006-03-21T08:00:00.000Z",
+      "non_null" : "126",
+      "null" : "820028",
+      "top" : [ {
+        "item" : "1899-12-30T08:00:00.000Z",
+        "count" : "124"
+      }, {
+        "item" : "2004-07-19T07:00:00.000Z",
+        "count" : "1"
+      }, {
+        "item" : "2006-03-21T08:00:00.000Z",
+        "count" : "1"
+      } ],
+      "smallest" : "1899-12-30T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210270,
+    "name" : "DEMOLISHED",
+    "dataTypeName" : "date",
+    "fieldName" : "demolished",
+    "position" : 22,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021116,
+    "cachedContents" : {
+      "largest" : "1899-12-30T08:00:00.000Z",
+      "non_null" : "124",
+      "null" : "820030",
+      "top" : [ {
+        "item" : "1899-12-30T08:00:00.000Z",
+        "count" : "124"
+      } ],
+      "smallest" : "1899-12-30T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210271,
+    "name" : "EDIT_DATE",
+    "dataTypeName" : "date",
+    "fieldName" : "edit_date",
+    "position" : 23,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021117,
+    "cachedContents" : {
+      "largest" : "2010-04-20T07:00:00.000Z",
+      "non_null" : "110791",
+      "null" : "709363",
+      "top" : [ {
+        "item" : "2002-12-20T08:00:00.000Z",
+        "count" : "31295"
+      }, {
+        "item" : "2005-03-03T08:00:00.000Z",
+        "count" : "5849"
+      }, {
+        "item" : "2005-08-03T07:00:00.000Z",
+        "count" : "1269"
+      }, {
+        "item" : "2007-07-31T07:00:00.000Z",
+        "count" : "544"
+      }, {
+        "item" : "2007-02-14T08:00:00.000Z",
+        "count" : "490"
+      }, {
+        "item" : "2007-08-07T07:00:00.000Z",
+        "count" : "474"
+      }, {
+        "item" : "2007-08-30T07:00:00.000Z",
+        "count" : "429"
+      }, {
+        "item" : "2008-01-11T08:00:00.000Z",
+        "count" : "406"
+      }, {
+        "item" : "2007-08-28T07:00:00.000Z",
+        "count" : "398"
+      }, {
+        "item" : "2007-12-20T08:00:00.000Z",
+        "count" : "363"
+      }, {
+        "item" : "2008-01-08T08:00:00.000Z",
+        "count" : "358"
+      }, {
+        "item" : "2007-08-29T07:00:00.000Z",
+        "count" : "356"
+      }, {
+        "item" : "2007-12-12T08:00:00.000Z",
+        "count" : "355"
+      }, {
+        "item" : "2008-02-14T08:00:00.000Z",
+        "count" : "351"
+      }, {
+        "item" : "2007-08-20T07:00:00.000Z",
+        "count" : "350"
+      }, {
+        "item" : "2008-02-28T08:00:00.000Z",
+        "count" : "348"
+      }, {
+        "item" : "2007-07-23T07:00:00.000Z",
+        "count" : "345"
+      }, {
+        "item" : "2007-08-27T07:00:00.000Z",
+        "count" : "344"
+      }, {
+        "item" : "2007-07-19T07:00:00.000Z",
+        "count" : "341"
+      }, {
+        "item" : "2007-07-26T07:00:00.000Z",
+        "count" : "333"
+      } ],
+      "smallest" : "2002-12-20T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210272,
+    "name" : "EDIT_USERI",
+    "dataTypeName" : "text",
+    "fieldName" : "edit_useri",
+    "position" : 24,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021118,
+    "cachedContents" : {
+      "largest" : "TIW",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "709778"
+      }, {
+        "item" : "DT00211",
+        "count" : "23150"
+      }, {
+        "item" : "DT00255",
+        "count" : "19405"
+      }, {
+        "item" : "DS06183",
+        "count" : "15095"
+      }, {
+        "item" : "BES",
+        "count" : "8908"
+      }, {
+        "item" : "DS01228",
+        "count" : "8781"
+      }, {
+        "item" : "MKS",
+        "count" : "6930"
+      }, {
+        "item" : "DS06182",
+        "count" : "6300"
+      }, {
+        "item" : "SDB",
+        "count" : "5722"
+      }, {
+        "item" : "MML",
+        "count" : "2809"
+      }, {
+        "item" : "EMF",
+        "count" : "2619"
+      }, {
+        "item" : "RYDINGA",
+        "count" : "1666"
+      }, {
+        "item" : "ds06119",
+        "count" : "1557"
+      }, {
+        "item" : "ds06273",
+        "count" : "1275"
+      }, {
+        "item" : "GJG",
+        "count" : "1060"
+      }, {
+        "item" : "SAS",
+        "count" : "1026"
+      }, {
+        "item" : "EF",
+        "count" : "643"
+      }, {
+        "item" : "DS01203",
+        "count" : "581"
+      }, {
+        "item" : "LGP",
+        "count" : "525"
+      }, {
+        "item" : "pd00483",
+        "count" : "402"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210273,
+    "name" : "EDIT_SOURC",
+    "dataTypeName" : "text",
+    "fieldName" : "edit_sourc",
+    "position" : 25,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021119,
+    "cachedContents" : {
+      "largest" : "VOTER_PTS",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "746232"
+      }, {
+        "item" : "PARCELS",
+        "count" : "38121"
+      }, {
+        "item" : "SANBORN_MAP",
+        "count" : "21735"
+      }, {
+        "item" : "AMERITECH_PTS",
+        "count" : "8763"
+      }, {
+        "item" : "FIELDWORK",
+        "count" : "2911"
+      }, {
+        "item" : "EXTRAPOLATION",
+        "count" : "482"
+      }, {
+        "item" : "VOTER_PTS",
+        "count" : "463"
+      }, {
+        "item" : "EIGHTY_ACRE_MAP",
+        "count" : "385"
+      }, {
+        "item" : "LOOKUP",
+        "count" : "301"
+      }, {
+        "item" : "AERIALS2004",
+        "count" : "281"
+      }, {
+        "item" : "OVERLAPFIX",
+        "count" : "254"
+      }, {
+        "item" : "SKYSCRAPERS.COM",
+        "count" : "182"
+      }, {
+        "item" : "AERIALS02",
+        "count" : "42"
+      }, {
+        "item" : "SKY",
+        "count" : "2"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210274,
+    "name" : "QC_DATE",
+    "dataTypeName" : "date",
+    "fieldName" : "qc_date",
+    "position" : 26,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021120,
+    "cachedContents" : {
+      "largest" : "2010-04-20T07:00:00.000Z",
+      "non_null" : "447294",
+      "null" : "372860",
+      "top" : [ {
+        "item" : "2003-06-16T07:00:00.000Z",
+        "count" : "370212"
+      }, {
+        "item" : "2005-01-20T08:00:00.000Z",
+        "count" : "18093"
+      }, {
+        "item" : "2007-07-31T07:00:00.000Z",
+        "count" : "569"
+      }, {
+        "item" : "2005-03-03T08:00:00.000Z",
+        "count" : "461"
+      }, {
+        "item" : "2007-08-07T07:00:00.000Z",
+        "count" : "456"
+      }, {
+        "item" : "2007-08-30T07:00:00.000Z",
+        "count" : "414"
+      }, {
+        "item" : "2008-01-11T08:00:00.000Z",
+        "count" : "407"
+      }, {
+        "item" : "2007-08-28T07:00:00.000Z",
+        "count" : "379"
+      }, {
+        "item" : "2007-07-26T07:00:00.000Z",
+        "count" : "364"
+      }, {
+        "item" : "2007-07-30T07:00:00.000Z",
+        "count" : "357"
+      }, {
+        "item" : "2007-07-23T07:00:00.000Z",
+        "count" : "357"
+      }, {
+        "item" : "2007-07-19T07:00:00.000Z",
+        "count" : "356"
+      }, {
+        "item" : "2008-02-14T08:00:00.000Z",
+        "count" : "346"
+      }, {
+        "item" : "2007-08-27T07:00:00.000Z",
+        "count" : "336"
+      }, {
+        "item" : "2007-08-10T07:00:00.000Z",
+        "count" : "335"
+      }, {
+        "item" : "2007-01-17T08:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-08-02T07:00:00.000Z",
+        "count" : "330"
+      }, {
+        "item" : "2007-08-20T07:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2007-12-12T08:00:00.000Z",
+        "count" : "327"
+      }, {
+        "item" : "2008-02-28T08:00:00.000Z",
+        "count" : "320"
+      } ],
+      "smallest" : "1899-12-30T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210275,
+    "name" : "QC_USERID",
+    "dataTypeName" : "text",
+    "fieldName" : "qc_userid",
+    "position" : 27,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021121,
+    "cachedContents" : {
+      "largest" : "SDE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "372950"
+      }, {
+        "item" : "DS06284",
+        "count" : "370211"
+      }, {
+        "item" : "DT00211",
+        "count" : "20458"
+      }, {
+        "item" : "DS01228",
+        "count" : "19992"
+      }, {
+        "item" : "DT00255",
+        "count" : "16634"
+      }, {
+        "item" : "DS06183",
+        "count" : "11458"
+      }, {
+        "item" : "DS06182",
+        "count" : "6388"
+      }, {
+        "item" : "RYDINGA",
+        "count" : "1524"
+      }, {
+        "item" : "DS01203",
+        "count" : "489"
+      }, {
+        "item" : "DS06273",
+        "count" : "39"
+      }, {
+        "item" : "GIS",
+        "count" : "10"
+      }, {
+        "item" : "SDE",
+        "count" : "1"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210276,
+    "name" : "QC_SOURCE",
+    "dataTypeName" : "text",
+    "fieldName" : "qc_source",
+    "position" : 28,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021122,
+    "cachedContents" : {
+      "largest" : "PARCELS",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "431389"
+      }, {
+        "item" : "PARCELS",
+        "count" : "370672"
+      }, {
+        "item" : "ASSESS2002",
+        "count" : "18093"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210277,
+    "name" : "X_COORD",
+    "dataTypeName" : "number",
+    "fieldName" : "x_coord",
+    "position" : 29,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021123,
+    "cachedContents" : {
+      "largest" : "1205181.38479494",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "1204318.89590605",
+        "count" : "7"
+      }, {
+        "item" : "1201357.14590605",
+        "count" : "6"
+      }, {
+        "item" : "1204268.89590605",
+        "count" : "5"
+      }, {
+        "item" : "1134426.14590605",
+        "count" : "5"
+      }, {
+        "item" : "1196159.14590605",
+        "count" : "5"
+      }, {
+        "item" : "1204977.64590605",
+        "count" : "5"
+      }, {
+        "item" : "1151476.64590605",
+        "count" : "5"
+      }, {
+        "item" : "1201303.64590605",
+        "count" : "5"
+      }, {
+        "item" : "1204600.64590605",
+        "count" : "5"
+      }, {
+        "item" : "1198565.39590605",
+        "count" : "5"
+      }, {
+        "item" : "1202273.64311212",
+        "count" : "4"
+      }, {
+        "item" : "1201364.14590605",
+        "count" : "4"
+      }, {
+        "item" : "1157258.39590605",
+        "count" : "4"
+      }, {
+        "item" : "1204319.14590605",
+        "count" : "4"
+      }, {
+        "item" : "1135726.64590605",
+        "count" : "4"
+      }, {
+        "item" : "1164319.64311212",
+        "count" : "4"
+      }, {
+        "item" : "1154334.39590605",
+        "count" : "4"
+      }, {
+        "item" : "1135771.14590605",
+        "count" : "4"
+      }, {
+        "item" : "1132867.89590605",
+        "count" : "4"
+      }, {
+        "item" : "1140193.14590605",
+        "count" : "4"
+      } ],
+      "smallest" : "0.0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210278,
+    "name" : "Y_COORD",
+    "dataTypeName" : "number",
+    "fieldName" : "y_coord",
+    "position" : 30,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021124,
+    "cachedContents" : {
+      "largest" : "1951639.55673815",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "1934928.2885121",
+        "count" : "7"
+      }, {
+        "item" : "1925561.80365173",
+        "count" : "5"
+      }, {
+        "item" : "1894398.7885121",
+        "count" : "5"
+      }, {
+        "item" : "1921878.39933074",
+        "count" : "5"
+      }, {
+        "item" : "1921459.80365173",
+        "count" : "5"
+      }, {
+        "item" : "1911454.33851212",
+        "count" : "4"
+      }, {
+        "item" : "1861102.96105914",
+        "count" : "4"
+      }, {
+        "item" : "1914629.83760235",
+        "count" : "4"
+      }, {
+        "item" : "1923154.96105914",
+        "count" : "4"
+      }, {
+        "item" : "1924141.89933074",
+        "count" : "4"
+      }, {
+        "item" : "1848427.80365173",
+        "count" : "4"
+      }, {
+        "item" : "1922148.74192334",
+        "count" : "4"
+      }, {
+        "item" : "1917212.30365173",
+        "count" : "4"
+      }, {
+        "item" : "1907137.52278753",
+        "count" : "4"
+      }, {
+        "item" : "1919678.55673815",
+        "count" : "4"
+      }, {
+        "item" : "1914236.24192334",
+        "count" : "4"
+      }, {
+        "item" : "1847548.08451593",
+        "count" : "4"
+      }, {
+        "item" : "1844146.83760235",
+        "count" : "4"
+      }, {
+        "item" : "1868739.52278753",
+        "count" : "4"
+      }, {
+        "item" : "1850014.52278754",
+        "count" : "4"
+      } ],
+      "smallest" : "0.0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210279,
+    "name" : "Z_COORD",
+    "dataTypeName" : "number",
+    "fieldName" : "z_coord",
+    "position" : 31,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021125,
+    "cachedContents" : {
+      "largest" : "0",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "820154"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210280,
+    "name" : "HARRIS_STR",
+    "dataTypeName" : "text",
+    "fieldName" : "harris_str",
+    "position" : 32,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021126,
+    "cachedContents" : {
+      "largest" : "02632311012000",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "394822"
+      }, {
+        "item" : "01732116009000",
+        "count" : "14"
+      }, {
+        "item" : "02035106053000",
+        "count" : "11"
+      }, {
+        "item" : "02130418012000",
+        "count" : "9"
+      }, {
+        "item" : "02011104037000",
+        "count" : "8"
+      }, {
+        "item" : "02022201033000",
+        "count" : "7"
+      }, {
+        "item" : "02028412036000",
+        "count" : "6"
+      }, {
+        "item" : "02014308030000",
+        "count" : "6"
+      }, {
+        "item" : "01417114005000",
+        "count" : "6"
+      }, {
+        "item" : "02014308002000",
+        "count" : "6"
+      }, {
+        "item" : "02011200027000",
+        "count" : "6"
+      }, {
+        "item" : "02011201039000",
+        "count" : "5"
+      }, {
+        "item" : "02011201044000",
+        "count" : "5"
+      }, {
+        "item" : "01707133006000",
+        "count" : "5"
+      }, {
+        "item" : "01729414003000",
+        "count" : "5"
+      }, {
+        "item" : "02011319031000",
+        "count" : "5"
+      }, {
+        "item" : "01418303016000",
+        "count" : "4"
+      }, {
+        "item" : "01717325047000",
+        "count" : "4"
+      }, {
+        "item" : "01211200021005",
+        "count" : "4"
+      }, {
+        "item" : "01429314017000",
+        "count" : "4"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210281,
+    "name" : "NO_OF_UNIT",
+    "dataTypeName" : "number",
+    "fieldName" : "no_of_unit",
+    "position" : 33,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021127,
+    "cachedContents" : {
+      "largest" : "960",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "411356"
+      }, {
+        "item" : "1",
+        "count" : "270209"
+      }, {
+        "item" : "2",
+        "count" : "86780"
+      }, {
+        "item" : "3",
+        "count" : "25425"
+      }, {
+        "item" : "4",
+        "count" : "10589"
+      }, {
+        "item" : "6",
+        "count" : "5703"
+      }, {
+        "item" : "8",
+        "count" : "2385"
+      }, {
+        "item" : "12",
+        "count" : "1196"
+      }, {
+        "item" : "5",
+        "count" : "1013"
+      }, {
+        "item" : "9",
+        "count" : "613"
+      }, {
+        "item" : "24",
+        "count" : "384"
+      }, {
+        "item" : "16",
+        "count" : "339"
+      }, {
+        "item" : "18",
+        "count" : "318"
+      }, {
+        "item" : "7",
+        "count" : "303"
+      }, {
+        "item" : "10",
+        "count" : "297"
+      }, {
+        "item" : "15",
+        "count" : "216"
+      }, {
+        "item" : "20",
+        "count" : "203"
+      }, {
+        "item" : "32",
+        "count" : "172"
+      }, {
+        "item" : "40",
+        "count" : "160"
+      }, {
+        "item" : "30",
+        "count" : "147"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210282,
+    "name" : "NO_STORIES",
+    "dataTypeName" : "number",
+    "fieldName" : "no_stories",
+    "position" : 34,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021128,
+    "cachedContents" : {
+      "largest" : "4",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "820003"
+      }, {
+        "item" : "1",
+        "count" : "149"
+      }, {
+        "item" : "2",
+        "count" : "1"
+      }, {
+        "item" : "4",
+        "count" : "1"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210283,
+    "name" : "YEAR_BUILT",
+    "dataTypeName" : "number",
+    "fieldName" : "year_built",
+    "position" : 35,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021129,
+    "cachedContents" : {
+      "largest" : "2010",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "374631"
+      }, {
+        "item" : "2006",
+        "count" : "14791"
+      }, {
+        "item" : "1925",
+        "count" : "13624"
+      }, {
+        "item" : "1924",
+        "count" : "12061"
+      }, {
+        "item" : "1926",
+        "count" : "11475"
+      }, {
+        "item" : "1927",
+        "count" : "10236"
+      }, {
+        "item" : "1956",
+        "count" : "9906"
+      }, {
+        "item" : "1955",
+        "count" : "9351"
+      }, {
+        "item" : "1889",
+        "count" : "9326"
+      }, {
+        "item" : "1909",
+        "count" : "9281"
+      }, {
+        "item" : "1923",
+        "count" : "8790"
+      }, {
+        "item" : "1957",
+        "count" : "8787"
+      }, {
+        "item" : "1954",
+        "count" : "8691"
+      }, {
+        "item" : "1914",
+        "count" : "8178"
+      }, {
+        "item" : "1891",
+        "count" : "8018"
+      }, {
+        "item" : "1928",
+        "count" : "7894"
+      }, {
+        "item" : "1899",
+        "count" : "7817"
+      }, {
+        "item" : "1904",
+        "count" : "7477"
+      }, {
+        "item" : "1953",
+        "count" : "7392"
+      }, {
+        "item" : "1888",
+        "count" : "7293"
+      } ],
+      "smallest" : "0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210284,
+    "name" : "BLDG_SQ_FO",
+    "dataTypeName" : "number",
+    "fieldName" : "bldg_sq_fo",
+    "position" : 36,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021130,
+    "cachedContents" : {
+      "largest" : "6481800.0",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0.0",
+        "count" : "427442"
+      }, {
+        "item" : "1040.0",
+        "count" : "3617"
+      }, {
+        "item" : "1200.0",
+        "count" : "3557"
+      }, {
+        "item" : "1008.0",
+        "count" : "2754"
+      }, {
+        "item" : "1080.0",
+        "count" : "2524"
+      }, {
+        "item" : "960.0",
+        "count" : "2416"
+      }, {
+        "item" : "1056.0",
+        "count" : "2081"
+      }, {
+        "item" : "1152.0",
+        "count" : "2061"
+      }, {
+        "item" : "1104.0",
+        "count" : "2047"
+      }, {
+        "item" : "1000.0",
+        "count" : "1939"
+      }, {
+        "item" : "840.0",
+        "count" : "1842"
+      }, {
+        "item" : "1100.0",
+        "count" : "1719"
+      }, {
+        "item" : "864.0",
+        "count" : "1560"
+      }, {
+        "item" : "1120.0",
+        "count" : "1529"
+      }, {
+        "item" : "900.0",
+        "count" : "1512"
+      }, {
+        "item" : "924.0",
+        "count" : "1485"
+      }, {
+        "item" : "1680.0",
+        "count" : "1349"
+      }, {
+        "item" : "1600.0",
+        "count" : "1334"
+      }, {
+        "item" : "1300.0",
+        "count" : "1295"
+      }, {
+        "item" : "880.0",
+        "count" : "1264"
+      } ],
+      "smallest" : "0.0",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210285,
+    "name" : "BLDG_CONDI",
+    "dataTypeName" : "text",
+    "fieldName" : "bldg_condi",
+    "position" : 37,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021131,
+    "cachedContents" : {
+      "largest" : "UNNHABITABLE",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "SOUND",
+        "count" : "368989"
+      }, {
+        "item" : "",
+        "count" : "368084"
+      }, {
+        "item" : "NEEDS MINOR REPAIR",
+        "count" : "71521"
+      }, {
+        "item" : "NEEDS MAJOR REPAIR",
+        "count" : "10418"
+      }, {
+        "item" : "UNINHABITABLE",
+        "count" : "1137"
+      }, {
+        "item" : "UNNHABITABLE",
+        "count" : "5"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210286,
+    "name" : "CONDITION_",
+    "dataTypeName" : "date",
+    "fieldName" : "condition_",
+    "position" : 38,
+    "renderTypeName" : "date",
+    "tableColumnId" : 33021132,
+    "cachedContents" : {
+      "largest" : "2010-04-20T07:00:00.000Z",
+      "non_null" : "452070",
+      "null" : "368084",
+      "top" : [ {
+        "item" : "2003-03-01T08:00:00.000Z",
+        "count" : "102955"
+      }, {
+        "item" : "2001-12-01T08:00:00.000Z",
+        "count" : "58194"
+      }, {
+        "item" : "2001-10-01T07:00:00.000Z",
+        "count" : "41023"
+      }, {
+        "item" : "2003-05-01T07:00:00.000Z",
+        "count" : "33673"
+      }, {
+        "item" : "2002-11-01T08:00:00.000Z",
+        "count" : "33591"
+      }, {
+        "item" : "2002-03-01T08:00:00.000Z",
+        "count" : "32100"
+      }, {
+        "item" : "2002-02-01T08:00:00.000Z",
+        "count" : "24159"
+      }, {
+        "item" : "2003-04-01T08:00:00.000Z",
+        "count" : "23515"
+      }, {
+        "item" : "2002-01-01T08:00:00.000Z",
+        "count" : "21302"
+      }, {
+        "item" : "2002-05-01T07:00:00.000Z",
+        "count" : "14906"
+      }, {
+        "item" : "2005-02-27T08:00:00.000Z",
+        "count" : "12230"
+      }, {
+        "item" : "2002-07-01T07:00:00.000Z",
+        "count" : "11876"
+      }, {
+        "item" : "2001-02-01T08:00:00.000Z",
+        "count" : "11089"
+      }, {
+        "item" : "2002-10-01T07:00:00.000Z",
+        "count" : "4185"
+      }, {
+        "item" : "2007-07-31T07:00:00.000Z",
+        "count" : "382"
+      }, {
+        "item" : "2001-07-01T07:00:00.000Z",
+        "count" : "369"
+      }, {
+        "item" : "2007-07-19T07:00:00.000Z",
+        "count" : "324"
+      }, {
+        "item" : "2007-08-07T07:00:00.000Z",
+        "count" : "286"
+      }, {
+        "item" : "2007-07-26T07:00:00.000Z",
+        "count" : "277"
+      }, {
+        "item" : "2007-07-23T07:00:00.000Z",
+        "count" : "261"
+      } ],
+      "smallest" : "1993-01-01T08:00:00.000Z",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210287,
+    "name" : "VACANCY_ST",
+    "dataTypeName" : "text",
+    "fieldName" : "vacancy_st",
+    "position" : 39,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021133,
+    "cachedContents" : {
+      "largest" : "Y",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "806456"
+      }, {
+        "item" : "N",
+        "count" : "13105"
+      }, {
+        "item" : "B",
+        "count" : "356"
+      }, {
+        "item" : "O",
+        "count" : "140"
+      }, {
+        "item" : "V",
+        "count" : "55"
+      }, {
+        "item" : "P",
+        "count" : "18"
+      }, {
+        "item" : "R",
+        "count" : "14"
+      }, {
+        "item" : "Y",
+        "count" : "10"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210288,
+    "name" : "LABEL_HOUS",
+    "dataTypeName" : "text",
+    "fieldName" : "label_hous",
+    "position" : 40,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021134,
+    "cachedContents" : {
+      "largest" : "9995",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "0",
+        "count" : "316592"
+      }, {
+        "item" : "",
+        "count" : "15926"
+      }, {
+        "item" : "400",
+        "count" : "241"
+      }, {
+        "item" : "2701",
+        "count" : "187"
+      }, {
+        "item" : "2700",
+        "count" : "181"
+      }, {
+        "item" : "1700",
+        "count" : "180"
+      }, {
+        "item" : "2821",
+        "count" : "178"
+      }, {
+        "item" : "5801",
+        "count" : "176"
+      }, {
+        "item" : "3700",
+        "count" : "175"
+      }, {
+        "item" : "5200",
+        "count" : "175"
+      }, {
+        "item" : "5400",
+        "count" : "173"
+      }, {
+        "item" : "5700",
+        "count" : "172"
+      }, {
+        "item" : "6200",
+        "count" : "171"
+      }, {
+        "item" : "5300",
+        "count" : "170"
+      }, {
+        "item" : "4900",
+        "count" : "167"
+      }, {
+        "item" : "3400",
+        "count" : "167"
+      }, {
+        "item" : "4530",
+        "count" : "167"
+      }, {
+        "item" : "2140",
+        "count" : "167"
+      }, {
+        "item" : "5000",
+        "count" : "164"
+      }, {
+        "item" : "5401",
+        "count" : "164"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210289,
+    "name" : "SUF_DIR1",
+    "dataTypeName" : "text",
+    "fieldName" : "suf_dir1",
+    "position" : 41,
+    "renderTypeName" : "text",
+    "tableColumnId" : 33021135,
+    "cachedContents" : {
+      "largest" : "WEST",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "",
+        "count" : "820099"
+      }, {
+        "item" : "WEST",
+        "count" : "55"
+      } ],
+      "smallest" : "",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210290,
+    "name" : "SHAPE_AREA",
+    "dataTypeName" : "number",
+    "fieldName" : "shape_area",
+    "position" : 42,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021136,
+    "cachedContents" : {
+      "largest" : "2430762.125",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "484.0",
+        "count" : "1662"
+      }, {
+        "item" : "441.0",
+        "count" : "1535"
+      }, {
+        "item" : "462.25",
+        "count" : "1468"
+      }, {
+        "item" : "506.25",
+        "count" : "1384"
+      }, {
+        "item" : "420.25",
+        "count" : "1373"
+      }, {
+        "item" : "400.0",
+        "count" : "1181"
+      }, {
+        "item" : "529.0",
+        "count" : "1121"
+      }, {
+        "item" : "483.25",
+        "count" : "944"
+      }, {
+        "item" : "505.5",
+        "count" : "919"
+      }, {
+        "item" : "494.75",
+        "count" : "903"
+      }, {
+        "item" : "451.75",
+        "count" : "899"
+      }, {
+        "item" : "500.625",
+        "count" : "881"
+      }, {
+        "item" : "380.25",
+        "count" : "880"
+      }, {
+        "item" : "419.5",
+        "count" : "874"
+      }, {
+        "item" : "478.5",
+        "count" : "864"
+      }, {
+        "item" : "473.25",
+        "count" : "849"
+      }, {
+        "item" : "461.5",
+        "count" : "840"
+      }, {
+        "item" : "430.25",
+        "count" : "831"
+      }, {
+        "item" : "472.75",
+        "count" : "816"
+      }, {
+        "item" : "409.75",
+        "count" : "804"
+      } ],
+      "smallest" : "0.76028182983",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  }, {
+    "id" : 232210291,
+    "name" : "SHAPE_LEN",
+    "dataTypeName" : "number",
+    "fieldName" : "shape_len",
+    "position" : 43,
+    "renderTypeName" : "number",
+    "tableColumnId" : 33021137,
+    "cachedContents" : {
+      "largest" : "15156.4009784",
+      "non_null" : "820154",
+      "null" : "0",
+      "top" : [ {
+        "item" : "88.0227713565",
+        "count" : "913"
+      }, {
+        "item" : "89.0224946165",
+        "count" : "879"
+      }, {
+        "item" : "90.0222634294",
+        "count" : "876"
+      }, {
+        "item" : "85.0235294104",
+        "count" : "873"
+      }, {
+        "item" : "90.0",
+        "count" : "850"
+      }, {
+        "item" : "82.0244447415",
+        "count" : "842"
+      }, {
+        "item" : "87.0",
+        "count" : "831"
+      }, {
+        "item" : "89.0",
+        "count" : "829"
+      }, {
+        "item" : "83.0",
+        "count" : "818"
+      }, {
+        "item" : "82.0",
+        "count" : "817"
+      }, {
+        "item" : "86.0",
+        "count" : "814"
+      }, {
+        "item" : "85.0",
+        "count" : "809"
+      }, {
+        "item" : "84.0",
+        "count" : "805"
+      }, {
+        "item" : "87.0229885045",
+        "count" : "800"
+      }, {
+        "item" : "88.0",
+        "count" : "788"
+      }, {
+        "item" : "87.0230128149",
+        "count" : "782"
+      }, {
+        "item" : "81.0247214815",
+        "count" : "773"
+      }, {
+        "item" : "83.0241243827",
+        "count" : "769"
+      }, {
+        "item" : "86.0233030485",
+        "count" : "767"
+      }, {
+        "item" : "81.0",
+        "count" : "749"
+      } ],
+      "smallest" : "5.72869796058",
+      "count" : "820154",
+      "cardinality" : "820154"
+    },
+    "format" : { }
+  } ],
+  "grants" : [ {
+    "inherited" : false,
+    "type" : "viewer",
+    "flags" : [ "public" ]
+  } ],
+  "metadata" : {
+    "attachments" : [ {
+      "filename" : "city_of_chicago_building_footprints_metadata.pdf",
+      "assetId" : "",
+      "blobId" : "2E46F630-5292-4460-B1AD-8E74B26B12BB",
+      "name" : "city_of_chicago_building_footprints_metadata.pdf"
+    }, {
+      "filename" : "Buildings_20Boundaries.zip",
+      "assetId" : "qIuQK4iUe8hq_b1o--44CAM9E0Ozza7IQXoNiGJx-58",
+      "name" : "Buildings_20Boundaries.zip"
+    } ],
+    "custom_fields" : {
+      "Metadata" : {
+        "Time Period" : "Current"
+      }
+    },
+    "availableDisplayTypes" : [ "table", "fatrow", "page" ]
+  },
+  "owner" : {
+    "id" : "scy9-9wg4",
+    "displayName" : "cocadmin",
+    "profileImageUrlLarge" : "/api/users/scy9-9wg4/profile_images/LARGE",
+    "profileImageUrlMedium" : "/api/users/scy9-9wg4/profile_images/THUMB",
+    "profileImageUrlSmall" : "/api/users/scy9-9wg4/profile_images/TINY",
+    "screenName" : "cocadmin",
+    "type" : "interactive",
+    "flags" : [ "acceptedEula", "mayBeStoriesCoOwner" ]
+  },
+  "query" : { },
+  "rights" : [ "read" ],
+  "tableAuthor" : {
+    "id" : "scy9-9wg4",
+    "displayName" : "cocadmin",
+    "profileImageUrlLarge" : "/api/users/scy9-9wg4/profile_images/LARGE",
+    "profileImageUrlMedium" : "/api/users/scy9-9wg4/profile_images/THUMB",
+    "profileImageUrlSmall" : "/api/users/scy9-9wg4/profile_images/TINY",
+    "screenName" : "cocadmin",
+    "type" : "interactive",
+    "flags" : [ "acceptedEula", "mayBeStoriesCoOwner" ]
+  },
+  "tags" : [ "gis", "shapefiles", "kml", "map_layer", "deprecated" ],
+  "flags" : [ "default", "ownerMayBeContacted", "restorable", "restorePossibleForType" ]
+}

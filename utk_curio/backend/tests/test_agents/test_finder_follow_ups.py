@@ -740,7 +740,7 @@ class TestALoaderIsBuiltOnlyFromADatasetTiedToIt:
         if tie != "nothing":
             tied = _a_dataset(user, "Ward offices")
             prepare = _a_task_naming("Ward offices")
-        reply = ("I could not find a source for this loader." if finder_said == "nothing"
+        reply = (json.dumps({"datasetCandidates": {"lanes": {"catalog": []}}}) if finder_said == "nothing"
                  else _catalog_reply((dataset_id, "Storm peaks", 25, "a neighbour of the data, not the data")))
         h = _Harness(client, user, token, monkeypatch, discover_replies=[reply], dl_replies=[_reads(dataset_id)],
                      prepare=prepare)

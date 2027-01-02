@@ -10,8 +10,9 @@ import types
 
 import pytest
 
+from utk_curio.backend.tests._support import map_canvases
 from utk_curio.backend.tests.test_frontend import diagnostics
-from utk_curio.backend.tests.test_frontend.utils import db_stubs, images
+from utk_curio.backend.tests.test_frontend.utils import db_stubs
 
 
 class _Tracing:
@@ -215,7 +216,7 @@ def test_a_failing_diagnostic_never_raises():
 
 class _MapPage(_Page):
     """A page with an Autark map, which a screenshot on the GPU runner shows only
-    while the frame captures' painting holds it (utils/images.py)."""
+    while the frame captures' painting holds it (_support/map_canvases.py)."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -223,10 +224,10 @@ class _MapPage(_Page):
         self.shots = []
 
     def evaluate(self, js):
-        if js == images._PAINT_MAP_CANVASES_JS:
+        if js == map_canvases.PAINT_MAP_CANVASES_JS:
             self.painted = True
             return 1
-        if js == images._UNPAINT_MAP_CANVASES_JS:
+        if js == map_canvases.UNPAINT_MAP_CANVASES_JS:
             self.painted = False
             return None
         return super().evaluate(js)

@@ -26,6 +26,9 @@ import time
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import runtime_journal
+from utk_curio.backend.app.execution.autk_spec_kind import (
+    classify_autk_spec_string, is_autk_data_node, only_a_browser_makes, reads_input_tables,
+)
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.run_plan import goes_by_tabs, is_data_pool
@@ -39,6 +42,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
     several_inputs,
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
+from utk_curio.common import autk_data_compiler
 from utk_curio.common import redaction
 from utk_curio.sandbox import run_place
 
@@ -402,6 +406,19 @@ def _reads_of_reused(user_key: str, project_id: str, ordered, node_id: str, prio
     return runtime_journal.reads_of_outputs(user_key, project_id, names)
 
 
+def _autk_loads(ordered, target_id: str, user_key: str | None, load_data: bool) -> set[str]:
+    """The Autark nodes of a slice whose data section its run loads, as a run
+    on the server does (``run_engine.plan_run``): each one above the target
+    whose document only loads data, and, with *load_data*, the target."""
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    others = [node for node in ordered if node.id != target_id and node.category != "code"]
+    packages = TemplateGrammars.for_account(user_key) if others else None
+    loads = {node.id for node in others
+             if is_autk_data_node({"type": node.raw_type, "content": node.content}, packages)}
+    return loads | {target_id} if load_data else loads
+
+
 def _sandbox_unreachable(report: dict, exc: Exception, sent_keys, secrets: dict | None) -> dict:
     """*report*, ended by a sandbox that is down or did not answer (*exc*):
     infrastructure, never the node. Its words, kept by the one rule for a kept
@@ -439,9 +456,24 @@ def run_through_node(
     downloads=None,
     download_failures: dict | None = None,
     photos=None,
+    load_data: bool = False,
 ) -> dict:
     """Execute the dataflow's ancestor slice THROUGH *node_id* and report
     per-node outcomes (memo dev/67-7).
+
+    An Autark node above the target whose document only loads data is run as
+    its page has the server run it, the JavaScript its data section compiles
+    to (``autk_data_compiler.compile_data_spec``), and the nodes below read
+    the tables it loads. With *load_data*, the target is an Autark node, and
+    its own data section is loaded so, its output being those tables; what
+    it also draws or computes is not, so such a load leaves no record in the
+    journal. Nodes above it run only when its data section reads what they
+    hand on (``autk_spec_kind.reads_input_tables``).
+
+    Nothing runs below an Autark node that computes, or draws and loads: only
+    a browser makes what it hands on, and its own input in the place of that
+    would fail a right step and pass a wrong one. The report is then
+    ``notExecutable`` and ``browserInput``, unless *prior_outputs* holds it.
 
     *downloads*, when given, is told how far each download on first use of
     what a node of the slice reads has come, as ``downloads(node id,
@@ -537,7 +569,8 @@ def run_through_node(
         report["error"] = f"node {node_id!r} is not in the saved dataflow"
         return report
     target = by_id[node_id]
-    if target.category != "code":
+    target_content = target.content if candidate_content is None else candidate_content
+    if target.category != "code" and not load_data:
         # dev/118: the overlay used to be computed and then skipped with the
         # rest of the pass-through handling, ending ``ok: True`` — a "pass" on
         # content nobody ran. Refuse first, by name.
@@ -547,7 +580,8 @@ def run_through_node(
             "it works in the browser or through its own service; Run the dataflow to see it"
         )
         return report
-    wanted = _ancestor_slice(spec, node_id)
+    alone = load_data and not reads_input_tables({"content": target_content})
+    wanted = {node_id} if alone else _ancestor_slice(spec, node_id)
     ordered = [n for n in spec.topo_sorted_nodes() if n.id in wanted]
     # Kahn appends cycle remnants at the end — a remnant with unexecuted
     # data dependencies means a cycle in the slice: refuse honestly.
@@ -562,12 +596,18 @@ def run_through_node(
                 return report
         seen.add(node.id)
     prior_outputs = dict(prior_outputs or {})
+    if any(n.id != node_id and n.category != "code" and only_a_browser_makes(n.content)
+           and not isinstance(prior_outputs.get(n.id), dict) for n in ordered):
+        report["notExecutable"] = report["browserInput"] = True
+        report["error"] = "only a browser makes what it reads, so its code was not run; Run the dataflow to see it"
+        return report
     limit = node_limit if node_limit is not None else validation_node_limit()
+    loads = _autk_loads(ordered, node_id, user_key, load_data)
     # #467: the bound is on what the sandbox runs. An ancestor that reuses an
     # earlier output and a pass-through node run nothing; the target always runs.
     to_run = [
         n for n in ordered
-        if n.category == "code"
+        if (n.category == "code" or n.id in loads)
         and (n.id == node_id or not isinstance(prior_outputs.get(n.id), dict))
     ]
     if len(to_run) > limit:
@@ -628,8 +668,10 @@ def run_through_node(
         content_text = node.content
         if candidate_content is not None and node.id == node_id:
             content_text = candidate_content
-        is_code = node.category == "code"
-        is_py = node.engine != "javascript"  # dev/119: the template's engine routes the run
+        is_load = node.id in loads
+        is_code = node.category == "code" or is_load
+        # dev/119: the template's engine routes the run; a load is JavaScript.
+        is_py = not is_load and node.engine != "javascript"
         if strict_upstream and is_code and node.id != node_id and not (content_text or "").strip():
             # dev/118 live fix (2026-09-09), VALIDATION runs only: an upstream
             # code node with NO content used to run as a seed-only body, hand
@@ -653,20 +695,37 @@ def run_through_node(
                 outputs[node.id] = several_inputs([outputs[uid] for uid in upstreams if uid in outputs])
             report["nodes"][node.id] = {"status": "pass-through", "executed": False}
             continue
-        file_path, data_type = _resolve_input(spec, node.id, outputs, user_key)
+        file_path, data_type = (
+            _resolve_input(spec, node.id, outputs, user_key)
+            if not is_load or reads_input_tables({"content": content_text}) else ("", "")
+        )
         # #662: an unresolved reference is the node's own failure, reported
         # like a hang, without asking the sandbox.
         code_problem = None
         try:
             resolved = spec.node_code(
-                node, "python" if is_py else "javascript", content_text,
-                picked=_picked_values(spec, node, outputs, session_id, account=read_key, owners=read_owners),
+                node, "json" if is_load else "python" if is_py else "javascript", content_text,
+                # A load's layer chips go by what each circle holds, as on its page.
+                picked={slot: {"dataType": (outputs.get(source) or {}).get("dataType")} for slot, source in zip(
+                    spec.input_slots(node.id), spec.upstream_nodes(node.id))} if is_load else _picked_values(
+                    spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
+            if is_load:
+                resolved = autk_data_compiler.compile_data_spec(resolved)
         except CodeReferenceError as exc:
             resolved, code_problem = content_text, str(exc)
-        seeded = seed_node_code(resolved, seed)
+        except autk_data_compiler.AutkCompileError as exc:
+            if not exc.refused:
+                # No compiler or no Node here, or none in time: never the document.
+                report["infrastructure"] = redaction.kept_line(keys_now()(str(exc)), secrets, 300).strip()
+                report["error"] = f"an Autark node's data could not be loaded: {report['infrastructure']}"
+                return report
+            resolved, code_problem = content_text, str(exc)
+        # The seed is written in Python: a JavaScript node's code goes as it is.
+        seeded = seed_node_code(resolved, seed) if is_py else resolved
         payload = {
-            "code": textwrap.indent(seeded, "    "),
+            # An import the sandbox makes dynamic starts its line.
+            "code": textwrap.indent(seeded, "    ") if is_py else seeded,
             "file_path": file_path,
             "nodeType": node.raw_type,
             "dataType": data_type,
@@ -674,7 +733,7 @@ def run_through_node(
             "save_dataset": False,
         }
         # Which input_k each value of the input is, as Play sends it.
-        input_slots = spec.input_slots(node.id)
+        input_slots = [] if is_load else spec.input_slots(node.id)
         if input_slots:
             payload["input_slots"] = list(input_slots)
         if session_id:
@@ -873,13 +932,15 @@ def run_through_node(
         report["nodes"][node.id] = record
         if keep_stdout and node.id == node_id:
             report["targetStdout"] = stdout_text
-        runtime_journal.record_execution(
-            user_key, project_id, node.id,
-            code=content_text, stdout=stdout_raw, stderr=stderr_text, output=out,
-            started_at=started_at,
-            duration_ms=duration_ms, validation=as_validation,
-            ran_by=ran_by, reads=slice_reads, secrets=secrets,
-        )
+        if not is_load or classify_autk_spec_string(content_text) == "data":
+            runtime_journal.record_execution(
+                user_key, project_id, node.id,
+                code=content_text, stdout=stdout_raw, stderr=stderr_text, output=out,
+                started_at=started_at,
+                duration_ms=duration_ms, validation=as_validation,
+                ran_by=ran_by, reads=slice_reads, secrets=secrets,
+                made=runtime_journal.made_of(spec, node.id, {node_id: target_content}),
+            )
         if not ok:
             report["blocker"] = node.id
             report["error"] = (

@@ -406,7 +406,21 @@ the node template registry is unavailable: {exc}
 
 ## mint.draft-template-duplicates
 
-the new template {template_id} matches the existing template {twin_id} ({twin_label}): that is reuse territory. Use {twin_id} instead of a new node type; when it cannot do the job, give the new template a label no existing template has, and say in the justification why {twin_id} is inadequate
+the new template {template_id} matches the existing template {twin_id} ({twin_label}): that is reuse territory. Use {twin_id} instead of a new node type; when it cannot do the job, or the user asked for a package of their own, give the new template a label no existing template has, and say in the justification why {twin_id} is inadequate, or that they asked
+
+## mint.draft-opens-empty
+
+every new node of these templates would open empty, with none of its code:
+{listed}
+No other key of a template holds code, and "nodes" only adds nodes to this dataflow
+
+## mint.template-names-no-source
+
+- {template_id} names no "source": in the manifest, give it "source": "{path}", and add that file to "files", with the whole code
+
+## mint.template-source-missing
+
+- {template_id} names {source} as its "source", which "files" lacks: add that file, with the whole code
 
 ## mint.new-template-ungrounded
 
@@ -536,6 +550,18 @@ None of its new nodes holds a widget.
 ## change.plan-widgets
 
 Its new nodes hold these widgets and no others: {widgets}.
+
+## change.plan-sources
+
+Where the rows of its new data-loading nodes come from: {sources}.
+
+## change.plan-source-searched
+
+nothing says yet, so its {{agent.name:agent.curio.dataset-finder}} searches for real data, which the user picks
+
+## change.plan-sources-described
+
+Of those searched for ({nodes}): when the user described a node's rows for you to make and named no source of them, no search finds them, so write a plan now that removes that node and adds it again, with its connections and the word synthetic in its intent. When its rows are facts of the real world, leave the node as it is, however few they are.
 
 ## change.changed-meanwhile
 
@@ -1393,6 +1419,10 @@ the document has nothing for Autark to run; it must be {shape}
 
 "{where}.{layers}" is empty, and a map with no layers and no basemap renders nothing
 
+## document.autk-tables-not-there
+
+its maps and plots draw none of the tables that are there ({there}). Draw those, and give each map or plot the "workspace" its tables are in: it reads the default one when it names none. It draws {asked}
+
 ## document.autk-shape-fallback
 
 an Autark grammar JSON document
@@ -1769,6 +1799,10 @@ the agent asked for datasets
 
 your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
 
+## dataset.candidates-block-missing
+
+your previous reply holds no datasetCandidates block, so nobody can pick from it. Reply again with the whole block, as valid JSON, and a one-line summary; nothing else. Its rows are the datasets you found; when you found none, both lanes are empty lists: never add a row to fill one
+
 ## dataset.finder-could-not-read
 
 I offered no candidates{for_node}: Curio could not read a list of candidates in my reply.
@@ -1907,7 +1941,7 @@ It is installed but NOT in this project: propose package.install for {dir_name} 
 
 ## delegate.reuse-existing
 
-the authoring delegate reports that {dir_name} already does this{reason}. Nothing was authored, which is the correct outcome.{hint} Do NOT ask for a new package that duplicates it.
+the authoring delegate reports that {dir_name} already does this{reason}. Nothing was authored, which is the correct outcome.{hint} Do NOT ask for a new package that duplicates it, unless the user asked for a package of their own: then ask again, and say in packageIntent that they did.
 
 ## delegate.search-no-question
 
@@ -1999,7 +2033,7 @@ after {rounds} attempts
 
 ## delegate.draft-unusable
 
-the authoring delegate produced no usable package draft{spent}. The last error was: {last_error}. Fix THAT and keep the same package id, or tell the user plainly that authoring failed. Do NOT re-delegate under a different package name, and if a package that already does this job is listed as installed, use it instead of authoring one
+the authoring delegate produced no usable package draft{spent}. The last error was: {last_error}. Fix THAT and keep the same package id, or tell the user plainly that authoring failed. Do NOT re-delegate under a different package name, and if a package that already does this job is listed as installed, use it instead of authoring one, unless the user asked for a package of their own
 
 ## delegate.recommend-evidence
 
@@ -2007,7 +2041,7 @@ Packages that exist for this user: the only packages you may recommend. installe
 
 ## delegate.reuse-evidence
 
-Packages that already exist for this user. If one of these already satisfies the requested need, say so and author nothing: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
+Packages that already exist for this user. If one of these already satisfies the requested need, and the caller does not say that the user asked for a package of their own, author nothing and say which: name its dirName so the caller can use it (installedInProject false means the caller must enlist it first). Extend one by name instead of creating a near-duplicate.
 
 ## delegate.no-delegates
 

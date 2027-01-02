@@ -1,18 +1,27 @@
 """Whether a typed search matches a row's text, and which matches come first.
 
-Used wherever Curio filters rows itself rather than asking a portal to: a WFS
-server's layer list, a storage or service source's declared resources, and the
-source roster.
+Used wherever Curio filters rows itself rather than asking a portal to: the
+Data and Scenario Catalogs' searches, what agents search of the Data,
+Scenario, Node and Model Catalogs, and in the Discovery Catalog a WFS server's
+layer list, a storage or service source's declared resources, and the source
+roster. The searches the page answers itself match by the twin of
+:func:`matches`, ``src/contracts/textMatch.ts``: change both, with the cases
+both run, ``textMatch.cases.json``.
 
 A search is a handful of words. A row matches when every word appears
 somewhere in its text, in any order, as a whole word or inside a longer one.
 Case and accents are ignored on both sides, so ``onibus`` finds "Pontos de
-ônibus". A word of four letters or more ending in ``s`` also finds the word
-without the ``s``, so ``distritos`` finds "Distrito". One of five or more
-ending in ``es`` after r, s, z, x, ch or sh also finds the word without the
-``es``, so ``flores`` finds "flor" and ``buses`` finds "bus". Irregular
-plurals, such as ``-ões`` for ``-ão`` or ``-ais`` for ``-al``, are not
-recognised.
+ônibus", and so is punctuation at either end of a word of the search, so
+``Chicago,`` finds "Chicago". A word of four letters or more ending in ``s``
+also finds the word without the ``s``, so ``distritos`` finds "Distrito". One
+of five or more ending in ``es`` after r, s, z, x, ch or sh also finds the
+word without the ``es``, so ``flores`` finds "flor" and ``buses`` finds "bus",
+and one of five or more ending in ``ies`` also finds the word ending in ``y``,
+so ``boundaries`` finds "Boundary"; one of three or more ending in ``y`` finds
+the word ending in ``ies``, so ``boundary`` finds "Boundaries". A form made so
+is met from the start of a word alone, so ``trees`` finds "street_tree" and
+"treetop", and not "street". Irregular plurals, such as ``-ões`` for ``-ão``
+or ``-ais`` for ``-al``, are not recognised.
 
 What a source's manifest declares is found by the source's own words too: its
 name, its description and its tags, each met from a word's start alone
@@ -39,30 +48,44 @@ def fold(text: str | None) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 
+def _bare(word: str) -> str:
+    """*word* without the punctuation at its ends: ``"(chicago),"`` is ``"chicago"``."""
+    ends = [at for at, char in enumerate(word) if not unicodedata.category(char).startswith("P")]
+    return word[ends[0]:ends[-1] + 1] if ends else ""
+
+
 def query_words(query: str | None) -> tuple[str, ...]:
-    """The folded words of a search. No words means it matches every row."""
-    return tuple(fold(query).split())
+    """The folded words of a search, without the punctuation at their ends.
+    No words means it matches every row."""
+    return tuple(filter(None, map(_bare, fold(query).split())))
 
 
-def _forms(word: str) -> tuple[str, ...]:
-    """*word*, and the singulars it could be the plural of."""
+def _made_forms(word: str) -> tuple[str, ...]:
+    """The singulars *word* could be the plural of, or its plural in ``-ies``."""
+    if len(word) >= 3 and word.endswith("y"):
+        return (f"{word[:-1]}ies",)
     if len(word) < 4 or not word.endswith("s"):
-        return (word,)
+        return ()
     stem = word[:-2]
     if len(word) >= 5 and word.endswith("es") and stem.endswith(_ES_PLURAL_ENDINGS):
-        return (word, word[:-1], stem)
-    return (word, word[:-1])
+        return (word[:-1], stem)
+    if len(word) >= 5 and word.endswith("ies"):
+        return (word[:-1], f"{word[:-3]}y")
+    return (word[:-1],)
 
 
 def has_word(folded_text: str, word: str) -> bool:
-    """Whether *word*, or a singular of it, is in already folded text."""
-    return any(form in folded_text for form in _forms(word))
+    """Whether *word* is in already folded text, or a form made of it
+    (:func:`_made_forms`) begins a word of it: a letter or a digit before one
+    is the same word, and an underscore is not."""
+    return word in folded_text or any(
+        re.search(rf"(?<![^\W_]){re.escape(form)}", folded_text) for form in _made_forms(word))
 
 
 def begins_word(folded_text: str, word: str) -> bool:
     """Whether a word of already folded text begins with *word*, or with a
-    singular of it: ``rio`` does in "rio de janeiro", and not in "curio"."""
-    return any(re.search(rf"(?<!\w){re.escape(form)}", folded_text) for form in _forms(word))
+    form made of it: ``rio`` does in "rio de janeiro", and not in "curio"."""
+    return any(re.search(rf"(?<!\w){re.escape(form)}", folded_text) for form in (word, *_made_forms(word)))
 
 
 def matches_folded(folded_text: str, words: Sequence[str]) -> bool:

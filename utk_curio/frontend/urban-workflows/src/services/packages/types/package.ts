@@ -58,6 +58,8 @@ export interface PackageTemplatePayload {
   loadsDataset?: boolean;
   /** The icon of each type of data such a node can load, or null. */
   dataIconRefs?: Record<string, string> | null;
+  /** What a node of this template does, in a few words, or null. */
+  summary?: string | null;
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;

@@ -56,8 +56,7 @@ def _draft(color="pink"):
                 "category": "visualization", "engine": "python",
                 "editor": "code", "hasCode": True, "hasWidgets": False,
                 "hasGrammar": False, "inputPorts": [], "outputPorts": [],
-                "templateDir": "starters/note-kind",
-                "defaultTemplate": "starters/note-kind/Default.py",
+                "source": "starters/note-kind/Default.py",
             }],
         },
         "files": {"starters/note-kind/Default.py": {"text": "return input_0\n"}},
@@ -848,6 +847,44 @@ class TestDraftCorrectionRounds:
             "the handler probe failed for handler.py"
         )
 
+    def test_the_card_says_why_the_build_failed_first_and_names_no_folder_of_the_server(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """The card keeps 200 characters. They were spent on the words for the
+        agent, and on the path of the temporary folder the build's package was
+        checked in, before the reason."""
+        _, token = user_and_token
+        pid = _project(client, token)
+        bad = _draft()
+        bad["manifest"]["templates"][0]["summary"] = "x" * 2000
+        att_id, calls = _setup(client, token, pid, monkeypatch, replies=[
+            _delegate_tail(), *[json.dumps({"packageDraft": bad})] * 3, "I will tell the user."])
+
+        parts = _run(client, token, pid, att_id).get_json()["content"]
+
+        [card] = [part for part in parts if part["type"] == "delegation"]
+        why = "manifest.json.templates[0].summary must be a text of at most "
+        assert card["status"] == "failed" and card["summary"].startswith(f"packaging failed: {why}"), card
+        # The agents read the whole of it, with no such folder either.
+        for call in (calls[2], calls[-1]):
+            assert why in call[-1]["content"] and ".validate-" not in call[-1]["content"], call[-1]["content"]
+
+    def test_a_build_the_chats_own_agent_asked_for_says_why_it_failed_first(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """The line under the reply is the call's reason."""
+        _, token = user_and_token
+        pid = _project(client, token)
+        bad = _draft()
+        bad["manifest"]["templates"][0]["summary"] = "x" * 2000
+        request = json.dumps({"toolRequest": {"tool": "package.draft.apply", "params": bad}})
+        att_id, _calls = _setup(client, token, pid, monkeypatch, parent=NODE_BUILDER,
+                                replies=[f"```curio.v1\n{request}\n```", "It failed."])
+
+        _run(client, token, pid, att_id)
+
+        turns = client.get(f"/api/agents/projects/{pid}/attachments/{att_id}/session", headers=_auth(token)).get_json()["turns"]
+        [call] = turns[-1]["execution"]["toolCalls"]
+        assert call["reason"].startswith("packaging failed: manifest.json.templates[0].summary must be a text"), call
+
     def test_verbose_extractor_explains_each_failure_shape(self):
         from utk_curio.backend.app.agents.application.turns.delegates import _extract_draft_params_verbose
 
@@ -934,9 +971,31 @@ def _retry_sent(calls) -> str:
 class TestNewNodeTypesFromTheWritingMode:
     """A draft the writing mode returns passes the checks a draft proposed in
     chat does, on the one mint path: every template it adds needs its
-    justification, a label no available template has, and code that reads
-    only grounded sources. A refusal goes back to the writing mode as a
-    correction round, with exactly what to change."""
+    justification, a label no available template has, a file its nodes open
+    with when they hold code, and code that reads only grounded sources. A
+    refusal goes back to the writing mode as a correction round, with exactly
+    what to change."""
+
+    def test_a_draft_whose_node_type_opens_empty_goes_back_to_the_writing_mode(
+            self, client, user_and_token, tmp_curio, monkeypatch):
+        """Its code is only in the node it adds to this dataflow, so the type
+        would open empty wherever the user drops it."""
+        _, token = user_and_token
+        pid = _project(client, token)
+        empty = _draft()
+        [template] = empty["manifest"]["templates"]
+        empty["nodes"][0]["content"] = empty["files"].pop(template.pop("source"))["text"]
+        att_id, calls = _setup(client, token, pid, monkeypatch, parent=NODE_BUILDER, replies=[
+            _delegate_tail(),
+            json.dumps({"packageDraft": empty}),
+            json.dumps({"packageDraft": _draft()}),  # the correction
+            "Proposed, review the package above.",
+        ])
+        parts = _run(client, token, pid, att_id).get_json()["content"]
+        assert [p["tool"] for p in parts if p["type"] == "proposal"] == ["package.draft.apply"], parts
+        sent = _retry_sent(calls)
+        assert "every new node of these templates would open empty, with none of its code" in sent
+        assert "sources/note-kind.py" in sent
 
     def test_a_draft_without_its_justification_goes_back_to_the_writing_mode(
             self, client, user_and_token, tmp_curio, monkeypatch):
@@ -1472,3 +1531,97 @@ def test_build_request_contract_teaches_the_reuse_reply():
     assert "insteadOfAuthoring" in contract
     assert "reuseExisting" in taught
     assert "dirName" in taught
+
+
+#: The code of the node type the contract's shape is filled in for.
+COUNT_TREES = "import pandas as pd\n\nreturn len(pd.DataFrame([!! input_0 !!]))\n"
+
+
+def _the_contracts_shape_filled_in() -> dict:
+    """The build request the writing mode is shown, filled in for a package of
+    one Python node type: what only a look of its own, a backend or an extend
+    has is left out, and nothing is added."""
+    from utk_curio.backend.app.agents.application.turns.delegates import _contract
+
+    text = json.dumps(_contract("build-request")["shape"])
+    for place, value in {"<name>": "count-trees", "<library>": "pandas", "<the lowest version the code needs>": "2.1",
+                         "<a type the input circle takes>": "DATAFRAME", "<a type the output gives>": "VALUE"}.items():
+        assert place in text, place
+        text = text.replace(place, value)
+    shape = json.loads(text)
+    [template] = shape["manifest"]["templates"]
+    for part, left_out in ((shape, ("baseDigest", "behaviorEntries", "previewTemplates", "nodes")),
+                           (shape["manifest"], ("backend",)), (template, ("behavior", "backendHandler"))):
+        for key in left_out:
+            del part[key]
+    shape.update(mode="create", justification=JUSTIFICATION)
+    shape["manifest"].update(id="ai.agent.trees", name="Trees", publisher="Agent", description="Counts trees.")
+    template.update(id="count-trees", label="Count trees", category="computation", engine="python", editor="code",
+                    hasCode=True)
+    shape["files"] = {path: {"text": COUNT_TREES} for path in shape["files"] if path.endswith(".py")}
+    assert "<" not in json.dumps(shape), shape
+    return shape
+
+
+def test_the_build_request_contract_shows_where_a_node_types_code_and_versions_go(
+        client, user_and_token, tmp_curio, monkeypatch):
+    """Its shape, filled in, reaches review as a package whose nodes open with
+    their code and which keeps the versions it was given."""
+    import zipfile
+
+    from utk_curio.backend.app.packages.repositories import staging
+
+    user, token = user_and_token
+    pid = _project(client, token)
+    att_id, _ = _setup(client, token, pid, monkeypatch, parent=NODE_BUILDER, replies=[
+        _delegate_tail(), json.dumps(_the_contracts_shape_filled_in()), "Proposed, review the package above."])
+    parts = _run(client, token, pid, att_id).get_json()["content"]
+    proposals = [p for p in parts if p["type"] == "proposal"]
+    assert len(proposals) == 1, parts
+    with staging.open_artifact(_ukey(client, user), proposals[0]["pins"]["artifactDigest"]) as archive:
+        with zipfile.ZipFile(archive) as built:
+            manifest = json.loads(built.read("manifest.json"))
+            [template] = manifest["templates"]
+            assert built.read(template["source"]).decode("utf-8") == COUNT_TREES
+    assert manifest["dependencies"] == {"python": {"pandas": ">=2.1"}, "js": {}, "packages": {}}
+    assert (template["inputPorts"], template["outputPorts"]) == (
+        [{"types": ["DATAFRAME"], "cardinality": "1"}], [{"types": ["VALUE"], "cardinality": "1"}])
+
+
+def test_the_build_request_contract_names_every_type_of_a_port_and_who_needs_a_backend():
+    """A writer shown two empty lists made ports up, and one shown a backend
+    and not told whose it is gave it to a node of plain code: both drafts came
+    to nothing. The types are those the manifest's schema takes."""
+    from pathlib import Path
+
+    from utk_curio.backend.app.agents.application.turns.delegates import _contract
+
+    schema = json.loads((Path(__file__).resolve().parents[4] / "docs" / "schemas" / "node-package.v4.json").read_text(
+        encoding="utf-8"))
+    *most, last = schema["$defs"]["port"]["properties"]["types"]["items"]["enum"]
+    rules = _contract("build-request")["rules"]
+    assert any(f"The types are {', '.join(most)} and {last}" in rule for rule in rules), rules
+    assert any(rule.startswith("backend, a template's backendHandler and the server-code permission belong to a package "
+                               "whose node runs a handler on the server, and to no other") for rule in rules), rules
+
+
+def test_every_text_on_a_draft_says_what_a_new_node_opens_with():
+    """The contract, the writing mode's prompt and the draft tool's two
+    descriptions: a template names the file that holds its nodes' code, and
+    the draft's ``nodes`` are this dataflow's alone."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.application.turns.delegates import _contract
+    from utk_curio.backend.app.agents.domain import builtin
+
+    draft = tools.REGISTRY["package.draft.apply"]
+    texts = {
+        "the contract": "\n".join(_contract("build-request")["rules"]),
+        "the writing mode's prompt": builtin.read_prompt_text(NODE_BUILDER, "package.build"),
+        "the tool": draft.description,
+        "the tool, called natively": draft.native_description,
+    }
+    for where, text in texts.items():
+        said = text.replace('"', "")
+        for words in ("names in its source the file of files that a new node of it opens with",
+                      "that file holds the whole code", "nodes only adds nodes to this dataflow"):
+            assert words in said, (where, words)

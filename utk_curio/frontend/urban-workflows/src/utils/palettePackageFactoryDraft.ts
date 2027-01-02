@@ -175,6 +175,7 @@ export function descriptorToTemplateDraft(
     // A copy of a node that loads a dataset loads it too (`loadsData`).
     ...(desc.loadsDataset ? { loadsDataset: true } : {}),
     ...(desc.dataIconRefs ? { dataIconRefs: desc.dataIconRefs } : {}),
+    ...(desc.summary ? { summary: desc.summary } : {}),
     ...(desc.opensOnControls ? { opensOnControls: true } : {}),
     ...(desc.iconRef ? { iconRef: desc.iconRef } : {}),
   };
@@ -360,6 +361,7 @@ function packageTemplatePayloadToTemplateDraft(template: PackageTemplatePayload,
     ...(normalizeWidgets(template.widgets).length > 0 ? { widgets: normalizeWidgets(template.widgets) } : {}),
     ...(template.loadsDataset ? { loadsDataset: true } : {}),
     ...(template.dataIconRefs ? { dataIconRefs: template.dataIconRefs } : {}),
+    ...(template.summary ? { summary: template.summary } : {}),
     ...(template.opensOnControls ? { opensOnControls: true } : {}),
   };
 }

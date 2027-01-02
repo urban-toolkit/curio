@@ -198,6 +198,14 @@
     "browserOnlyKinds": [
       "curio.builtin/vis-vega"
     ],
+    "drawsNothing": {
+      "nodes": [
+        "5b98d1d6-9332-5fb1-a149-c8f607025a42",
+        "1340a3df-26a8-53db-8de3-dc04db64d6fc"
+      ],
+      "asked": true,
+      "reason": "The same spec over data with no geometry, and over two geometry columns with none named, says why it cannot draw."
+    },
     "notes": null
   },
   "capability": {

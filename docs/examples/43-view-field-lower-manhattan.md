@@ -5,7 +5,7 @@ its pixels, place by place. The neural view field learns it once for a whole are
 74,020 looks around Lower Manhattan, and then says for any place, height and direction how much of the view
 is building, tree, water or sky. It also works backwards. Ask for a view, and it finds where to stand.
 
-The answers here: the windows of One World Trade Center below 60 m see 6% sky, and those above 250 m see 66%.
+The answers here: the windows of One World Trade Center below 60 m see 8% sky, and those above 250 m see 68%.
 And along the East River there are 23 places on the street, at least 10 m from each other, where the river
 fills 30 to 60% of what a person sees. Autark looks from each of them and confirms 21.
 
@@ -45,14 +45,17 @@ flowchart LR
     W2 --> W3[facade-windows · autk-grammar<br/>windows on their walls]
     L2 --> W4[window-estimates · Estimate Views<br/>what each window sees]
     W3 --> W4
+    C3 --> W4
     W4 --> W5[window-facades · autk-grammar<br/>the windows by what they see]
     C3 --> W5
     W2 --> W5
   end
   subgraph 3. Ask about one place
     N3[part-place · Note<br/>what this part shows]
-    P1[one-place · Python<br/>a place, a height, a direction] --> P2[one-estimate · Estimate Views<br/>what is seen from there]
+    C3 --> P1[one-place · Python<br/>a place, a height, a direction]
+    P1 --> P2[one-estimate · Estimate Views<br/>what is seen from there]
     L2 --> P2
+    C3 --> P2
     P2 --> P3[one-answer · Vega-Lite<br/>each class's share]
   end
   subgraph 4. Ask backwards
@@ -92,9 +95,10 @@ never data.
   buildings in 5,086 pieces, 8,530 trees, streets, sidewalks and water.
 - `data.curio.lower-manhattan-views`, in the Data Catalog: what is seen from 22,701 places there, in 74,020
   looks through a square lens of 35 degrees. 2,701 places in the open, 30 m apart, have two looks at each of
-  ten heights, from 1.7 m to the tallest roof, 541 m. 10,000 looks go out of walls, and 10,000 are from the
-  street. For each look, eight columns say how much of the view is building, tree, water, road, sidewalk,
-  surface (the rest of the ground), sky, or beyond, which is what lies past the data.
+  ten heights, from 1.7 m to the tallest roof, 541 m. 10,000 looks go out of walls. 10,000 more are at 1.7 m,
+  a person's height, from anywhere outside the buildings: 56% of them stand on land, and the others over the
+  river or past the data. For each look, eight columns say how much of the view is building, tree, water, road,
+  sidewalk, surface (the rest of the ground), sky, or beyond, which is what lies past the data.
 - Autark drew and counted those views in the dataflow
   [Views of a city](dataflows/views-of-a-city.json), in about a minute. It runs in a browser alone, so its
   result is kept.
@@ -106,6 +110,7 @@ never data.
    another class in **Class to show**.
 3. **Look from here** asks about one place: 80 m over Peck Slip, toward the East River, half of the view is
    sky and a third is water. Change the height or the direction, and **What is seen from here** answers.
+   Search for a building by its name, and you look out of its wall.
 4. **Find Views** looks for the river: 30 to 60% of the view, from a person's height. **Views found** lists the
    places, the best first, with what the field says (`field_water`) and what Autark sees (`autark_water`).
    **Places found** shows them on the map, and **Look from a view** stands at the first.
@@ -187,17 +192,34 @@ says where the map of it opens. A windows pass puts windows on its walls, in row
 {"compute": [{"type": "windows", "dataRef": "[!! input_0:picked !!]", "rowHeight": 3.5, "columns": ["building_id", "name"], "outputTableName": "windows"}]}
 ```
 
-**Estimate Views** asks the field for ten points on each window, looking straight out, and takes their mean: 12,166
-windows in about three seconds. **Facades** draws them as a layer of windows, in the place of the building.
+**Estimate Views** asks the field for ten points on each window, looking straight out, and takes their mean, in about
+three seconds. **Facades** draws them as a layer of windows, in the place of the building.
+
+The tower is seven pieces on the map, and 6,664 of its 12,166 windows stand on walls where two of them touch. Nobody
+looks out there, and the field never did. So Estimate Views reads the city's buildings too, and gives a window with
+one right in front of it no shares. Its row stays, since a map draws a roof only over walls whose windows it has. The
+plot and the numbers of this page are of the other 5,502.
 
 ## Step 4: Ask about one place (`one-place`, `one-estimate`, `one-answer`)
 
+A search for a building's name gives the middle of it. From a place in a building one looks out of its wall, so the
+eye goes ahead until it stands a meter in front of it.
+
 ```python
 import geopandas as gpd
+import numpy as np
+import shapely
 
-here = [!! place !!]
-return gpd.GeoDataFrame({"view_id": ["here"], "bearing": [float([!! bearing !!])], "pitch": [float([!! pitch !!])]},
-                        geometry=gpd.points_from_xy([here["lon"]], [here["lat"]], [[!! height !!]]), crs=4326)
+buildings, here, height, toward = [!! input_0:buildings !!], [!! place !!], float([!! height !!]), float([!! bearing !!])
+eye = gpd.GeoSeries.from_xy([here["lon"]], [here["lat"]], crs=4326).to_crs(buildings.crs).iloc[0]
+# A search for a building's name gives a place inside it. From there one looks out of its wall: the eye goes ahead to a meter in front of it.
+there = buildings[(buildings["min_height"] <= height) & (buildings["height"] >= height)]
+if there.contains(eye).any():
+    ahead = shapely.LineString([eye, (eye.x + 9999 * np.sin(np.radians(toward)), eye.y + 9999 * np.cos(np.radians(toward)))])
+    walls = there[there.intersects(ahead)].buffer(1).union_all()
+    eye = shapely.get_point(shapely.shortest_line(ahead.difference(walls), eye), 0)
+    print("This place lies in a building, so the eye stands a meter in front of its wall.")
+return gpd.GeoDataFrame({"view_id": ["here"], "bearing": [toward], "pitch": [float([!! pitch !!])]}, geometry=[shapely.force_3d(eye, height)], crs=buildings.crs)
 ```
 
 A second **Estimate Views** answers. It takes places in any coordinate system.
@@ -232,28 +254,35 @@ found, through the same lens, and counts:
 
 These are findings of this port, not the paper's.
 
-- **It is an estimate.** A share is off by 8 points on average, and by far more between tall buildings. Look down Wall
-  Street toward the river, from 60 m up at 40.7050, -74.0070 to the southeast. In five trainings the field said each
-  time that buildings fill about 90% of the view. Autark sees 22%, and sky and river at the end of the street.
+- **It is an estimate, and the street is the hardest.** The 7.7 points above are a root mean square over all the looks
+  held out. Half of those are over the river or higher than 100 m, where little stands in the way. Out of a window it is
+  8.0 points, and at street level on land 11.4, with buildings off by 20 and trees by 14.
+- **Between tall buildings it can miss the view at the end of the street.** Look down Wall Street toward the river, from
+  60 m up at 40.7050, -74.0070 to the southeast. In five trainings the field said each time that buildings fill about 90%
+  of the view. Autark sees 22%, and sky and river at the end of the street.
 - **It finds rivers well and trees badly.** Over five trainings, Autark confirmed 85 to 91% of the places found on
   the street with a view of the river, and 48 to 56% of those with a view of trees. One search swings more:
   of its 23 to 27 places by the river, 19 to 23 were confirmed. A crown is 7 m wide, and a step aside changes
   the view.
+- **It has a seam due south.** The network reads a direction as a number from -180 to 180 degrees, so the two sides of due
+  south are far apart for it. At one place in five, a turn of a fifth of a degree across it moves some class by more than
+  10 points. Toward the north, the east or the west such a turn moves nothing.
 - **It learns this area alone.** Asked about a place outside the views it read, or higher up, it says that it knows
   nothing there. Another city needs a training of its own.
 - **Another machine learns another network,** as good and not the same. So the numbers of the search differ a
   little from those here, and the places found are others. The same network finds the same places on a Mac and on
-  Linux. The views made again on a Mac are the same in the open and from the street, 64,020 of them, and the 10,000
-  out of walls are another draw.
+  Linux. The views made again on a Mac are the same but for the 10,000 out of walls, which are another draw.
 - **OpenStreetMap is the city it sees.** 162 of the 5,086 pieces have no height and count as 6 m, few trees have a
-  height or a width, and there are no hills.
+  height or a width, and there are no hills. Bridges and viaducts lie flat on the ground, and a motorway is a road like
+  any other. So 2 of the 23 places stand in the roadway of FDR Drive, the 2 that Autark does not confirm, and 3 more
+  under its viaduct.
 
 ## What differs from the paper
 
 - **The city.** The paper reads 18 detailed 3D models of Lower Manhattan. Here it is OpenStreetMap, which works for
   any city.
 - **Where it looks from.** The paper starts 10 m from a building and 5 m up. Here the looks start 2 m from one and
-  at 1.7 m, and there are looks out of walls and more from the street, since that is what one asks about.
+  at 1.7 m, and there are looks out of walls and more at a person's height, since that is what one asks about.
 - **What is held out.** Whole places, and not single looks whose neighbors were learned.
 - **The training.** 20 passes of 256 looks a step in place of 100 of 8. On the paper's own data it learns in a tenth
   of the time and is off by 8.3 points at places held out, where the paper's network is off by 9.1.

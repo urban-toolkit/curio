@@ -477,7 +477,7 @@
         },
         "packageTemplateConfig": {
           "type": "object",
-          "description": "What the node settings modal saved for this node (#412): its title, description, editor mode, engine, which editor tabs it shows, and its ports. Absent until the modal saves. It does not repeat the node's code, which is 'content', and its ports carry no ids.",
+          "description": "What the node settings modal saved for this node (#412): its title, description, summary, editor mode, engine, which editor tabs it shows, and its ports. Absent until the modal saves. It does not repeat the node's code, which is 'content', and its ports carry no ids.",
           "additionalProperties": false,
           "properties": {
             "label": { "type": "string" },
@@ -488,6 +488,11 @@
             "engine": { "type": "string", "enum": ["python", "javascript"] },
             "editor": { "type": "string", "enum": ["code", "widgets", "grammar", "none"] },
             "description": { "type": "string" },
+            "summary": {
+              "type": "string",
+              "maxLength": 80,
+              "description": "What the node says it does on a zoomed-out canvas, empty for nothing. Absent while it says what its template does."
+            },
             "hasCode": { "type": "boolean" },
             "hasWidgets": { "type": "boolean" },
             "hasGrammar": { "type": "boolean" },

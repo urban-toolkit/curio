@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { matchesWords } from "../../../contracts/textMatch";
 import {
   fieldIconGlyph,
   fieldIconKind,
@@ -25,11 +26,10 @@ export const DatasetSchemaPanel: React.FC<DatasetSchemaPanelProps> = ({ schema }
   const { fields, geometryType, fetching, unsupportedMessage } = schema;
   const [filter, setFilter] = useState("");
 
-  const filteredFields = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    if (!needle) return fields;
-    return fields.filter((field) => field.name.toLowerCase().includes(needle));
-  }, [fields, filter]);
+  const filteredFields = useMemo(
+    () => fields.filter((field) => matchesWords(filter, field.name)),
+    [fields, filter],
+  );
 
   const stats = schemaStats(fields, geometryType);
 

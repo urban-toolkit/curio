@@ -857,7 +857,7 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
 
   it.each([
     ["ran", "Solved", "Solved: its code ran in the sandbox"],
-    ["valid", "Valid", "Valid: its document was checked against its grammar"],
+    ["valid", "Valid", "Valid: its document follows its grammar, and only a browser runs it"],
     ["written", "Written", "Written: it has no code to run, and renders in the browser"],
   ])("a row whose ledger holds the check %s shows its tick, %s", (check, name, says) => {
     renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "validated", b: "created" }, nodeChecks: { a: check } });

@@ -29,6 +29,8 @@ export interface NodeSummaryProps {
   /** What it loads, of a node that loads data: its type takes the place of the
    *  line that says what the node is, which its icon says. */
   loads?: LoaderProfile;
+  /** What it does, by its manifest (`summary`), in the place of the facts. */
+  does?: string;
   /** Its first settings and what it gives, or what it loads (`nodeFacts`). */
   facts: () => string[];
   /** Play; none for a node with nothing to run. */
@@ -55,6 +57,7 @@ export function NodeSummary({
   status,
   mark,
   loads,
+  does,
   facts,
   run,
   renaming,
@@ -64,7 +67,12 @@ export function NodeSummary({
   const box = useRef<HTMLDivElement>(null);
   useSized(box);
   const dataType = loads && dataTypeVisual(loads.dataType);
-  const said = facts();
+  const said = does ? [] : facts();
+  const lastRun = status ? (
+    <span className={`${styles.fact} curio-node-status-${status.tone}`} data-curio-summary-status="true">
+      {status.text}
+    </span>
+  ) : null;
   return (
     <div ref={box} className={styles.summary} {...{ [SUMMARY_ATTR]: "true" }}>
       <div className={styles.inner}>
@@ -90,6 +98,14 @@ export function NodeSummary({
             ) : null}
           </span>
         </div>
+        {does ? (
+          <div className={styles.rest}>
+            <span className={styles.does} data-curio-summary-does="true" data-tooltip={does}>
+              {does}
+            </span>
+            {lastRun}
+          </div>
+        ) : null}
         {said.length > 0 ? (
           <div className={styles.facts}>
             {said.map((fact, at) => (
@@ -99,11 +115,7 @@ export function NodeSummary({
             ))}
           </div>
         ) : null}
-        {status ? (
-          <span className={`${styles.fact} curio-node-status-${status.tone}`} data-curio-summary-status="true">
-            {status.text}
-          </span>
-        ) : null}
+        {does ? null : lastRun}
         {run ? (
           <span className={styles.play}>
             <NodeRunControls {...run} part="play" />

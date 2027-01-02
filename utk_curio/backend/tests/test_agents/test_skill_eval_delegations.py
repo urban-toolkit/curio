@@ -137,6 +137,10 @@ def test_the_grader_sees_each_delegation_in_its_place_among_the_calls(
         assert set(delegation) == {"tool", "capability", "agent", "status", "inputs"}, delegation
     assert SKILL not in json.dumps(shown), f"the grader can tell the run held {SKILL}: {shown}"
     assert calls._kept(worker, task) == shown
+    # Each agent's own reply is kept beside the transcript, for whoever reads the results.
+    replies = json.loads((worker.results / task.path / "delegates.json").read_text(encoding="utf-8"))
+    assert [(one["capability"], one["agent"], one["reply"]) for one in replies] == [
+        ("dataset.discover", DF, CANDIDATES), ("node.content.generate", NB, CODE)]
     assert testing_provider.pending() == 0
 
 
