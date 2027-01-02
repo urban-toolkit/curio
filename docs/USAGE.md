@@ -3342,7 +3342,10 @@ shape in them, gives the map no lens, which the node says.
 
 A map layer with a `mark` draws marks in place of its table's rows: bars,
 bristles, dashes, waves, grids and small charts along pieces of street, and
-circles and rings at their corners (see [Street tables](#street-tables)).
+circles and rings at their corners (see [Street tables](#street-tables)). You
+need not write one: seven nodes of the
+[Street Marks package](../packages/curio.street-marks@1/README.md) hold such a
+map, and their widgets fill it in.
 
 ```json
 {"map": {"basemap": {"source": "osmLight"}, "layerRefs": [
@@ -3360,10 +3363,10 @@ circles and rings at their corners (see [Street tables](#street-tables)).
 - **Colors** are those of any layer. `color` can also name a column.
 - **Other layers.** Marks lie above them. A map that draws marks clips none of
   its tables, so the streets stay whole beside a city that is smaller.
-- **Selections.** One layer takes the clicks: the last with `"isPick": true`
-  that draws a mark. A click on a mark selects its row, and the `selectFields`
-  of its layer name the row to the linked views. A row selected in another view
-  lights its marks in every layer.
+- **Selections.** One layer takes the picks: the last with `"isPick": true`
+  that draws a mark. A double-click on a mark selects its row, and the
+  `selectFields` of its layer name the row to the linked views. A row selected
+  in another view lights its marks in every layer.
 - **Nothing to draw.** A layer whose mark names no column, as a widget left
   empty writes it, is left out. When a map draws no mark at all, the node says
   so.
@@ -3552,6 +3555,9 @@ same grid, in the list of the node's tables, each band described by its label
 
 Three sources work on streets: lines, such as the roads of an OpenStreetMap
 load or those a Python node returns. Their lengths are in meters on the ground.
+**Cut Streets**, **Add Nearby** and **Street Corners**, three nodes of the
+[Street Marks package](../packages/curio.street-marks@1/README.md), hold one
+each.
 
 - `streets` cuts the lines of its `dataRef` into pieces, a new table
   `outputTableName`, where two streets meet. `"at": "bends"` cuts them at each

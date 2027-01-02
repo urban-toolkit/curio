@@ -72,9 +72,9 @@ and four of its own.
 - **Pieces can be cut again,** such as by what Add Nearby found along each block:
   cut into blocks, add up, and cut them once more with that column as the
   density. Where there is more, the pieces stand closer together.
-- **A city brings several layers,** and the node needs the name of one. On the
-  **Grammar** tab, put `[!! input_0:*roads !!]` in place of `[!! input_0 !!]`. It
-  is the layer of roads, whatever the city is called.
+- **A city brings several layers,** and the node needs the name of its roads. On
+  the **Grammar** tab, open **Inputs** and put the layer's tag where the input's
+  stands: `[!! input_0:table_osm_roads !!]` in place of `[!! input_0 !!]`.
 
 ## Add Nearby
 
@@ -155,20 +155,21 @@ Three widgets are on every map:
 
 | Widget | Default | What it holds |
 |---|---|---|
-| Columns that link other views (`link_by`) | empty | The columns that name a street in the other charts and maps, such as `["street_id"]`. A click on a mark lights up the rows with the same values there. Empty, rows are matched by their place in the table, so both have to read the same one |
+| Columns that link other views (`link_by`) | empty | The columns that name a street in the other charts and maps, such as `["street_id"]`. A double-click on a mark lights up the rows with the same values there. Empty, rows are matched by their place in the table, so both have to read the same one |
 | Tilt of the map (`tilt`) | 0 degrees | How far the map leans as it opens, up to 75 degrees. 0 looks straight down |
 | Draw the city's buildings as (`buildings_as`) | `buildings` | `buildings` stand in 3D, and `polygons` lie flat |
 
 To link two views, draw an edge between the dots on top of them
 ([Linking charts](../../docs/USAGE.md#linking-charts)). When a map has several
-marks for a street, a click takes those drawn last, and all marks of that street
-light up.
+marks for a street, a double-click picks those drawn last, and all marks of that
+street light up.
 
-**Where nothing is drawn.** A street has no mark when its value is 0 and when it
-has none. Those are not the same: a street with no complaint can be one where
-nobody complained, and one where nobody looked. Street Lines tells the two apart
-with a thin gray line under the others: give it a column of ones where somebody
-looked.
+**Where nothing is drawn.** A line, a bristle, a bar, a circle or a part of a ring
+has no size where the value is 0, nor where there is none. Those are not the same:
+a street with no complaint can be one where nobody complained, and one where
+nobody looked. Street Lines tells the two apart with a thin gray line under the
+others: give it a column of ones where somebody looked. Patterns, grids and charts
+draw a 0, and leave out only what has no value.
 
 ### Street Lines
 

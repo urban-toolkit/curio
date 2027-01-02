@@ -6,7 +6,7 @@ description: >-
   the most of it, how several numbers compare street by street or year by year, or how to show them
   on a map as lines, bristles, bars, dashes, waves, grids, small charts or rings, flat or among 3D
   buildings. It says which of the ten nodes answers which question, how to wire them and a city
-  under them, what each widget takes, how a click links two views, what each of their stops asks
+  under them, what each widget takes, how a pick links two views, what each of their stops asks
   for, and what a map of marks does not say, also when nobody names the package.
 license: MIT
 compatibility: Written for Curio's agents, on a dataflow that uses Curio's Street Marks package, curio.street-marks@1.
@@ -47,7 +47,7 @@ A node's content is whole as it comes. A plan or a node.create leaves it empty a
 | Corner Rings | the corners, from Street Corners or Add Nearby | a city, or nothing |
 
 - **To count things, give the points a column of ones** in the node that loads them, and for kinds a column of 0 and 1 for each: `for kind in ["broken", "blocked"]: points[kind] = (points["kind"] == kind).astype(int)`.
-- **A city brings several layers,** and Cut Streets needs its roads: in the node's document put `[!! input_0:*roads !!]` in place of `[!! input_0 !!]`, and change nothing else. The star finds the roads whatever the city is called.
+- **A city brings several layers,** and Cut Streets needs its roads: in the node's document put the tag of that layer, such as `[!! input_0:table_osm_roads !!]`, in place of `[!! input_0 !!]`, and change nothing else. node.output.read of the city names its layers.
 - **Under a map, a city needs no name:** connect any Autark node that loads OpenStreetMap to circle 1, and the map finds its ground, parks, water, roads and buildings by their kind. With circle 1 empty, the map shows tiles.
 - **Corners need whole blocks:** a Cut Streets with `density` empty and `middle` 1. Shorter pieces do not reach their corners.
 - **To cut by what is near,** use Cut Streets twice: blocks, then Add Nearby, then a second Cut Streets whose `density` is the column that was added. Each cut gives new `piece_id`s and keeps `street_id`.
@@ -82,13 +82,13 @@ Cut Streets, Add Nearby and Street Corners run on the server, so a run or a try 
 
 ### Link them
 
-- A click lights up the same rows in every view joined by an interaction edge. Set `link_by` on each map to the column both tables have: `["piece_id"]` over one table of pieces, `["street_id"]` for the whole street over different cuts, `["corner_id"]` at corners.
+- A double-click on a mark lights up the same rows in every view joined by an interaction edge. Set `link_by` on each map to the column both tables have: `["piece_id"]` over one table of pieces, `["street_id"]` for the whole street over different cuts, `["corner_id"]` at corners.
 - To link blocks with pieces cut from them, give the blocks a column of their own in between, such as `blocks["block"] = blocks["piece_id"]`, which the next cut carries on.
 - view.select takes the column that `link_by` names, so set it before you select in a map.
 
 ### What a map of marks does not say
 
-- **A street without a mark has the value 0, or none at all.** A sum of 0 can mean that nobody looked. Say it, and where the data tells who looked, show it in `under`: a column of ones where somebody did.
+- **A street without a line, a bristle or a bar has the value 0, or none at all,** and so has a corner without a circle or a part of a ring. Patterns, grids and charts draw a 0 too. A sum of 0 can mean that nobody looked. Say it, and where the data tells who looked, show it in `under`: a column of ones where somebody did.
 - **A longer piece has more beside it.** To compare blocks, divide a sum by `length`, or cut pieces of one length.
 - **A point near two streets counts for both,** so the sums of all streets add up to more than there are points. Count the points themselves for a total.
 - **Left and right are places for a line,** and do not say on which side of the street something lies.
@@ -97,14 +97,14 @@ Cut Streets, Add Nearby and Street Corners run on the server, so a run or a try 
 
 ### When one stops
 
-- *A street needs columns to take from the points*: name one in `sum`, `mean`, `min` or `max`. *is taken twice*: take it out of one, or give the points that column twice, under two names.
+- *Name a column to take from the points*: put one in `sum`, `mean`, `min` or `max`. *is taken twice*: take it out of one, or give the points that column twice, under two names.
 - *No row has a number in*, or *No row of table ... has a number in*: no such column reached the node, or it holds words. The message lists those there are. After an Add Nearby these are the columns of its pieces and those it was told to take, and none of the other columns of its points.
 - *fits no column with numbers of*: no column starts so. The message lists them.
 - *Streets are lines, and ... is a table of points*: the circles are swapped. Streets and pieces go on top.
-- *carries several layers*: circle 0 holds a city. Name its roads with the star, as above.
+- *carries several layers*: circle 0 holds a city. Name its layer of roads, as above.
 - *A ring is a mark for corners*: put a Street Corners before Corner Rings. *A corner takes a circle ... or a ring*: this map draws pieces of street, and corners came.
 - *needs colorMapDomain*: `colors` has no `kinds` to go with. *they pair one to one*: the two lists differ in length.
 - *color must be a color written #rrggbb, or a column of the marks*: the name is not among those it lists.
 - *such as "2020_\*"*: an entry of `lines` has no star. *two or more*, or *have as many points*: a series has one column, or fewer than another.
 - *draws no mark*: what the map shows is empty, such as `cells`, `lines` or `parts`, or the column is 0 everywhere. Look at the rows that came with node.output.read.
-- *is a whole number above 0*: of `nearest` and of `rows`.
+- *a whole number above 0*: of `amount`, when `take` is `nearest`, and of `rows`.
