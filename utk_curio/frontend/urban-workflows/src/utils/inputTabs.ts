@@ -7,7 +7,7 @@
  */
 import { fetchData } from "../services/api";
 import { refusalIn } from "../services/refusedReads";
-import { carriesItsRows, gathersInputs, sandboxArtifactId } from "./flowOutputRef";
+import { carriesItsRows, gatheredRefs, gathersInputs, outputOfTabs, sandboxArtifactId } from "./flowOutputRef";
 import { everyTab, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 import { keepTables } from "./tablesHeld";
@@ -244,6 +244,47 @@ export function tabsInAll(input: any, reads: readonly InputRead[]): Pick<InputRe
   const all = reads.flatMap(({ tabs, noRows }) => everyTab(tabs, noRows));
   // Those of a pool before this one that hands on several name its own, one an input here.
   return toldApart(input?.dataType === 'outputs' ? everyTab(all, input.noRows) : all);
+}
+
+/**
+ * What a Data Pool of *input* hands on: the tabs *tabs* of its inputs, as
+ * *reads* read them, beside what it names, its tables with no rows, *noRows*,
+ * among it. Null when none of its tabs has a row and it has one input.
+ *
+ * It sends the fetched data object itself (no path attached), so that what it
+ * feeds, such as an Autark node, uses the rows in memory rather than reading
+ * them again and losing their `interacted` flags. Layers read from one
+ * artifact, one or several, name it (`filename`): a code node is sent that
+ * artifact (utils/flowOutputRef `executionInputRef`), the one a run on the
+ * server hands it through the pool. One layer an Autark node's list holds is
+ * built here, without it. Several inputs are named beside the tabs too, in
+ * circle order, each by the output it is read from, whatever tabs it gave
+ * (`gathered`): a code node is sent the list of them. Not when one names no
+ * stored output, nor when what one holds names another output, as a Python
+ * node's raster an Autark node hands on does: a run reads that one among the
+ * tabs alone. The one input of a pool is named too when it may hold several
+ * tables (`tabsOf`): a node that goes by the tabs is sent that one as theirs.
+ * And the tables with no rows, each with its number (`noRows`,
+ * utils/poolNumbers), by which the nodes below count the tabs.
+ */
+export function poolHandsOn(input: any, reads: readonly InputRead[], tabs: readonly any[], noRows: readonly EmptyTab[]): any {
+  const sourceIds = reads.map((one) => sandboxArtifactId(one.input));
+  const inherited = input && typeof input === "object" && input.dataType === "outputs"
+    && typeof input.filename === "string" && input.filename ? input.filename : null;
+  const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
+  const namesAnother = reads.some((one, at) => one.tabs.some((tab) =>
+    tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
+  const gathered = namesAnother ? null : gatheredRefs(input);
+  const tabsOfOne = outputOfTabs(input, reads[0]?.read?.dataType);
+  const names = {
+    ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOfOne ? { tabsOf: tabsOfOne } : {}),
+    ...(noRows.length > 0 && tabs.length > 0 ? { noRows } : {}),
+  };
+  if (tabs.length === 1) return Object.keys(names).length > 0 ? { ...tabs[0], ...names } : tabs[0];
+  if (tabs.length > 1) return { data: tabs, dataType: "outputs", ...names };
+  // None has a row. Several go on all the same, every tab of theirs: a pool
+  // below counts them as it does once one has rows.
+  return gathered ? { data: noRows.map(({ tab }) => tab), dataType: "outputs", ...names } : null;
 }
 
 /**

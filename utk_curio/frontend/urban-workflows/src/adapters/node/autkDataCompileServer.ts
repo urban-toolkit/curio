@@ -1,9 +1,11 @@
 // The page's own code that the server runs in Node, bundled by
 // webpack.autk-data.config.js into dist/autk-data-compile.cjs, which
 // utk_curio/common/autk_data_compiler.py runs: the Autark data compiler
-// (autkDataCompile.ts) a run on the server uses, and, called with `names`, what
-// a dataflow's texts call tables by once an agent or a program changed its
-// connections (utils/references/followedNames.ts).
+// (autkDataCompile.ts) a run on the server uses; called with `names`, what a
+// dataflow's texts call tables by once an agent or a program changed its
+// connections (utils/references/followedNames.ts); and, called with `tables`,
+// what a map can call the tables of the stored outputs that feed it
+// (utils/tablesFed.ts), which the page's reads find here (storedOutputsServer).
 //
 // The compiler reads an Autark document on stdin, its references already
 // resolved, and writes the autk-db JavaScript the node's run in the browser
@@ -20,17 +22,24 @@
 import { readFileSync } from 'fs';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
 import { followNames } from '../../utils/references/followedNames';
+import { tablesFed } from '../../utils/tablesFed';
 import {
     SANDBOX_BACKEND_URL_TOKEN,
     compileDataSpecToAutkDbJs,
     loadedSources,
     resolveDataSourceUrls,
 } from './autkDataCompile';
+import { holdOutputs } from './storedOutputsServer';
 
 const asked = JSON.parse(readFileSync(0, 'utf8'));
 if (process.argv[2] === 'names') {
     const { before, after, tables } = asked;
     process.stdout.write(JSON.stringify(Object.fromEntries(followNames(before, after, ({ id }) => tables[id] ?? null))));
+} else if (process.argv[2] === 'tables') {
+    const { feeds, outputs } = asked;
+    holdOutputs(outputs);
+    // A read or a rule that fails ends Node with its words, as an error thrown above does.
+    tablesFed(feeds).then((found) => process.stdout.write(JSON.stringify(found)));
 } else {
     const keyProblem = autkKeyProblem(asked);
     if (keyProblem) {
