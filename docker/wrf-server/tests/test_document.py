@@ -116,9 +116,10 @@ def test_a_check_that_does_not_end_is_ended_and_the_same_document_costs_nothing_
     assert time.monotonic() - began < 0.5
 
 
-def test_a_check_that_asks_for_too_much_memory_is_ended():
+def test_a_check_that_asks_for_too_much_memory_is_ended(capsys):
     hungry = "import sys; sys.path.insert(0, '/app'); import document; document.made_of = lambda _: bytearray(2 * 10 ** 9); document.main()"
     assert refusal(document.Checks(command=(sys.executable, "-c", hungry))) == "This server cannot check the document."
+    assert "MemoryError" in capsys.readouterr().out
 
 
 def test_the_last_200_documents_are_kept_and_no_more(checks):

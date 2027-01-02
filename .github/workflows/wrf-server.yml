@@ -35,7 +35,7 @@ jobs:
         run: docker build --progress plain -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
       - name: Run them as its container runs, and with no network
         run: |
-          docker run --rm --init --network none --user 1234:1234 --read-only --tmpfs /tmp:size=1g,mode=1777 \
+          docker run --rm --init --network none --user 1234:1234 --read-only --tmpfs /tmp:size=1g,mode=1777,exec \
             --cap-drop ALL --security-opt no-new-privileges:true --memory 2g --pids-limit 512 wrf-tests
 
   containers:
