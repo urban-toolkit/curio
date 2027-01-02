@@ -385,6 +385,10 @@ def without_empty_ids(document: object) -> object:
     return {**document, "compute": [told(held) for held in document["compute"]]}
 
 
+#: A text of ``code_references.asked_text``, and an input's own name.
+_ASKED_RE = re.compile(re.escape(INPUT_TABLE_PREFIX) + r"(?:(?P<input>\d+)(?P<lacks>\??)|\?)(?::(?P<layer>.+))?")
+
+
 def _asked_of(ref: object) -> tuple[int | None, bool, str] | None:
     """What *ref* asks of an input (``code_references.asked_text``): the
     input's position, None when nothing is connected to it, whether it may
@@ -393,10 +397,6 @@ def _asked_of(ref: object) -> tuple[int | None, bool, str] | None:
     if asked is None or (asked["input"] and not asked["lacks"] and not asked["layer"]):
         return None
     return int(asked["input"]) if asked["input"] else None, asked["lacks"] != "", asked["layer"] or ""
-
-
-#: A text of ``code_references.asked_text``, and an input's own name.
-_ASKED_RE = re.compile(re.escape(INPUT_TABLE_PREFIX) + r"(?:(?P<input>\d+)(?P<lacks>\??)|\?)(?::(?P<layer>.+))?")
 
 
 def with_layers_found(document: object, layers_of: Callable[[int, str | None], list | None]) -> dict:
@@ -1650,6 +1650,9 @@ AUTK_SOURCE_FIELDS = {
     },
     "sql": {"query": "query", "layer_type": "layerType"},
     "update": {"strategy": "strategy", "id_column": "idColumn"},
+    "streets": {"at": "at", "density": "density", "middle": "middle"},
+    "nearby": {"distance": "distance", "nearest": "nearest", "around": "around"},
+    "corners": {"mean": "mean"},
 }
 
 
@@ -1738,7 +1741,26 @@ def _map_key_lines(schema: dict) -> list[str]:
     layer_lines = [f'    - "{key}": {said}' for key in AUTK_LAYER_KEYS if (said := _said(schema, layer_spec, key))]
     if layer_lines:
         layers, _required = map_layers(schema)
-        lines += ["  - " + _autk_words("layer-keys", layers=layers), *layer_lines]
+        lines += ["  - " + _autk_words("layer-keys", layers=layers), *layer_lines, *_mark_lines(schema)]
+    return lines
+
+
+def _mark_lines(schema: dict) -> list[str]:
+    """The lines of a layer's ``mark`` in the ``autark`` skill: what the
+    schema says it draws and how it is colored, then each of its keys, and
+    each kind of its ``chart`` with what it requires. None when *schema*, the
+    schema of what a node runs, holds no ``mark``."""
+    said = _said(schema, _definition(schema, "MapLayerSpec"), "mark")
+    if not said:
+        return []
+    drawn = " ".join(said.split("\n\n")[:2])
+    lines = [f'    - "mark": {_autk_words("mark", mark=drawn)}']
+    for key, field in _definition(schema, "MarkSpec").get("properties", {}).items():
+        lines.append(f'      - "{key}": {field.get("description", "")}')
+        for values, definition in _variants(schema, "MarkChart", "type") if key == "chart" else ():
+            required = [name for name in definition.get("required", []) if name != "type"]
+            lines.append(f"        - {_either(values)}: {definition.get('description', '')} "
+                         + _autk_words("requires", fields=_every(required)))
     return lines
 
 

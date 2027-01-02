@@ -22,7 +22,7 @@ document check says. It holds no `{name}`.
 
 ## inputs
 
-In the document, the node's inputs are the layers named "{first}", "{second}", ... in the order of its input circles; the layers an upstream {label} node produces keep their table names, such as "table_osm_buildings". The document writes no "data" entry for its inputs. The first of these tables the document names, in the order of the circles, sets the area: Autark cuts every later table to the box around it, and to the outline of the first that holds areas. So the table that covers the whole place goes on the first circle, named in a layer of the map with "isSkip": true where it should not be drawn. A layer of an OpenStreetMap load brings the load's surface along when the input holds it, and that surface sets the area before any other table, whichever circle it is on. An input of several layers is named one layer at a time, by a layer chip such as "{{inputs.chip:0:table_osm_buildings}}": its input chip is refused. A raster input is drawn on a map by one band, "getFnv": "band_1", "band_2" and so on, or in true color by three ("rgbBands"), and so are a "geotiff" the document's "data" loads and a "heatmap" it builds, whose bands are also named by their aggregate and table ("count.noise" counts the rows of the table "noise"). A large image input goes in the map's "basemap". A "geotiff" names its file by a URL, or by its path from the folder Curio was started from, as "pbfFileUrl" does; with isolated node execution, a path reads only the example data Curio ships. A "heatmap" bins, and a "join" reads, a table the document's own "data" loads before it, or a table of the node's input, named as above ("{first}", or a layer's own name), which the node loads into the entry's workspace and does not hand on again unless a "join" wrote its columns onto it; a heatmap's "near.distance" is in the map's planar units (EPSG:3395), about three quarters of a meter on the ground at Chicago, and each "groupBy" entry is a band that counts the rows near a cell ("count", or "weighted" by 1 / (distance + 1)) or aggregates their "column" ("sum", "avg", "min", "max"): every entry names its "aggregateFn", and a heatmap without "groupBy" has one band that counts the rows ("count.noise"); "normalize": true rescales a band from 0 to 1 across the grid's cells and ends its name in "_norm" ("count.noise_norm"), and bands of one aggregate over different columns add their column ("avg.noise.db"). An "update" and a "drop" read a table of the node's input as a "join" does, and the node hands on a table an "update" changed; a "sql" query reads the tables the document's own "data" loads before it. No compute pass reads a raster: compute over a raster's cells in a Python node. "selectFields" reads a table from the node's input and names columns some feature of it holds, or the run fails.
+In the document, the node's inputs are the layers named "{first}", "{second}", ... in the order of its input circles; the layers an upstream {label} node produces keep their table names, such as "table_osm_buildings". The document writes no "data" entry for its inputs. The first of these tables the document names, in the order of the circles, sets the area: Autark cuts every later table to the box around it, and to the outline of the first that holds areas. So the table that covers the whole place goes on the first circle, named in a layer of the map with "isSkip": true where it should not be drawn. A layer of an OpenStreetMap load brings the load's surface along when the input holds it, and that surface sets the area before any other table, whichever circle it is on. An input of several layers is named one layer at a time, by a layer chip such as "{{inputs.chip:0:table_osm_buildings}}": its input chip is refused. A layer of a map can ask for one by its kind, whatever the city is called: "{{inputs.chip:1:*roads}}" is the layer named "roads", or whose name ends in "_roads". A raster input is drawn on a map by one band, "getFnv": "band_1", "band_2" and so on, or in true color by three ("rgbBands"), and so are a "geotiff" the document's "data" loads and a "heatmap" it builds, whose bands are also named by their aggregate and table ("count.noise" counts the rows of the table "noise"). A large image input goes in the map's "basemap". A "geotiff" names its file by a URL, or by its path from the folder Curio was started from, as "pbfFileUrl" does; with isolated node execution, a path reads only the example data Curio ships. A "heatmap" bins, and a "join" reads, a table the document's own "data" loads before it, or a table of the node's input, named as above ("{first}", or a layer's own name), which the node loads into the entry's workspace and does not hand on again unless a "join" wrote its columns onto it; a heatmap's "near.distance" is in the map's planar units (EPSG:3395), about three quarters of a meter on the ground at Chicago, and each "groupBy" entry is a band that counts the rows near a cell ("count", or "weighted" by 1 / (distance + 1)) or aggregates their "column" ("sum", "avg", "min", "max"): every entry names its "aggregateFn", and a heatmap without "groupBy" has one band that counts the rows ("count.noise"); "normalize": true rescales a band from 0 to 1 across the grid's cells and ends its name in "_norm" ("count.noise_norm"), and bands of one aggregate over different columns add their column ("avg.noise.db"). A "nearby", a "streets", a "corners", an "update" and a "drop" read a table of the node's input as a "join" does, and the node hands on a table a "nearby" or an "update" changed; a "sql" query reads the tables the document's own "data" loads before it. No compute pass reads a raster: compute over a raster's cells in a Python node. "selectFields" reads a table from the node's input and names columns some feature of it holds, or the run fails.
 
 ## data
 
@@ -39,6 +39,18 @@ Every source also takes "after": {after}
 ## source-osm
 
 Its "tagSets": {tag_sets} Each set is written as {"name": "cafes", "type": "points", "tags": [{"key": "amenity", "value": "cafe"}]}, and a tag without a "value" matches its key with any value. Its "forceRefresh": {force_refresh} Its "autoLoadLayers" also takes "coordinateFormat": {coordinate_format}
+
+## source-streets
+
+Its "at": {at} Its "density": {density} Its "middle": {middle}
+
+## source-nearby
+
+Its "distance": {distance} Its "nearest": {nearest} Its "around": {around} Its "sum", "mean", "min" and "max" each list columns of the points, and one of them names one.
+
+## source-corners
+
+Its "mean": {mean}
 
 ## source-sql
 
@@ -127,6 +139,10 @@ The input to draw as map tiles, by its input chip, "{{inputs.chip:0}}". Or the U
 ## layer-keys
 
 Each entry of "{layers}" also takes:
+
+## mark
+
+{mark} A layer of bars is {"dataRef": "input_0", "title": "Bars", "color": "#e6550d", "isPick": true, "selectFields": ["piece_id"], "mark": {"method": "rect", "orientation": "perpendicular", "alignment": "right", "height": "calls"}}. Two layers of one table need a "title" each. Of the layers with "isPick", the last that draws a mark takes the clicks, and its "selectFields" name the row of the mark to the linked views. Its keys:
 
 ## plot
 
