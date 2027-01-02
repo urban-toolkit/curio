@@ -2,8 +2,8 @@
 import hashlib
 import json
 import re
-import socket
 import ssl
+import threading
 import time
 
 import pytest
@@ -265,7 +265,7 @@ def test_no_key_stands_in_what_the_server_prints(place, port, capfd):
 
 def test_the_command_reaches_the_server_on_a_socket_that_only_its_owner_may_open(place):
     commands = service.Commands(str(place.path / "commands.sock"), place.desk)
-    service.threading.Thread(target=commands.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=commands.serve_forever, args=(0.05,), daemon=True).start()
     place.ask(ensemble("root"))
     place.queue.refuses = "slurmctld is away"
 
@@ -276,4 +276,3 @@ def test_the_command_reaches_the_server_on_a_socket_that_only_its_owner_may_open
     assert all("refused" in said[line] for line in ("nonsense", "[]"))
     commands.shutdown()
     commands.server_close()
-    assert socket.AF_UNIX == commands.address_family

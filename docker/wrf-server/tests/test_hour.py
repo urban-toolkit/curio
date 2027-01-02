@@ -1,4 +1,5 @@
 """An hour of the model's output as a small GeoTIFF: its values, its place, its time and its bands."""
+import math
 import subprocess
 import sys
 from datetime import datetime
@@ -83,7 +84,8 @@ def test_the_cells_lie_where_the_package_says_that_the_domain_is(tmp_path):
 def test_a_domain_across_the_line_of_180_degrees_is_in_one_piece(tmp_path):
     model_output.write(tmp_path / "now.nc", time=MIDNIGHT, hour=0, west=179.5, south=-18, cell=9000, rows=11, columns=14, true_at=-17.5)
     with rasterio.open(read(tmp_path, tmp_path / "now.nc", "-")) as small:
-        assert small.transform.a == pytest.approx(small.width and (small.bounds.right - small.bounds.left) / 14) and small.transform.a < 10000
+        wide = 14 * 9000 / math.cos(math.radians(17.5))  # on the map of the web, where a length grows away from the equator
+        assert small.width == 14 and small.bounds.right - small.bounds.left == pytest.approx(wide, rel=0.005)
 
 
 def test_a_file_that_is_none_of_the_model_s_gives_nothing_and_says_why(tmp_path):
