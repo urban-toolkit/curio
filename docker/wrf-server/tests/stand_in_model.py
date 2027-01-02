@@ -30,7 +30,7 @@ if program in ("geogrid", "ungrib", "metgrid"):
                  "metgrid": [f"met_em.d{domain:02d}.{one:%Y-%m-%d_%H:%M:%S}.nc" for domain in domains for one in times(3)]}[program]:
         Path(file).touch()
     print(f"Successful completion of {program}.")
-elif os.environ["OMPI_COMM_WORLD_RANK"] == "0":  # real.exe and wrf.exe are started on several processes
+elif int(os.environ["OMPI_COMM_WORLD_RANK"]) == 0:  # real.exe and wrf.exe are started on several processes
     log = Path("rsl.error.0000")
     if program == "wrf":
         for one in times(run["everyHours"]):
