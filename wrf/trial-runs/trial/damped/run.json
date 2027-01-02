@@ -1,6 +1,6 @@
 {
- "run": "boulac",
- "from": "kessler",
+ "run": "damped",
+ "from": null,
  "start": "2022-03-31T00:00Z",
  "end": "2022-03-31T03:00Z",
  "hours": 3,
@@ -23,7 +23,7 @@
  "physics": {
   "microphysics": "Kessler",
   "cumulus": "Kain-Fritsch",
-  "boundaryLayer": "BouLac",
+  "boundaryLayer": "MYNN3",
   "surfaceLayer": "MM5",
   "landSurface": "Noah-MP"
  }

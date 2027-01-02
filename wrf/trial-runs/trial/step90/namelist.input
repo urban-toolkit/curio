@@ -22,7 +22,7 @@
  end_day                 = 31, 31, 31,
  end_hour                = 3, 3, 3,
  history_interval        = 60, 60, 60,
- history_outname         = 'myj_d<domain>_<date>.nc',
+ history_outname         = 'step90_d<domain>_<date>.nc',
 /
 
 &domains
@@ -32,7 +32,7 @@
  num_metgrid_soil_levels = 4,
  feedback                = 1,
  smooth_option           = 0,
- time_step               = 108,
+ time_step               = 90,
  time_step_fract_num     = 0,
  time_step_fract_den     = 1,
  max_dom                 = 3,
@@ -61,8 +61,9 @@
  sf_urban_physics        = 0, 0, 0,
  mp_physics              = 1, 1, 1,
  cu_physics              = 1, 1, 1,
- bl_pbl_physics          = 2, 2, 2,
- sf_sfclay_physics       = 2, 2, 2,
+ bl_pbl_physics          = 5, 5, 5,
+ bl_mynn_closure         = 3.0,
+ sf_sfclay_physics       = 1, 1, 1,
  sf_surface_physics      = 4, 4, 4,
  fractional_seaice       = 1,
 /

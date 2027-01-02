@@ -1,6 +1,6 @@
 {
  "run": "ysu",
- "from": "kessler",
+ "from": null,
  "start": "2022-03-31T00:00Z",
  "end": "2022-03-31T03:00Z",
  "hours": 3,

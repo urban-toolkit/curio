@@ -22,7 +22,7 @@
  end_day                 = 31, 31, 31,
  end_hour                = 3, 3, 3,
  history_interval        = 60, 60, 60,
- history_outname         = 'goddard_d<domain>_<date>.nc',
+ history_outname         = 'asis_d<domain>_<date>.nc',
 /
 
 &domains
@@ -59,7 +59,7 @@
  icloud                  = 1,
  num_land_cat            = 21,
  sf_urban_physics        = 0, 0, 0,
- mp_physics              = 7, 7, 7,
+ mp_physics              = 1, 1, 1,
  cu_physics              = 1, 1, 1,
  bl_pbl_physics          = 5, 5, 5,
  bl_mynn_closure         = 3.0,

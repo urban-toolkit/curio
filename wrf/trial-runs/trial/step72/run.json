@@ -1,6 +1,6 @@
 {
- "run": "wsm3",
- "from": "kessler",
+ "run": "step72",
+ "from": null,
  "start": "2022-03-31T00:00Z",
  "end": "2022-03-31T03:00Z",
  "hours": 3,
@@ -21,7 +21,7 @@
   ]
  ],
  "physics": {
-  "microphysics": "WSM3",
+  "microphysics": "Kessler",
   "cumulus": "Kain-Fritsch",
   "boundaryLayer": "MYNN3",
   "surfaceLayer": "MM5",

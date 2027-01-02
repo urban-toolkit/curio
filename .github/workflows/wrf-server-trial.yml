@@ -1,9 +1,7 @@
 name: WRF server trial
 
-# Tries the server for weather runs with the real model, on the image that an earlier run of this workflow built: the
-# first lines of a run's script in three versions of Slurm, one run of three hours of weather, and then every other scheme
-# that WRF Settings offers, which take the land and the weather that the first run prepared. Nothing of Curio's is built or
-# tested here, and this branch is not for main.
+# Tries runs of a weather model on the image that an earlier run of this workflow built, side by side, each on a machine
+# of its own. Nothing of Curio's is built or tested here, and this branch is not for main.
 on:
   push:
     branches: [tmp/wrf-server-trial]
@@ -16,18 +14,13 @@ env:
   IMAGE_RUN: "53322085895"
 
 jobs:
-  headers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          cp wrf/setup/runs/rio-2022/root/run_wrf.py run_wrf.py
-          bash wrf/headers.sh run_wrf.py
-
-  prepare:
+  run:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        runs: [asis, closure26, step90, step72, ysu, damped]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
@@ -39,71 +32,10 @@ jobs:
         run: |
           zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
           mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-          lscpu | grep -E 'Model name|^CPU\(s\)'; free -g
+          lscpu | grep -E 'Model name|^CPU\(s\)'
       - name: Queue
         run: bash "$HOME/wrf/setup/up.sh"
       - name: Data
         run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 3
-      - name: The first run
-        run: bash wrf/trial.sh "$HOME/wrf" kessler
-      - name: What was prepared
-        run: |
-          cd "$HOME/wrf/runs/trial/kessler" && tar cf "$GITHUB_WORKSPACE/prepared.tar" prepared.json geo_em.* FILE:* met_em.*
-          ls -l "$GITHUB_WORKSPACE/prepared.tar"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: prepared
-          path: prepared.tar
-          retention-days: 3
-      - name: What the model wrote
-        run: |
-          PLACE=$HOME/wrf
-          mkdir -p kept
-          for file in "$PLACE"/runs/trial/kessler/kessler_d0*.nc; do
-            docker run --rm -v "$PLACE/runs:$PLACE/runs:ro" -v "$PWD/kept:/kept" wrf:4.8.1 nccopy -d 5 \
-              -V Times,XTIME,XLAT,XLONG,RAINC,RAINNC,T2,Q2,PSFC,U10,V10,HGT,P,PB,PH,PHB,T,QVAPOR,U,V,W,MAPFAC_M,MAPFAC_U,MAPFAC_V \
-              "$file" "/kept/$(basename "$file" | tr : -)"
-          done
-          docker run --rm -v "$PLACE/runs:$PLACE/runs:ro" wrf:4.8.1 bash -c "ncdump -h $PLACE/runs/trial/kessler/kessler_d03_2022-03-31_03:00:00.nc" > kept/header.txt
-          cp "$PLACE"/runs/trial/kessler/job-*.log "$PLACE"/runs/trial/kessler/namelist.input kept/
-          ls -l kept
-      - if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: kept
-          path: |
-            kept
-            memory-*.tsv
-          retention-days: 14
-
-  schemes:
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 330
-    strategy:
-      fail-fast: false
-      matrix:
-        runs:
-          - wsm3 eta-ferrier wsm6 goddard
-          - thompson bmj grell-freitas grell-3d
-          - grell-devenyi ysu myj mrf
-          - boulac mm5-old 5-layer
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: image
-          run-id: ${{ env.IMAGE_RUN }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v7
-        with:
-          name: prepared
-      - name: Place
-        run: |
-          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
-          mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-          tar xf prepared.tar -C "$HOME/wrf/runs/trial/kessler"
-      - name: Queue
-        run: bash "$HOME/wrf/setup/up.sh"
       - name: Runs
         run: bash wrf/trial.sh "$HOME/wrf" ${{ matrix.runs }}
