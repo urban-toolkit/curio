@@ -74,7 +74,15 @@ name: Deploy
 #      job checks the engine's version before it stops the old stack, and
 #      fails unless the new stack's /version says "memory_limit": "cgroup".
 #
-#  10. Web search (docker-compose.searxng.yml) needs no setup. Each stack runs
+#  10. The servers a stack may ask for runs of a model that take hours
+#      (optional): the secret CURIO_DEPLOY_RUN_SERVERS on the dev and stable
+#      environments, the whole text of the file --run-servers-file names, one
+#      section for each server with its port, its key for this Curio and its
+#      certificate (DEPLOYMENT.md, "Servers for long runs"). Each deploy writes
+#      it to the checkout's .secrets/run-servers (owner-only) and starts the
+#      stack with the flag.
+#
+#  11. Web search (docker-compose.searxng.yml) needs no setup. Each stack runs
 #      its own SearXNG, which its Curio's agents search through. Each job makes
 #      the stack's SearXNG key once, in its checkout's .secrets/searxng.env
 #      (owner-only), and fails unless, once the stack is up, Curio's search
@@ -160,6 +168,23 @@ jobs:
             echo "No CURIO_DEPLOY_API_KEY and CURIO_DEPLOY_BASE_URL: the stack offers no LLM endpoint of its own"
           fi
 
+      # The servers this stack may ask for runs, from this environment's secret:
+      # the whole text of their file, which holds a key for each. It reaches the
+      # host as the LLM endpoint does; without the secret the file is removed.
+      - name: Send the run servers
+        env:
+          CURIO_DEPLOY_RUN_SERVERS: ${{ secrets.CURIO_DEPLOY_RUN_SERVERS }}
+        run: |
+          if [ -n "$CURIO_DEPLOY_RUN_SERVERS" ]; then
+            printf '%s\n' "$CURIO_DEPLOY_RUN_SERVERS" \
+              | ssh -i ~/.ssh/id_ed25519 deploy@utk \
+                  'umask 077 && mkdir -p /srv/curio-dev/.secrets && cat > /srv/curio-dev/.secrets/run-servers.new && mv /srv/curio-dev/.secrets/run-servers.new /srv/curio-dev/.secrets/run-servers'
+            echo "Sent the run servers"
+          else
+            ssh -i ~/.ssh/id_ed25519 deploy@utk 'rm -f /srv/curio-dev/.secrets/run-servers'
+            echo "No CURIO_DEPLOY_RUN_SERVERS: the stack asks no server for runs"
+          fi
+
       - name: Deploy to curio-dev stack
         env:
           REF_INPUT: ${{ inputs.ref || '' }}
@@ -235,6 +260,12 @@ jobs:
           llm_args=""
           if [ -s .secrets/llm-endpoint ] && grep -q -e '"--llm-endpoint-file"' utk_curio/main.py; then
             llm_args=', "--llm-endpoint-file", "/run/secrets/curio_llm_endpoint"'
+          fi
+          # The servers the stack may ask for runs, which the job sent, the same
+          # way.
+          servers_args=""
+          if [ -s .secrets/run-servers ] && grep -q -e '"--run-servers-file"' utk_curio/main.py; then
+            servers_args=', "--run-servers-file", "/run/secrets/curio_run_servers"'
           fi
           # A bucket table's file of up to 2 GiB, when this release's launcher
           # has the flag: a month of SAGE-IDOT's detections on data.urbantk.org
@@ -389,7 +420,7 @@ jobs:
               ulimits:
                 nofile: {soft: 65536, hard: 65536}
           SITE
-          printf '    command: ["--backend-url", "/api", "--exec-memory-mb", "24576"%s%s%s%s%s%s%s%s%s]\n' "$llm_args" "$search_args" "$weights_args" "$cache_args" "$download_args" "$guest_args" "$monitor_args" "$mounts_args" "$processes_args" >> "$site"
+          printf '    command: ["--backend-url", "/api", "--exec-memory-mb", "24576"%s%s%s%s%s%s%s%s%s%s]\n' "$llm_args" "$search_args" "$servers_args" "$weights_args" "$cache_args" "$download_args" "$guest_args" "$monitor_args" "$mounts_args" "$processes_args" >> "$site"
           # Curio's binds: the weights folder both stacks share, which the
           # server writes as it downloads a model's weights, this stack's
           # monitor folder, and this stack's bucket mounts, read-only and
@@ -408,16 +439,28 @@ jobs:
           if [ -n "$curio_volumes" ]; then
             printf '    volumes: [%s]\n' "$curio_volumes" >> "$site"
           fi
+          # Curio's secrets, and the file each is, a list and a mapping: each key
+          # stands once in the site file.
+          curio_secrets=""
+          secret_files=""
           if [ -n "$llm_args" ]; then
-            printf '    secrets: [curio_llm_endpoint]\n' >> "$site"
+            curio_secrets=curio_llm_endpoint
+            secret_files="curio_llm_endpoint: {file: $PWD/.secrets/llm-endpoint}"
+          fi
+          if [ -n "$servers_args" ]; then
+            curio_secrets="${curio_secrets:+$curio_secrets, }curio_run_servers"
+            secret_files="${secret_files:+$secret_files, }curio_run_servers: {file: $PWD/.secrets/run-servers}"
+          fi
+          if [ -n "$curio_secrets" ]; then
+            printf '    secrets: [%s]\n' "$curio_secrets" >> "$site"
           fi
           # The service's side of the same folder, rshared, after Curio's keys
           # and before the file's top-level secrets.
           if [ -n "$mounts_args" ]; then
             printf '  bucket-mounts:\n    volumes: [{type: bind, source: %s, target: /mounts, bind: {propagation: rshared, create_host_path: true}}]\n' "$mounts_dir" >> "$site"
           fi
-          if [ -n "$llm_args" ]; then
-            printf 'secrets:\n  curio_llm_endpoint:\n    file: %s/.secrets/llm-endpoint\n' "$PWD" >> "$site"
+          if [ -n "$secret_files" ]; then
+            printf 'secrets: {%s}\n' "$secret_files" >> "$site"
           fi
           # The services' overlays after the deploy's, and the site file last.
           export COMPOSE_FILE=$compose_dir/docker-compose.yml:$compose_dir/docker-compose.deploy.yml
@@ -758,6 +801,21 @@ jobs:
             echo "No CURIO_DEPLOY_API_KEY and CURIO_DEPLOY_BASE_URL: the stack offers no LLM endpoint of its own"
           fi
 
+      # The servers the stack may ask for runs, as for curio-dev.
+      - name: Send the run servers
+        env:
+          CURIO_DEPLOY_RUN_SERVERS: ${{ secrets.CURIO_DEPLOY_RUN_SERVERS }}
+        run: |
+          if [ -n "$CURIO_DEPLOY_RUN_SERVERS" ]; then
+            printf '%s\n' "$CURIO_DEPLOY_RUN_SERVERS" \
+              | ssh -i ~/.ssh/id_ed25519 deploy@utk \
+                  'umask 077 && mkdir -p /srv/curio/.secrets && cat > /srv/curio/.secrets/run-servers.new && mv /srv/curio/.secrets/run-servers.new /srv/curio/.secrets/run-servers'
+            echo "Sent the run servers"
+          else
+            ssh -i ~/.ssh/id_ed25519 deploy@utk 'rm -f /srv/curio/.secrets/run-servers'
+            echo "No CURIO_DEPLOY_RUN_SERVERS: the stack asks no server for runs"
+          fi
+
       - name: Deploy to stable stack
         env:
           REF_INPUT: ${{ inputs.ref || '' }}
@@ -852,6 +910,11 @@ jobs:
             llm_args=""
             if [ -s .secrets/llm-endpoint ] && grep -q -e '"--llm-endpoint-file"' utk_curio/main.py; then
               llm_args=', "--llm-endpoint-file", "/run/secrets/curio_llm_endpoint"'
+            fi
+            # The servers the stack may ask for runs, as curio-dev mounts them.
+            servers_args=""
+            if [ -s .secrets/run-servers ] && grep -q -e '"--run-servers-file"' utk_curio/main.py; then
+              servers_args=', "--run-servers-file", "/run/secrets/curio_run_servers"'
             fi
             # The download limit curio-dev takes, for a release whose launcher
             # has the flag.
@@ -955,7 +1018,7 @@ jobs:
               ulimits:
                 nofile: {soft: 65536, hard: 65536}
           SITE
-            printf '    command: ["--backend-url", "/api", "--exec-memory-mb", "24576"%s%s%s%s%s%s%s%s%s]\n' "$llm_args" "$search_args" "$weights_args" "$cache_args" "$download_args" "$guest_args" "$monitor_args" "$mounts_args" "$processes_args" >> "$site"
+            printf '    command: ["--backend-url", "/api", "--exec-memory-mb", "24576"%s%s%s%s%s%s%s%s%s%s]\n' "$llm_args" "$search_args" "$servers_args" "$weights_args" "$cache_args" "$download_args" "$guest_args" "$monitor_args" "$mounts_args" "$processes_args" >> "$site"
             # Curio's binds and the service's, as curio-dev writes them.
             curio_volumes=""
             if [ -n "$weights_args" ]; then
@@ -970,14 +1033,25 @@ jobs:
             if [ -n "$curio_volumes" ]; then
               printf '    volumes: [%s]\n' "$curio_volumes" >> "$site"
             fi
+            # Curio's secrets and their files, as curio-dev writes them.
+            curio_secrets=""
+            secret_files=""
             if [ -n "$llm_args" ]; then
-              printf '    secrets: [curio_llm_endpoint]\n' >> "$site"
+              curio_secrets=curio_llm_endpoint
+              secret_files="curio_llm_endpoint: {file: $PWD/.secrets/llm-endpoint}"
+            fi
+            if [ -n "$servers_args" ]; then
+              curio_secrets="${curio_secrets:+$curio_secrets, }curio_run_servers"
+              secret_files="${secret_files:+$secret_files, }curio_run_servers: {file: $PWD/.secrets/run-servers}"
+            fi
+            if [ -n "$curio_secrets" ]; then
+              printf '    secrets: [%s]\n' "$curio_secrets" >> "$site"
             fi
             if [ -n "$mounts_args" ]; then
               printf '  bucket-mounts:\n    volumes: [{type: bind, source: %s, target: /mounts, bind: {propagation: rshared, create_host_path: true}}]\n' "$mounts_dir" >> "$site"
             fi
-            if [ -n "$llm_args" ]; then
-              printf 'secrets:\n  curio_llm_endpoint:\n    file: %s/.secrets/llm-endpoint\n' "$PWD" >> "$site"
+            if [ -n "$secret_files" ]; then
+              printf 'secrets: {%s}\n' "$secret_files" >> "$site"
             fi
             if [ -n "$search_args" ]; then
               export COMPOSE_FILE=$COMPOSE_FILE:$compose_dir/docker-compose.searxng.yml

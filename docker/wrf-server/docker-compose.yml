@@ -1,0 +1,66 @@
+# The two containers of a WRF server (README.md). up.sh builds and starts them, and gives every variable its value.
+name: wrf-server
+
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  # WRF, WPS, the queue and its door. It runs the model, and reaches nothing: its network is internal, and with the isolated
+  # gateway the machine itself has no address on it. It sees the forecasts and the land data and cannot change them.
+  queue:
+    image: wrf-queue
+    container_name: wrf-queue
+    build: { context: ../.., dockerfile: docker/wrf-server/Dockerfile, target: queue, args: { MODEL: "${WRF_MODEL}" } }
+    hostname: queue
+    init: true
+    restart: unless-stopped
+    networks: [inside]
+    security_opt: ["no-new-privileges:true"]
+    cpus: ${WRF_PROCESSORS}
+    cpu_shares: 512
+    mem_limit: 9g
+    memswap_limit: 9g
+    pids_limit: 4096
+    shm_size: 1g
+    # WRF needs all the stack that it can get.
+    ulimits: { stack: { soft: -1, hard: -1 } }
+    logging: *logs
+    environment: { WRF_PLACE: "${WRF_PLACE}", WRF_UID: "${WRF_UID}", WRF_GID: "${WRF_GID}" }
+    volumes:
+      - ${WRF_PLACE}/runs:${WRF_PLACE}/runs
+      - ${WRF_PLACE}/door:${WRF_PLACE}/door
+      - ${WRF_PLACE}/gfs:${WRF_PLACE}/gfs:ro
+      - ${WRF_PLACE}/land:${WRF_PLACE}/land:ro
+
+  # What answers Curio, reads the finished hours and downloads the forecasts. It runs no model, and has no way to the queue
+  # but the three requests of its door.
+  service:
+    image: wrf-service
+    container_name: wrf-service
+    build: { context: ../.., dockerfile: docker/wrf-server/Dockerfile, target: service }
+    init: true
+    restart: unless-stopped
+    user: "${WRF_UID}:${WRF_GID}"
+    ports: ["0.0.0.0:${WRF_PORT}:8443"]
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777", "/run/wrf:uid=${WRF_UID},gid=${WRF_GID},mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 512
+    logging: *logs
+    environment: { WRF_PLACE: "${WRF_PLACE}", WRF_NAME: "${WRF_NAME}", WRF_ALLOW: "${WRF_ALLOW}" }
+    volumes:
+      - ${WRF_PLACE}/runs:${WRF_PLACE}/runs
+      - ${WRF_PLACE}/results:${WRF_PLACE}/results
+      - ${WRF_PLACE}/state:${WRF_PLACE}/state
+      - ${WRF_PLACE}/gfs:${WRF_PLACE}/gfs
+      - ${WRF_PLACE}/door:${WRF_PLACE}/door:ro
+      - ${WRF_PLACE}/secrets:${WRF_PLACE}/secrets:ro
+
+networks:
+  inside:
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }

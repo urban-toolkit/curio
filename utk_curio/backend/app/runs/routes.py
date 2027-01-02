@@ -60,7 +60,7 @@ def start_run(project_id: str):
         run = service.start_run(
             g.user, get_current_token(), project_id,
             target_node_id=target or None, target_node_ids=targets, reuse=reuse,
-            fresh=body.get("fresh") is True,
+            fresh=body.get("fresh") is True, may_send=True,
         )
     except RunError as exc:
         return _error(exc)
@@ -155,7 +155,7 @@ def cancel_run(run_id: str):
 @require_auth
 def rerun(run_id: str):
     try:
-        run = service.rerun(g.user, get_current_token(), run_id)
+        run = service.rerun(g.user, get_current_token(), run_id, may_send=True)
     except RunError as exc:
         return _error(exc)
     return jsonify(service.run_payload(run, steps=True)), 202

@@ -261,8 +261,6 @@ REASONS = {
         "tests that the operator set a key; its value goes nowhere",
     ('discovery/infrastructure/parquet_area.py', '_written', 'path.write_bytes(data)'):
         "bytes of a remote Parquet file through CredentialedTransport.download, a choke",
-    ('discovery/infrastructure/tile_store.py', 'keep', 'os.fdopen(fd, "wb")'):
-        "a map tile's picture, from a service asked with no key",
     ('discovery/providers/google_streetview.py', 'GoogleStreetViewService.load', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._download', 'part.open("wb")'):
@@ -304,6 +302,12 @@ REASONS = {
     ('discovery/service.py', '_start', 'job_store.jobs.finish(job, "failed", error=_failure_words(f"{exc}", user_key), stage_message="Failed")'):
         "handed to JobStore.finish, a choke",
     # execution/
+    ('execution/server_runs_store.py', 'note', 'owner_only_file.ensure_private_dir(server_runs.root())'):
+        "makes a folder; no text",
+    ('execution/server_runs_store.py', 'note', 'owner_only_file.ensure_private_dir(_note_of(name).parent)'):
+        "makes a folder; no text",
+    ('execution/server_runs_store.py', 'note', 'owner_only_file.write_json(_note_of(name), asked)'):
+        "the setup a run read from a stored output, kept to ask its server again and told to nobody else",
     ('execution/node_exec.py', 'resolve_secrets', 'default_store().resolve(user_key, names, touch=touch)'):
         "a Play's keys, sent to the sandbox, whose answer comes back through _execute, a choke",
     # runs/
@@ -407,6 +411,8 @@ REASONS = {
         "takes the lock file; writes no text",
     ('common/file_locks.py', 'shared_lock', 'interprocess_lock(lock_path, shared=True)'):
         "takes the lock file shared; writes no text",
+    ('common/linked_files.py', 'write_whole', 'os.fdopen(fd, "wb")'):
+        "a map tile's picture, from a service asked with no key, or a file of a run a server computed",
     ('common/owner_only_file.py', 'locked', 'exclusive_lock(directory / f".{filename}.lock", namespace=namespace, key=key)'):
         "takes an owner-only store's lock file; writes no text",
     ('common/owner_only_file.py', 'write_json', 'os.fdopen(fd, "w", encoding="utf-8")'):

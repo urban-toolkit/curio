@@ -21,6 +21,9 @@ folder, PLACE/runs/ENSEMBLE/RUN, which holds run.json, namelist.wps and namelist
     bsub < run_wrf.py                      LSF, which may leave those lines unread without the <
     qsub -S /usr/bin/python3 run_wrf.py    Grid Engine, which starts a script in a shell otherwise
 
+PLACE is three folders above the run. A queue that names it in the variable WRF_PLACE has the script stop unless the
+run lies just there, with every link followed.
+
 What this run, or the one it comes from, has prepared already is not prepared again: prepared.json in a run's folder
 says what lies ready there, and for which settings. What differs from one cluster to another stands in PLACE/site.json.
 Here are its lines with what each is when it is left out:
@@ -290,10 +293,15 @@ def main():
     if job is None:
         stop("A queue starts this script, and not a person: hand it over from the run's folder, with sbatch run_wrf.py on Slurm")
     here = Path(os.environ.get("PBS_O_WORKDIR") or os.getcwd())
+    place = Path(os.environ["WRF_PLACE"]).resolve() if os.environ.get("WRF_PLACE") else None
+    if place:  # asked before anything in the folder is read, which others may write
+        here = here.resolve()
+        if here.parent.parent != (place / "runs").resolve():
+            stop("{} is not a run's folder: with WRF_PLACE set, one lies two folders deep in {}".format(here, place / "runs"))
     os.chdir(str(here))
     if not (here / "run.json").exists():
         stop("There is no run.json in {}: hand the script over from the run's folder".format(here))
-    run, place = json.loads((here / "run.json").read_text()), here.parents[2]
+    run, place = json.loads((here / "run.json").read_text()), place or here.parents[2]
     site = {"wrf": "/opt/WRF", "wps": "/opt/WPS", "land": str(place / "land/WPS_GEOG"),
             "boundaryData": {"GFS": str(place / "gfs/%Y%m%d/gfs.t%Hz.pgrb2.0p25.f{hour:03d}")},
             "mpirun": ["mpirun"] + (["-np", "{processes}"] if tasks else [])}

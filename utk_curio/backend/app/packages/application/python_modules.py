@@ -184,6 +184,22 @@ def _store_of_node(user_key: str | None, node_type: object, project_id: str | No
     return user_key
 
 
+def package_of_node(user_key: str | None, node_type: object, project_id: str | None = None, *, owners=None) -> dict:
+    """``{"package": <id>, "version"}`` of the package whose node a run is of,
+    its copy as :func:`modules_for_node` finds it. Empty texts for a built-in
+    node, and for a package that cannot be read: this never raises."""
+    user_key = _store_of_node(user_key, node_type, project_id, owners)
+    try:
+        dir_name = _node_dir_name(user_key, node_type, project_id)
+        if dir_name is not None:
+            with package_seed_lock(user_key, shared=True):
+                manifest = load_package_manifest(package_dir(user_key, dir_name))
+            return {"package": manifest.package_id, "version": str(manifest.version)}
+    except Exception as exc:  # noqa: BLE001 - resolution must never fail the execution
+        log.warning("Could not tell the package of %s for a run: %s", node_type, exc)
+    return {"package": "", "version": ""}
+
+
 def package_a_link_lacks(user_key: str | None, node_type: object, owners) -> dict | None:
     """The package a node of *node_type* is of, when the dataflow uses it from
     its owner's store (*owners*, ``project_packages.OwnersPackages``) and a

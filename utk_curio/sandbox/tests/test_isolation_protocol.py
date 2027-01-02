@@ -327,6 +327,20 @@ class TestListsAndDictsOfItems(unittest.TestCase):
                 with self.assertRaises(ProtocolError):
                     protocol.validate_payload(refused)
 
+    def test_a_dict_of_a_table_and_a_list_of_dicts_of_rasters_is_taken_and_one_level_more_is_not(self):
+        raster = {"kind": "raster", "file": "out_1_0_1.tif"}
+        row = {"kind": "dict", "file": "out_1_0_0.json"}
+
+        def an_output(of_a_run):
+            runs = {"kind": "list", "items": [{"kind": "dict", "items": {"about": row, "rain": of_a_run}}]}
+            return {"kind": "dict", "items": {"runs": {"kind": "dataframe", "file": "out_0.parquet"}, "fields": runs}}
+
+        self.assertEqual(protocol.validate_payload(an_output(raster)), an_output(raster))
+        for deeper in ("list", "outputs"):
+            with self.subTest(deeper=deeper):
+                with self.assertRaisesRegex(ProtocolError, "nesting is too deep"):
+                    protocol.validate_payload(an_output({"kind": deeper, "items": [raster]}))
+
 
 class TestImportReplay(unittest.TestCase):
     """Reported imports are replayed as code in a later child's prologue."""

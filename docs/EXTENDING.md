@@ -31,12 +31,12 @@ Curio's code names no artifact these folders ship: it reads what each one brings
 What a package's node does is a function of a module of its package. The node's code holds its settings and a short call of that function.
 
 - A module's `__all__` names what it offers, and each function it offers says what it does in the first paragraph of its docstring ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)). The header above a node's code lists those functions under **Functions**, with Curio's own, as agents read them, so a package's nodes list their own package's functions ([NODE-CATALOG](NODE-CATALOG.md#functions-a-node-can-call)). [`test_functions_on_the_node.py`](../utk_curio/backend/tests/test_packages/test_functions_on_the_node.py) fails on a name a shipped module's `__all__` lists that the module neither offers nor defines, and on a function it offers with no docstring.
-- A node's code, its template's source, holds its settings, as widgets or constants, and returns one call. Media's Sample Video Frames ([`packages/curio.media@1/sources/video-frames.py`](../packages/curio.media@1/sources/video-frames.py)) returns `sample_video_frames(input_0, curio_derived_file, every_seconds=float([!! every_seconds !!]), max_frames_per_video=int([!! max_frames_per_video !!]))`, from Media's module `media_collections`: its two settings are widgets its template declares, which the call reads by chip, each under a plain cast, `int`, `float`, `str` or `bool`, as Rasterize Buildings' `zoom=int([!! zoom !!])`. A setting no widget holds, such as Track Objects' `TO_SECONDS`, which may be None, is a constant its code sets. An argument may also be a call of one of Curio's catalog functions with its item's id written in it, as Track Objects' `curio_load_model("model.curio.sam3")`. A node that reads a photo's map tiles has one line more, as Extract Sidewalks' `photo = curio_load_tiles(input_0, tiles=None, zoom=19, most=16 * [!! max_windows !!])`: Curio downloads the tiles before the node runs, so the function is given an input, and each other argument is a constant, a widget's chip, a plain cast of one, or a whole number times one of these.
+- A node's code, its template's source, holds its settings, as widgets or constants, and returns one call. Media's Sample Video Frames ([`packages/curio.media@1/sources/video-frames.py`](../packages/curio.media@1/sources/video-frames.py)) returns `sample_video_frames(input_0, curio_derived_file, every_seconds=float([!! every_seconds !!]), max_frames_per_video=int([!! max_frames_per_video !!]))`, from Media's module `media_collections`: its two settings are widgets its template declares, which the call reads by chip, each under a plain cast, `int`, `float`, `str` or `bool`, as Rasterize Buildings' `zoom=int([!! zoom !!])`. A setting no widget holds, such as Track Objects' `TO_SECONDS`, which may be None, is a constant its code sets. An argument may also be a call of one of Curio's catalog functions with its item's id written in it, as Track Objects' `curio_load_model("model.curio.sam3")`. A node that reads a photo's map tiles has one line more, as Extract Sidewalks' `photo = curio_load_tiles(input_0, tiles=None, zoom=19, most=16 * [!! max_windows !!])`: Curio downloads the tiles before the node runs, so the function is given an input, and each other argument is a constant, a widget's chip, a plain cast of one, or a whole number times one of these. A node that takes what a server has so far of a model's runs hands it to its function as `curio_load_runs(input_0)`, as WRF Runs' `return runs_of(curio_load_runs(input_0), domain=[!! domain !!], ...)`: Curio asks the server before the node runs, so the function is given an input, written as it is, and the call is an argument of the returned one, not a line or an item of a list ([§3.9](#39-runs-that-take-hours-on-a-server)).
 - A node that loads holds one read of the Data Catalog and its return, and nothing else: of the dataset its widget holds, such as `return curio_load_data([!! raster !!])`. [`test_package_node_code_rule.py`](../utk_curio/backend/tests/test_packages/test_package_node_code_rule.py) fails on a shipped package's node, the built-in package's aside, whose code is more than these rules allow, or names a dataset.
 - A package names no city. Its nodes take any city's data, so their code names no dataset, place, coordinate or time zone of one. What a node needs of a place is a widget's value, as Weather Routing's forecast, origin and destination are, or comes with the data, as the forecast's time zone does. A node that reads data in a standard form reads that form's names, as Weather's UTCI reads the columns of UMEP's weather files. A dataflow loads its own data with Data Loading.
 - A node can hold a document of a grammar its package brings in place of code ([A document of your own](AUTHORING-NODES.md#a-document-of-your-own)). The document is the node's settings, and the manifest names the function that takes it, so nobody writes the call. [`test_package_node_code_rule.py`](../utk_curio/backend/tests/test_packages/test_package_node_code_rule.py) fails on a shipped node whose first document does not fit its own rules.
 - A node calls another package's functions when its package names that package in `dependencies.packages`: Media's Mosaic Rasters returns Rasterization's `mosaic_collection(input_0, curio_output_file)`, from `scout_rasters.mosaic`, and DDRNet23-Slim's Image Segmentation returns the Segmentation package's `segment_images(input_0, model, curio_derived_file, classes=[!! classes !!])`, from `semantic_segmentation`. A package of modules alone, such as Segmentation, defines no node (`"templates": []`) and ships at least one module in `sources/`; the nodes of the packages that name it call it. Curio refuses a package with neither a node nor a module.
-- Curio gives node code a function only for what that code cannot do on its own, or must do exactly as Curio's own code does: reach a catalog's item by the id the code names, a photo's map tiles, a saved key, a file Curio serves or keeps after the run, Curio's own file formats, the Map Editor's edits and a layer chip. [`skills/node-functions/SKILL.md`](../skills/node-functions/SKILL.md) lists them. [`test_node_functions_sandbox.py`](../utk_curio/backend/tests/test_node_functions_sandbox.py) fails on a `curio_` function that page does not list, and [`test_sandbox_namespace.py`](../utk_curio/backend/tests/test_sandbox_namespace.py) on any other name in node code's namespace but the libraries it pins.
+- Curio gives node code a function only for what that code cannot do on its own, or must do exactly as Curio's own code does: reach a catalog's item by the id the code names, a photo's map tiles, what a server has of an input's runs, a saved key, a file Curio serves or keeps after the run, Curio's own file formats, the Map Editor's edits and a layer chip. [`skills/node-functions/SKILL.md`](../skills/node-functions/SKILL.md) lists them. [`test_node_functions_sandbox.py`](../utk_curio/backend/tests/test_node_functions_sandbox.py) fails on a `curio_` function that page does not list, and [`test_sandbox_namespace.py`](../utk_curio/backend/tests/test_sandbox_namespace.py) on any other name in node code's namespace but the libraries it pins.
 - Package sources and the nodes of the shipped examples import nothing from `utk_curio`. [`test_node_code_imports_no_curio.py`](../utk_curio/backend/tests/test_node_code_imports_no_curio.py) fails on such an import.
 - A node that does something new comes in a package, with its functions in the package's modules. Curio adds no built-in node type for it.
 
@@ -319,6 +319,58 @@ def _import_geo():
 Package modules follow the same rule: the Spatial Join's `spatial_join` imports geopandas inside its functions ([`sources/spatial_join.py`](../packages/curio.builtin@1/sources/spatial_join.py)).
 
 A package's module follows the same rule: the Segmentation package's `segment_images` imports `onnxruntime`, or `torch` and `transformers`, only when it runs a model of that runtime, and a missing library stops that node's run with a `RuntimeError` saying which runtime is missing (`_OnnxRunner` and `_TransformersRunner` in [`semantic_segmentation.py`](../packages/curio.segmentation@1/sources/semantic_segmentation.py)). The model's package declares the runtime, so adding the model installs it.
+
+### 3.9 Runs that take hours on a server
+
+Node code runs for minutes, and on a deployment it has no network. A model that takes hours runs on a server of its own, on another machine, and a package brings two nodes for it, as [`curio.weather-simulations@1`](../packages/curio.weather-simulations@1/README.md) does for the weather model WRF, whose server is [`docker/wrf-server/`](../docker/wrf-server/README.md):
+
+1. **The node of the settings** returns a dict that holds `server`, the address a person typed into its widget **Server**, and `ensemble`, a document in plain JSON that says everything there is to say of the runs. What else the dict holds is the node's own.
+2. **The node of the runs**, below it, gives a function of its package `curio_load_runs(input_0)`, the path of a folder:
+
+   ```
+   <folder>/answer.json       what the server answered, with the address as it was typed under "server"
+   <folder>/document.json     the document it was asked about
+   <folder>/<run id>/<name>   each file of each run so far
+   ```
+
+Curio asks the server and downloads the files before the code runs, and the node is out of date once the server has more ([ARCHITECTURE.md](ARCHITECTURE.md#runs-on-another-machine)). It asks the servers that the [deployment's file](DEPLOYMENT.md#servers-for-long-runs) names.
+
+A server answers two requests, over HTTPS, in JSON, under a certificate of its own. Each request shows the key that the server made for the Curio that asks, as `Authorization: Bearer <key>`.
+
+**`POST /runs`** asks about the runs of a document:
+
+```json
+{"protocol": 1, "package": "curio.weather-simulations", "version": "1.1.0", "document": {"runs": []},
+ "send": true, "asker": {"name": "ana", "dataflow": "<16 hex digits>", "node": "<16 hex digits>"}}
+```
+
+The answer has an entry for each run of the document, in its order:
+
+```json
+{"protocol": 1, "version": "1.1.0", "runs": [
+  {"name": "root", "from": null, "id": "3f9a1c22b0d4e6f8", "state": "running", "new": false, "step": "wrf",
+   "hours": 48, "done": 31, "left_s": 1500, "says": null,
+   "files": [{"name": "d03/20220331T0000Z.tif", "sha256": "<64 hex digits>", "size": 412345}]}]}
+```
+
+| Word | What it says |
+|---|---|
+| `package`, `version` | Of the node that asks, as its manifest has them. In the answer, the version the server goes by |
+| `send` | Whether the server is to take the runs it does not have. Only then is there an `asker`: the account's username, a word that stands for the dataflow, and one for the node and the circle of its input. The server drops a run on hold that no asker names any more |
+| `id` | 16 hex digits. Runs with the same settings have the same one, and the same files |
+| `state` | `unknown`, for a run the server does not have, `on hold`, `waits its turn`, `running`, `done`, `failed` or `stopped` |
+| `new` | Whether this request brought the run |
+| `hours`, `done`, `left_s` | How many hours the run covers, how many of them are done, and the seconds it still takes, or null |
+| `step`, `says` | For people: what the run does now, and why it failed or was not taken, in at most 2,000 characters |
+| `files` | A name has up to four parts with `/` between them, each of letters, digits, `.`, `_` and `-`, the first of them a letter or a digit |
+
+**`GET /files/<sha256>`** gives a file that an answer named.
+
+- A request has at most 512 KiB, an answer 4 MiB, 40 runs and 20,000 files, a file 32 MiB, and the files of one answer 2 GiB.
+- The node stops with the words of `{"refused": "<words>"}`, which a server sends with 422 for a document it does not take and with 503 when it cannot answer now. It shows 5,000 characters of them.
+- Asking twice changes nothing.
+
+For a test, [`tests/_support/run_server.py`](../utk_curio/backend/tests/_support/run_server.py) is such a server, with a model that is made up.
 
 ## 4. Walked example: three nodes
 

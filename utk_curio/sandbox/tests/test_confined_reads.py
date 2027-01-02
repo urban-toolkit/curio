@@ -487,6 +487,32 @@ def test_a_read_without_rows_takes_the_words_beside_a_table_and_none_of_its_rows
     assert alone == whole[1]
 
 
+def test_a_read_of_some_keys_takes_what_a_dict_holds_under_them_and_nothing_beside_it(read_children, monkeypatch):
+    """``/get`` with ``only``, as the backend reads a few words of a node's input
+    before the node runs: none of what is beside them comes, and no table they
+    name does, with isolation on and off alike."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    words = {"server": "localhost", "ensemble": {"hours": 1.0, "runs": [{"name": "né", "rain": 1e-05}], "none": []}}
+    beside = {"files": {"a.txt": "not to be sent"}, "runs": _a_geo_table()}
+    outputs = [save_to_duckdb(value) for value in (
+        {**words, **beside}, words, {**words, "ensemble": _a_geo_table()}, _a_geo_table(), [1, 2], "a text",
+    )]
+
+    isolated = [_get(output, only="server,ensemble", maxRows=1) for output in outputs]
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = [_get(output, only="server,ensemble", maxRows=1) for output in outputs]
+
+    assert [status for status, _body in isolated + in_process] == [200] * 12, isolated
+    assert all("not to be sent" not in str(body) for _status, body in isolated + in_process)
+    for answers in (isolated, in_process):
+        bodies = [json.loads(body) for _status, body in answers]
+        assert [(body["dataType"], body["data"]) for body in bodies] == [
+            ("dict", words), ("dict", words), ("dict", {"server": "localhost"}), *[("dict", {})] * 3,
+        ]
+
+
 def test_a_geo_tables_preview_reads_only_its_first_rows(read_children, monkeypatch):
     """With reads held to 128 MB, ``/get`` of a geo table's first 100 rows
     is served from a child, as a page of it, while the whole table, whose

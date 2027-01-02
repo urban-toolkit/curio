@@ -1,7 +1,8 @@
 """``curio.weather-simulations@1``: an ensemble of runs of the weather model WRF,
-set up from one document by the package's one node, WRF Settings.
+set up from one document by WRF Settings, and what a server sends back of it, by
+WRF Runs.
 
-The proof is what ProWis's own code returned, recorded once
+The proof of WRF Settings is what ProWis's own code returned, recorded once
 (``fixtures/prowis/``, see its ``ATTRIBUTION.md``):
 
 - **Its settings files,** for the first run of its paper, each of the 20 options
@@ -25,11 +26,19 @@ The node runs as a run runs it: its document made the call of its package's
 function, the rules checked, the package's module staged. The script of a run
 is started with stand-ins for the programs of WPS and WRF, which leave small
 files. No model is here, and nothing is downloaded.
+
+WRF Runs reads the folder that Curio hands it of a server's answer. Here code
+makes that folder, with numbers small enough to work out by hand, and the node's
+own code runs on it, with a stand-in for the function of Curio's that asks. What
+comes out goes on as it is to the nodes of ``curio.ensembles@1``.
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import importlib
+import itertools
 import json
 import math
 import os
@@ -46,7 +55,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[4]
-PACKAGE = REPO / "packages" / "curio.weather-simulations@1"
+PACKAGE, ENSEMBLES = REPO / "packages" / "curio.weather-simulations@1", REPO / "packages" / "curio.ensembles@1"
 MODULE, TAKES = "wrf_settings", "wrf_settings:set_up"
 NODE_TYPE = "curio.weather-simulations/wrf-settings"
 RECORDED = Path(__file__).resolve().parent / "fixtures" / "prowis"
@@ -102,21 +111,40 @@ def _rules() -> dict:
     return json.loads((PACKAGE / "grammars" / "wrf-ensemble.schema.json").read_text(encoding="utf-8"))
 
 
-@pytest.fixture()
-def module(tmp_path_factory):
-    """While the test runs, the package's module imports by name, as in a run. It is gone after it, as after a run."""
+def _template(name: str) -> dict:
+    manifest = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
+    return next(template for template in manifest["templates"] if template["id"] == name)
+
+
+def _widgets(name: str, **values) -> list[dict]:
+    """The widgets of a new node of the template *name*, those in *values* set to them, as a person sets them."""
+    widgets = _template(name)["widgets"]
+    assert set(values) <= {widget["name"] for widget in widgets}, values
+    return [{**widget, "value": values[widget["name"]]} if widget["name"] in values else widget for widget in widgets]
+
+
+@contextlib.contextmanager
+def _staged(package: Path, run: Path, *names: str):
+    """While the block runs, the modules *names* of *package* import by name, as in a run. They are gone after it, as after a run."""
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util.staging import stage_package_modules
 
-    run = tmp_path_factory.mktemp("run")
-    staged = stage_package_modules({"root": str(PACKAGE / "sources"), "names": [MODULE]}, str(run))
+    staged = stage_package_modules({"root": str(package / "sources"), "names": list(names)}, str(run))
     with importable(str(run / staged["root"]), staged["names"]):
-        yield importlib.import_module(MODULE)
+        yield importlib.import_module(names[0])
+
+
+@pytest.fixture()
+def module(tmp_path_factory):
+    """The module of WRF Settings while the test runs, with that of WRF Runs beside it: a run of either node is handed both."""
+    with _staged(PACKAGE, tmp_path_factory.mktemp("run"), MODULE, "wrf_runs") as module:
+        yield module
 
 
 @pytest.fixture()
 def node(module):
-    """``node(document, *inputs, **widgets)``: what WRF Settings returns for a document, a dict or its text with chips."""
+    """``node(document, *inputs, **widgets)``: what WRF Settings returns for a document, a dict or its text with chips. It
+    has the widget of a new node, and those that the test names."""
     from utk_curio.backend.app.execution.code_references import resolve_references
     from utk_curio.backend.app.execution.document_call import as_call
     from utk_curio.sandbox.util.documents import checker
@@ -126,7 +154,8 @@ def node(module):
     def run(document, *inputs, **widgets):
         call, mistake = as_call(document if isinstance(document, str) else json.dumps(document), TAKES)
         assert mistake is None, mistake
-        declared = [{"name": name, "type": "text", "default": value} for name, value in widgets.items()]
+        own = {widget["name"]: widget["default"] for widget in _widgets("wrf-settings")}
+        declared = [{"name": name, "type": "text", "default": value} for name, value in {**own, **widgets}.items()]
         code, problems = resolve_references(call, declared, "python", [{"slot": slot} for slot in range(len(inputs))])
         assert problems == [], problems
         given = inputs[0] if len(inputs) == 1 else list(inputs)
@@ -582,6 +611,134 @@ def test_an_input_brings_them_in_more_than_one_form(node):
     assert coarse["resolution"].tolist() == [27000, 9000]
 
 
+# ---------------------------------------------------------------------------
+# A server that runs the model
+# ---------------------------------------------------------------------------
+
+#: A name that no machine has.
+SERVER = "wrf.example.org"
+
+
+def _same(one: dict, other: dict) -> None:
+    """That two results of the node have the same runs, domains and texts."""
+    from geopandas.testing import assert_geodataframe_equal
+    from pandas.testing import assert_frame_equal
+
+    assert_frame_equal(one["runs"], other["runs"])
+    assert_geodataframe_equal(one["domains"], other["domains"])
+    assert one["files"] == other["files"]
+
+
+def test_without_a_server_the_node_gives_what_it_gave_before(node, capsys):
+    """A document of before has no such line, and the field of a new node is empty."""
+    older = STARTER.replace('  "server": "[!! server !!]",\n', "")
+    assert older != STARTER and "server" not in older
+    given = [node(document, _event(), _boxes()) for document in (older, STARTER, STARTER.replace("[!! server !!]", ""))]
+    assert capsys.readouterr().out == 3 * ("2 runs set up: root, wsm6. Nothing was started.\n" + NO_SNOW.format("root") + "\n")
+    for one in given:
+        assert list(one) == ["runs", "domains", "files"]
+        _same(one, given[0])
+
+
+def test_with_a_server_it_also_gives_the_document_with_its_inputs_read_in(node, capsys):
+    """A server brings its own WRF, so the line that one of 4.8.1 lacks is not spoken of."""
+    got = node(STARTER, _event(), _boxes(), server=SERVER)
+    assert capsys.readouterr().out == "2 runs set up: root, wsm6. Nothing was started.\n"
+    assert list(got) == ["runs", "domains", "files", "server", "ensemble"] and got["server"] == SERVER
+    _same(got, node(STARTER, _event(), _boxes()))
+
+    asked, written = got["ensemble"], json.loads(STARTER)
+    assert set(asked) == set(written) - {"server"}
+    assert {name: asked[name] for name in ("boundaryData", "physics", "runs")} == {name: written[name] for name in ("boundaryData", "physics", "runs")}
+    assert asked["period"] == {"start": "2030-01-09T05:00+02:00", "end": "2030-01-10T05:00+02:00"}
+    assert asked["domains"]["cellSize"] == CELL
+    for box, drawn in zip(asked["domains"]["boxes"], (OUTER, INNER)):
+        assert box == pytest.approx(drawn, abs=0.01)
+    # Plain JSON, and no text of a file: of five lines it is as long as they are.
+    assert json.loads(json.dumps(asked)) == asked and len(json.dumps(asked)) < 1000
+
+
+def _every_word(module) -> dict:
+    """A document with every word that the rules have, in its first part and in a line, and a setting of each section of WRF's."""
+    namelists, rules = module.namelists, _rules()
+    values = {"integer": 1, "real": 1.5, "logical": True, "character": "a"}
+    left = {*namelists._SAID_BY, *namelists.FIXED, *module.levels.LAID_BY}
+    namelist = {section: {name: values[kind]} for section, settings in namelists.KNOWN.items()
+                for name, (kind, _count) in [next((name, said) for name, said in settings.items() if name not in left)]}
+    document = _document(
+        server=SERVER, description="Every word", period={"start": "2030-01-09T05:00+02:00", "end": "2030-01-11T05:00+02:00"}, output={"everyHours": 2}, namelist=namelist,
+        runs=[
+            {"name": "root"},
+            {"name": "all", "from": "root", "description": "And those of a line", "period": {"start": "2030-01-09T09:00+03:00", "hours": 12}, "boundaryData": "ECMWF",
+             "physics": {"microphysics": "WSM3", "cumulus": "BMJ", "boundaryLayer": "MYJ", "surfaceLayer": "Janjic", "landSurface": "5-layer"},
+             "domains": {"levels": 60}, "output": {"everyHours": 3}, "namelist": {"dynamics": {"khdif": [0, 1, 2]}}},
+            {"name": "shorter", "from": "all", "period": {"end": "2030-01-09T12:00Z"}}, {"name": "later", "from": "root", "period": {"start": "2030-01-10T03:00Z"}},
+        ])
+    document["domains"]["levels"] = 50
+    assert set(document) == set(rules["properties"]) and set(document["domains"]) == set(rules["properties"]["domains"]["properties"])
+    assert set().union(*document["runs"]) == set(rules["$defs"]["run"]["properties"])
+    assert set(namelist) == set(rules["$defs"]["namelist"]["properties"])
+    return document
+
+
+def _readme_event() -> dict:
+    """What the loading node of the README gives: the dates and the boxes, each under its name."""
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    loads = re.search(r"```python\n(.*?)```", (PACKAGE / "README.md").read_text(encoding="utf-8"), re.DOTALL)[1]
+    return call_as_node(textwrap.indent(loads, "    "), {})
+
+
+@pytest.mark.parametrize(("document", "inputs"), [
+    (lambda module: re.search(r"```json\n(.*?)```", (PACKAGE / "README.md").read_text(encoding="utf-8"), re.DOTALL)[1], lambda: [_readme_event()]),
+    (lambda module: STARTER, lambda: [_event(), _boxes()]),
+    (lambda module: STARTER, lambda: [_event(end=None, hours=24.0), _boxes(4326)]),
+    (lambda module: STARTER, lambda: [_zoned("2030-03-30T04:00", "2030-03-31T05:00"), _across_180()]),
+    (lambda module: _with({"name": "late", "from": "root", "period": "[!! input_0 !!]"}), lambda: [_event()]),
+    (lambda module: _document(period={"hours": 24}, runs=[{"name": name, "period": {"start": start}} for name, start in (("a", "2030-01-09T05:30+05:30"), ("b", "2030-01-10T00:00Z"))]),
+     lambda: []),
+    (_every_word, lambda: []),
+], ids=["the-readmes", "a-table-and-a-layer-in-metres", "a-length-in-a-table", "a-clock-put-forward-and-a-box-across-180", "dates-for-one-line", "a-start-in-each-line", "every-word"])
+def test_the_document_that_goes_to_a_server_gives_the_same_runs(node, module, document, inputs):
+    """With nothing connected to it, and by the rules, which a server asks too. And it gives itself again."""
+    document = document(module)
+    first = node({**json.loads(document if isinstance(document, str) else json.dumps(document)), "server": SERVER}, *inputs())
+    asked = first["ensemble"]
+    assert json.loads(json.dumps(asked)) == asked and "server" not in asked
+    again = node({**asked, "server": "other.example.org"})
+    _same(first, again)
+    assert again["ensemble"] == asked and again["server"] == "other.example.org"
+    _same(first, node(asked))
+
+
+def _zoned(start: str, end: str):
+    """Dates as times of a zone that puts its clock forward between them."""
+    import pandas as pd
+
+    return _event(start=pd.Timestamp(start, tz="Europe/Warsaw"), end=pd.Timestamp(end, tz="Europe/Warsaw"))
+
+
+@pytest.mark.parametrize("name", ["wrf.example.org", "WRF-02.Example.org", "localhost", "10.0.0.5"])
+def test_a_server_has_a_name(node, name):
+    assert node(_document(server=name))["server"] == name
+    # Another node can give it.
+    assert node(_document(server="[!! input_0 !!]"), name)["server"] == name
+
+
+@pytest.mark.parametrize("name", [
+    "wrf.example.org:8443", "https://wrf.example.org", "wrf.example.org/", "wrf example", " wrf.example.org", "-wrf.example.org", "wrf..example.org", "wrf.example.org.", "ana@wrf.example.org",
+])
+def test_what_is_no_name_of_a_server_stops_the_node(node, name):
+    """A name alone: the port and the key are the administrator's to say, and not a document's."""
+    assert _refusal(node, _document(server=name)) == [
+        f"server: '{name}' is not written as it has to be: The server for these runs, by its name alone, as wrf.example.org"]
+
+
+def test_a_table_is_no_name_of_a_server(node):
+    """The rules are asked of no table."""
+    assert _refusal(node, _document(server="[!! input_0 !!]"), _event()) == ["server: it takes a server's name, which is a text, and not DataFrame"]
+
+
 def _across_180():
     """Two boxes around a place on the line of 180 degrees, in metres of a system that knows no such line."""
     import geopandas as gpd
@@ -868,6 +1025,14 @@ def test_a_text_cannot_end_its_own_quotes(node):
     assert _refusal(node, document) == ["a: namelist: rst_outname takes a text, and not \"a'\\n/\\n&physics\""]
 
 
+def test_the_package_names_no_machine():
+    """A person types the name of a server, and an administrator says which ones there are."""
+    words = re.compile(r"\b(?:utk|evl|urbantk)\b|\b[\w-]+\.(?:edu|net|io)\b", re.IGNORECASE)
+    for path in sorted(PACKAGE.rglob("*")):
+        if path.suffix in {".py", ".json", ".md"}:
+            assert words.findall(path.read_text(encoding="utf-8")) == [], path
+
+
 def test_the_package_names_no_place():
     """The rule for a package: loading knows the place, its data and its clock."""
     words = re.compile(r"\b(?:Rio|Janeiro|Brazil|Angra|Chicago|Milan|New York|S[aã]o Paulo)\b|-03:00|America/|Europe/", re.IGNORECASE)
@@ -920,16 +1085,11 @@ def test_the_readme_gives_each_scheme_with_its_number_and_its_meaning(module):
 # Through the sandbox's store
 # ---------------------------------------------------------------------------
 
-def test_what_it_hands_on_comes_back_from_the_store(tmp_path, monkeypatch):
-    """The document a new node opens with, run by the sandbox's own route below a table and a layer."""
-    import geopandas as gpd
-    import pandas as pd
-
-    from utk_curio.backend.app.execution.code_references import resolve_references
-    from utk_curio.backend.app.execution.document_call import as_call
+@pytest.fixture()
+def store(tmp_path, monkeypatch):
+    """The sandbox with an empty store of the test's own, and nodes that run in its process."""
     from utk_curio.sandbox.app import api, app
     from utk_curio.sandbox.util.db import init_db, release_connection
-    from utk_curio.sandbox.util.parsers import load_artifact, save_to_duckdb
 
     monkeypatch.delenv("CURIO_SANDBOX_TOKEN", raising=False)
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
@@ -938,22 +1098,39 @@ def test_what_it_hands_on_comes_back_from_the_store(tmp_path, monkeypatch):
     init_db()
     previous, api._isolation_state = api._isolation_state, False
     try:
-        inputs = [{"path": save_to_duckdb(_event()), "dataType": "dataframe"}, {"path": save_to_duckdb(_boxes()), "dataType": "geodataframe"}]
-        call, _mistake = as_call(STARTER, TAKES)
-        code, problems = resolve_references(call, [], "python", [{"slot": 0}, {"slot": 1}])
-        assert problems == []
-        reply = app.test_client().post("/exec", json={
-            "code": textwrap.indent(code, "    "), "nodeType": NODE_TYPE, "file_path": inputs, "dataType": "outputs", "input_slots": [0, 1],
-            "save_dataset": False, "document_rules": _rules(), "package_modules": {"root": str(PACKAGE / "sources"), "names": [MODULE]}}).get_json()
-        assert reply["stderr"] == "" and reply["stdout"] == ["2 runs set up: root, wsm6. Nothing was started.", NO_SNOW.format("root")]
-        back = load_artifact(reply["output"]["path"])
+        yield app.test_client()
     finally:
         api._isolation_state = previous
         release_connection()
+
+
+@pytest.mark.parametrize("server", ["", "wrf.example.org"], ids=["with-no-server", "with-a-server"])
+def test_what_it_hands_on_comes_back_from_the_store(store, server):
+    """The document a new node opens with, run by the sandbox's own route below a table and a layer."""
+    import geopandas as gpd
+    import pandas as pd
+
+    from utk_curio.backend.app.execution.code_references import resolve_references
+    from utk_curio.backend.app.execution.document_call import as_call
+    from utk_curio.sandbox.util.parsers import load_artifact, save_to_duckdb
+
+    inputs = [{"path": save_to_duckdb(_event()), "dataType": "dataframe"}, {"path": save_to_duckdb(_boxes()), "dataType": "geodataframe"}]
+    call, _mistake = as_call(STARTER, TAKES)
+    code, problems = resolve_references(call, _widgets("wrf-settings", server=server), "python", [{"slot": 0}, {"slot": 1}])
+    assert problems == []
+    reply = store.post("/exec", json={
+        "code": textwrap.indent(code, "    "), "nodeType": NODE_TYPE, "file_path": inputs, "dataType": "outputs", "input_slots": [0, 1],
+        "save_dataset": False, "document_rules": _rules(), "package_modules": {"root": str(PACKAGE / "sources"), "names": [MODULE, "wrf_runs"]}}).get_json()
+    assert reply["stderr"] == "" and reply["stdout"] == ["2 runs set up: root, wsm6. Nothing was started.", *([] if server else [NO_SNOW.format("root")])]
+    back = load_artifact(reply["output"]["path"])
+    assert list(back) == ["runs", "domains", "files", *(["server", "ensemble"] if server else [])]
     assert isinstance(back["runs"], pd.DataFrame) and back["runs"]["run"].tolist() == ["root", "wsm6"]
     assert isinstance(back["domains"], gpd.GeoDataFrame) and back["domains"].geom_type.tolist() == ["Polygon"] * 2
     assert {run: list(texts) for run, texts in back["files"].items()} == dict.fromkeys(
         ("root", "wsm6"), ["namelist.wps", "namelist.input", "run.json", "run_wrf.py"])
+    if server:  # what Curio asks it about: a text, and a dict that is kept whole
+        assert back["server"] == server and back["ensemble"]["period"] == {"start": "2030-01-09T05:00+02:00", "end": "2030-01-10T05:00+02:00"}
+        assert back["ensemble"]["domains"]["boxes"][0] == pytest.approx(list(OUTER), abs=0.01) and back["ensemble"]["runs"] == json.loads(STARTER)["runs"]
 
 
 # ---------------------------------------------------------------------------
@@ -1230,6 +1407,51 @@ def test_what_stops_it_is_said_before_the_model(cluster):
         "metgrid: failed with code 3. The last lines of metgrid.out:\nreading the data\nFATAL: the soil has no temperature")
 
 
+#: What Slurm tells a job of itself.
+SLURM = {"SLURM_JOB_ID": "45", "SLURM_NTASKS": "8"}
+
+
+def test_the_place_that_a_queue_names_is_the_one_the_script_goes_by(cluster):
+    """The runs lie on a disk of their own, to which a link in that place leads, and three folders above them is another ``site.json``."""
+    named = cluster.root / "named"
+    named.mkdir()
+    shutil.move(str(cluster.place / "site.json"), str(named / "site.json"))
+    cluster._write("place/site.json", json.dumps({"wps": "/nowhere"}))
+    for name in ("gfs", "runs"):
+        (named / name).symlink_to(cluster.place / name)
+    # Without the variable, or with an empty one, the place is three folders above the run, as ever.
+    for none in ({}, {"WRF_PLACE": ""}):
+        code, programs, said = cluster.start("root", **none, **SLURM)
+        assert (code, programs) == (1, []) and "geogrid: " in said and "/nowhere/geogrid.exe" in said, said
+    code, programs, said = cluster.start("root", WRF_PLACE=str(named), **SLURM)
+    assert (code, programs) == (0, ALL), said
+
+
+def test_a_link_in_the_place_of_a_runs_folder_leads_the_script_nowhere(cluster):
+    """Put there while the run waited on hold. Three folders above where it leads is a ``site.json`` of its own, which can name any program."""
+    site = json.loads((cluster.place / "site.json").read_text(encoding="utf-8"))
+    cluster._write("theirs/site.json", json.dumps({**site, "boundaryData": {"GFS": str(cluster.place / "gfs/%Y%m%d/gfs.t%Hz.pgrb2.0p25.f{hour:03d}")}}))
+    theirs = cluster.root / "theirs" / "runs" / "storm" / "root"
+    shutil.copytree(cluster.folder("root"), theirs)
+    shutil.rmtree(cluster.folder("root"))
+    cluster.folder("root").symlink_to(theirs)
+    code, programs, said = cluster.start("root", WRF_PLACE=str(cluster.place), **SLURM)
+    assert (code, programs) == (1, []), said
+    assert f"{theirs.resolve()} is not a run's folder: with WRF_PLACE set, one lies two folders deep in {(cluster.place / 'runs').resolve()}\n" in said
+    # The trap is a real one: where the queue names no place, its programs run.
+    assert cluster.start("root")[:2] == (0, ALL)
+
+
+@pytest.mark.parametrize("where", ["runs/storm", "runs/storm/root/deeper", "other/storm/root", "."])
+def test_a_run_lies_two_folders_deep_in_the_place_that_is_named(cluster, where):
+    """That is asked before anything in the folder is read."""
+    folder = cluster.place / where
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "run.json").write_text("no JSON", encoding="utf-8")
+    code, programs, said = cluster.start("root", cwd=folder, WRF_PLACE=str(cluster.place), **SLURM)
+    assert (code, programs) == (1, []) and f"{folder.resolve()} is not a run's folder: with WRF_PLACE set" in said, said
+
+
 TIMING = "Timing for main: time 2022-03-31_01:19:12 on domain   1"
 ENDED = TIMING + "\nforrtl: error (78): process killed (SIGTERM)"
 GNU = TIMING + "\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
@@ -1256,3 +1478,469 @@ def test_what_is_said_of_the_model_is_of_the_process_that_broke_off(cluster, wro
     assert (code, programs) == (1, ALL), said
     assert said.rstrip().endswith(f"wrf: failed with code 137. The last lines of {shown}:\n{wrote[shown]}"), said
     assert kept.read_text(encoding="utf-8") == "FATAL CALLED, in the first crash"
+
+
+# ---------------------------------------------------------------------------
+# WRF Runs: what a server sends back
+# ---------------------------------------------------------------------------
+
+#: The variables in a server's file of one hour, with their units.
+UNITS = {
+    "rain": "mm", "temperature": "degC", "temperature_850": "degC", "temperature_700": "degC", "temperature_500": "degC",
+    "humidity_850": "%", "humidity_700": "%", "wind_east_850": "m/s", "wind_north_850": "m/s", "wind_east_300": "m/s",
+    "wind_north_300": "m/s", "upward_wind_500": "m/s",
+}
+#: What a server says of a run whose model broke off: its last lines.
+BROKE_OFF = "wrf: failed with code 139. The last lines of rsl.error.0003:\nProgram received signal SIGSEGV\n#0  0x7f"
+
+
+def _storm(*lines: dict, **changes) -> dict:
+    """An ensemble of one day on a clock two hours from GMT, with two boxes, and *lines* after its own two."""
+    return {
+        "period": {"start": "2030-01-09T05:00+02:00", "hours": 24}, "domains": {"cellSize": CELL, "boxes": [list(OUTER), list(INNER)]}, "boundaryData": "GFS",
+        "physics": {"microphysics": "Kessler", "cumulus": "Kain-Fritsch", "boundaryLayer": "MYNN3", "surfaceLayer": "MM5", "landSurface": "Noah-MP"},
+        "runs": [{"name": "root"}, {"name": "wsm6", "from": "root", "physics": {"microphysics": "WSM6"}}, *lines], **changes,
+    }
+
+
+def _on_the_web(outline) -> tuple[float, float, float, float]:
+    """A box in degrees on the map of the web (EPSG:3857), in m. Past the line of 180 degrees it goes on, as the map of a model does."""
+    west, south, east, north = outline
+    up = lambda lat: 6378137 * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))  # noqa: E731
+    return 6378137 * math.radians(west), up(south), 6378137 * math.radians(east), up(north)
+
+
+def _hour(name: str, rain: float, hour: int, domain):
+    """What a made-up hour has of a variable in each cell, the row at the north first. *rain* falls in the first one and a mm more in
+    each one after it. The others count the domain, the hour and the cell, and at 850 hPa a corner lies below the ground."""
+    import numpy as np
+
+    east, north = domain.cells
+    row, column = np.mgrid[0:north, 0:east]
+    values = {"rain": rain + hour + 0.0 * row, "upward_wind_500": 0.0 * row - 0.1234}.get(name, 20 * domain.number + hour + (row * east + column) / 1000)
+    if name.endswith("_850"):
+        values[:2, :3] = np.nan
+    return values.astype("float32")
+
+
+@pytest.fixture()
+def answer(module, tmp_path):
+    """``answer(document, said)``: the folder that Curio hands WRF Runs of a server's answer about *document*, made by code. *said* is what
+    the server says of each run, by its name. In it ``finished`` is how many hours it has the files of, and ``rain`` what falls in the
+    first. It has nothing of a run that *said* leaves out. *turns* moves the map as many whole turns around the world."""
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    made = itertools.count()
+
+    def write(path: Path, rain: float, hour: int, time: datetime, domain, turns: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        (east, north), (west, south, last, top), around = domain.cells, _on_the_web(domain.outline), turns * 2 * math.pi * 6378137
+        with rasterio.open(path, "w", driver="GTiff", width=east, height=north, count=len(UNITS), dtype="float32", crs="EPSG:3857", compress="deflate",
+                           transform=from_bounds(west + around, south, last + around, top, east, north), nodata=math.nan) as file:
+            file.update_tags(time=f"{time:%Y-%m-%dT%H:%MZ}")
+            for index, (name, unit) in enumerate(UNITS.items(), start=1):
+                file.write(_hour(name, rain, hour, domain), index)
+                file.set_band_description(index, name)
+                file.update_tags(index, unit=unit)
+
+    def make(document: dict, said: dict, turns: int = 0) -> Path:
+        ensemble, folder, runs = module.ensemble.read(document), tmp_path / f"answer-{next(made)}", []
+        folder.mkdir()
+        for run in ensemble.runs:
+            one = {"name": run.name, "from": run.parent, "id": hashlib.sha256(run.name.encode()).hexdigest()[:16], "state": "unknown", "new": False,
+                   "step": None, "hours": run.hours, "done": 0, "left_s": None, "says": None, **said.get(run.name, {})}
+            rain, finished, one["files"] = one.pop("rain", 0), one.pop("finished", 0), []
+            for hour, domain in itertools.product(range(finished), ensemble.domains):
+                time = run.gmt[0] + timedelta(hours=hour)
+                path = folder / one["id"] / f"d{domain.number:02d}" / f"{time:%Y%m%dT%H%MZ}.tif"
+                write(path, rain, hour, time, domain, turns)
+                one["files"].append({"name": path.relative_to(folder / one["id"]).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                     "size": path.stat().st_size})
+            runs.append(one)
+        (folder / "answer.json").write_text(json.dumps({"protocol": 1, "version": "1.1.0", "server": SERVER, "runs": runs}), encoding="utf-8")
+        (folder / "document.json").write_text(json.dumps(ensemble.document), encoding="utf-8")
+        return folder
+
+    return make
+
+
+def _files(folder: Path, name: str) -> list[dict]:
+    """The files that an answer names of a run, each by its place in the folder."""
+    [one] = [one for one in json.loads((folder / "answer.json").read_text(encoding="utf-8"))["runs"] if one["name"] == name]
+    return [{**file, "name": f"{one['id']}/{file['name']}"} for file in one["files"]]
+
+
+@pytest.fixture()
+def wrf_runs(module, tmp_path_factory):
+    """``wrf_runs(folder, **widgets)``: what a WRF Runs node returns, by its own code with its widgets, run as a run runs it. The function of
+    Curio's that asks the server is a stand-in, which has to be handed the node's input whole and gives *folder*."""
+    from utk_curio.backend.app.execution.code_references import resolve_references
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    def run(folder: Path, into: Path | None = None, **widgets):
+        source, above = (PACKAGE / _template("wrf-runs")["source"]).read_text(encoding="utf-8"), {"server": SERVER, "ensemble": {}}
+        code, problems = resolve_references(source, _widgets("wrf-runs", **widgets), "python", [{"slot": 0}])
+        assert problems == [], problems
+        asked, out = [], into or tmp_path_factory.mktemp("out")
+        got = call_as_node(textwrap.indent(code, "    "), {
+            "curio_load_runs": lambda setup: asked.append(setup) or str(folder), "curio_output_file": lambda name: str(out / name)}, above, [0])
+        assert len(asked) == 1 and asked[0] is above
+        return got
+
+    return run
+
+
+def _rows(table, *columns: str) -> list[list]:
+    """The rows of a table, None where a cell has nothing."""
+    import pandas as pd
+
+    return [[None if pd.isna(cell) else cell for cell in row] for row in table[list(columns)].values.tolist()]
+
+
+def test_the_table_says_how_far_each_run_is_and_then_gives_its_settings(node, answer, wrf_runs):
+    from pandas.testing import assert_frame_equal
+
+    kept_out = f"You have 20 runs waiting on {SERVER}. Ask its owner to start or drop some."
+    document = _storm(
+        {"name": "bmj", "from": "root", "physics": {"cumulus": "BMJ"}},
+        {"name": "held", "from": "wsm6", "period": {"hours": 12}, "description": "Half a day"},
+        {"name": "broke-off", "from": "root", "namelist": {"dynamics": {"w_damping": 1}}},
+        *({"name": name, "from": "root"} for name in ("ended", "kept-out", "not-sent")))
+    got = wrf_runs(answer(document, {
+        "root": {"state": "done", "done": 24}, "wsm6": {"state": "running", "step": "wrf", "done": 7, "left_s": 1500},
+        "bmj": {"state": "waits its turn", "says": "starts after wsm6"}, "held": {"state": "on hold", "new": True},
+        "broke-off": {"state": "failed", "done": 1, "says": BROKE_OFF}, "ended": {"state": "stopped", "done": 3}, "kept-out": {"says": kept_out}}))
+    assert list(got) == ["runs", "fields"]
+    assert _rows(got["runs"], "run", "from", "state", "hours", "says") == [
+        ["root", "", "done", "24 of 24", ""], ["wsm6", "root", "running", "7 of 24", "about 25 minutes left"],
+        ["bmj", "root", "waits its turn", "0 of 24", "starts after wsm6"], ["held", "wsm6", "on hold", "0 of 12", "waits for its start"],
+        ["broke-off", "root", "failed", "1 of 24", BROKE_OFF], ["ended", "root", "stopped", "3 of 24", ""],
+        ["kept-out", "root", "unknown", "0 of 24", kept_out], ["not-sent", "root", "unknown", "0 of 24", "the server does not have it"]]
+    # Its settings are those of WRF Settings' own table, whose hours the count has.
+    settings = node(document)["runs"]
+    own = [name for name in settings.columns if name not in ("run", "from", "hours")]
+    assert list(got["runs"].columns) == ["run", "from", "state", "hours", "says", *own]
+    assert_frame_equal(got["runs"][own], settings[own])
+    # None of them has a finished hour: a row about each, and nothing else.
+    assert [list(one) for one in got["fields"]] == [["about"]] * 8
+    assert [one["about"]["run"] for one in got["fields"]] == got["runs"]["run"].tolist()
+
+
+@pytest.mark.parametrize(("said", "words"), [
+    ({"left_s": 59}, "less than a minute left"), ({"left_s": 60}, "about 1 minute left"), ({"left_s": 89 * 60}, "about 89 minutes left"),
+    ({"left_s": 90 * 60}, "about 2 hours left"), ({"left_s": 5.2 * 3600}, "about 5 hours left"), ({"step": "metgrid"}, "now at metgrid"), ({}, ""),
+    ({"left_s": 1500, "says": "It goes on tonight."}, "It goes on tonight."), ({"state": "waits its turn"}, ""), ({"state": "done", "left_s": 0}, ""),
+    ({"state": "on hold"}, "waits for its start"), ({"state": "on hold", "says": "Its day is on its way."}, "Its day is on its way."),
+], ids=["30-seconds", "a-minute", "89-minutes", "90-minutes", "five-hours", "a-step", "nothing-more", "the-servers-own", "a-turn", "done", "on-hold", "on-hold-in-the-servers-words"])
+def test_what_the_server_says_goes_before_what_its_state_means(answer, wrf_runs, said, words):
+    got = wrf_runs(answer(_storm(), {"root": {"state": "running", **said}}))
+    assert _rows(got["runs"], "says")[0] == [words]
+
+
+NEW, UNSENT = {"state": "on hold", "new": True}, "Save the dataflow first. Curio sends the runs of a saved dataflow."
+
+
+@pytest.mark.parametrize(("said", "printed"), [
+    ([NEW, NEW, NEW], ["3 runs are new{on}, and on hold{there}: a, b, c."]),
+    ([NEW], ["1 run is new{on}, and on hold{there}: a."]),
+    (["done", "running", "waits its turn"], ["Nothing was restarted{on}: 1 run is done, 1 is running, 1 waits its turn."]),
+    (["running"], ["Nothing was restarted{on}: 1 run is running."]),
+    (["on hold", "stopped", "failed", "on hold", "waits its turn", "waits its turn", "done", "done"],
+     ["Nothing was restarted{on}: 2 runs are done, 2 wait their turn, 2 are on hold, 1 failed, 1 was stopped."]),
+    (["waits its turn"], ["Nothing was restarted{on}: 1 run waits its turn."]),
+    (["stopped", "stopped", "failed", "failed", "running", "running"], ["Nothing was restarted{on}: 2 runs are running, 2 failed, 2 were stopped."]),
+    ([NEW, "done", "running"], ["1 run is new{on}, and on hold{there}: a.", "The others were not restarted: 1 is done, 1 is running."]),
+    ([NEW, "on hold", NEW], ["2 runs are new{on}, and on hold{there}: a, c.", "The other one was not restarted: it is on hold."]),
+    ([{"says": UNSENT}, {"says": UNSENT}], ["2 runs are not on {the_server}. " + UNSENT]),
+    (["unknown", "done"], ["Nothing was restarted{on}: 1 run is done.", "1 run is not on {the_server}."]),
+    ([NEW, {"says": "One reason."}, {"says": "Another one."}], ["1 run is new{on}, and on hold{there}: a.", "2 runs are not on {the_server}."]),
+], ids=["three-new", "one-new", "in-each-state", "one-running", "counted-in-order", "one-waits", "two-of-each", "some-new", "one-other", "not-sent", "one-not-sent", "not-sent-for-two-reasons"])
+@pytest.mark.parametrize("server", [SERVER, None], ids=["by-name", "with-no-name"])
+def test_it_says_which_runs_are_new_and_that_no_other_was_restarted(answer, wrf_runs, capsys, said, printed, server):
+    """To press Run All looks as if it began everything again."""
+    names = "abcdefgh"[:len(said)]
+    folder = answer(_storm(runs=[{"name": name} for name in names]), {name: one if isinstance(one, dict) else {"state": one} for name, one in zip(names, said)})
+    told = json.loads((folder / "answer.json").read_text(encoding="utf-8"))
+    if server is None:  # a folder in which Curio did not write it, nor the server which runs are not new
+        del told["server"]
+        told["runs"] = [{name: value for name, value in one.items() if name != "new" or value} for one in told["runs"]]
+        (folder / "answer.json").write_text(json.dumps(told), encoding="utf-8")
+    wrf_runs(folder)
+    words = {"on": f" on {server}", "there": " there", "the_server": server} if server else {"on": "", "there": "", "the_server": "the server"}
+    assert capsys.readouterr().out == "\n".join(printed).format(**words) + "\n"
+
+
+def test_a_run_has_a_raster_for_each_variable_with_a_band_for_each_finished_hour(answer, wrf_runs):
+    import numpy as np
+    import rasterio
+
+    folder = answer(_storm(), {"root": {"state": "running", "done": 2, "finished": 3, "rain": 1}, "wsm6": {"state": "on hold"}})
+    got = wrf_runs(folder)
+    root, waits = got["fields"]
+    assert list(root) == ["about", "variables", *UNITS] and list(waits) == ["about", "variables"]
+    assert list(root["about"].items()) == list(zip(got["runs"].columns, _rows(got["runs"], *got["runs"].columns)[0]))
+    assert _rows(root["variables"], "variable", "unit", "lowest") == [
+        [name, unit, 0 if name in ("rain", "humidity_850", "humidity_700") else None] for name, unit in UNITS.items()]
+
+    hours = [folder / file["name"] for file in _files(folder, "root") if "/d02/" in file["name"]]
+    assert len(hours) == 3
+    for index, (name, unit) in enumerate(UNITS.items(), start=1):
+        raster = root[name]
+        assert (raster.driver, set(raster.dtypes), raster.compression.name, raster.crs.to_epsg()) == ("GTiff", {"int16"}, "deflate", 3857), name
+        assert set(raster.units) == {unit} and set(raster.scales) == {0.001 if name == "upward_wind_500" else 0.01}
+        # The first hour is 03:00 GMT, and the clock is the document's.
+        assert [raster.tags(band) for band in raster.indexes] == [{"run": "root", "time": f"2030-01-09T0{hour}:00:00+02:00"} for hour in (5, 6, 7)]
+        for band, path in enumerate(hours, start=1):
+            with rasterio.open(path) as theirs:
+                want = theirs.read(index)
+                assert raster.transform.almost_equals(theirs.transform) and raster.shape == theirs.shape
+            kept = raster.read(band, masked=True).astype("float64").filled(np.nan) * raster.scales[band - 1]
+            # A level below the ground has no value, and no 0. Every other cell is as near as half a step.
+            assert np.isnan(want).sum() == (6 if name.endswith("_850") else 0) and (np.isnan(kept) == np.isnan(want)).all()
+            assert np.nanmax(np.abs(kept - want)) <= raster.scales[band - 1] * 0.501, name
+
+
+def test_an_hour_that_lacks_a_variable_has_no_value_of_it(answer, wrf_runs):
+    """As one that a server wrote before it gave that variable. And a band is known by its name, wherever in the file it stands."""
+    import rasterio
+
+    folder = answer(_storm(), {"root": {"state": "running", "finished": 2}})
+    first = folder / next(file["name"] for file in _files(folder, "root") if "/d02/" in file["name"])
+    with rasterio.open(first) as whole:
+        bands = [(name, whole.read(index), whole.tags(index)) for index, name in enumerate(whole.descriptions, start=1)][:0:-1]
+        profile = {**whole.profile, "count": len(bands)}
+    with rasterio.open(first, "w", **profile) as file:
+        for index, (name, values, tags) in enumerate(bands, start=1):
+            file.write(values, index)
+            file.set_band_description(index, name)
+            file.update_tags(index, **tags)
+    root = wrf_runs(folder)["fields"][0]
+    assert root["rain"].read(masked=True).mask.all(axis=(1, 2)).tolist() == [True, False]
+    assert set(root) == {"about", "variables", *UNITS} and root["temperature"].read()[:, 0, 0].tolist() == [4000, 4100]
+
+
+def test_all_bands_are_on_the_clock_of_the_documents_dates(answer, wrf_runs):
+    """A chart has one clock for all its runs, whatever clock a line is written by."""
+    times = lambda run: [run["rain"].tags(band)["time"] for band in run["rain"].indexes]  # noqa: E731
+    done = {"state": "done", "finished": 2}
+    got = wrf_runs(answer(_storm({"name": "late", "from": "root", "period": {"start": "2030-01-09T06:00Z"}}), {"root": done, "late": done}))
+    assert times(got["fields"][0]) == ["2030-01-09T05:00:00+02:00", "2030-01-09T06:00:00+02:00"]
+    assert times(got["fields"][2]) == ["2030-01-09T08:00:00+02:00", "2030-01-09T09:00:00+02:00"]
+    assert got["runs"]["start"].tolist() == ["2030-01-09T05:00+02:00"] * 2 + ["2030-01-09T06:00+00:00"]
+    # Where each line has dates of its own, it is the first one's.
+    lines = [{"name": name, "period": {"start": start}} for name, start in (("a", "2030-01-09T08:30+05:30"), ("b", "2030-01-09T03:00Z"))]
+    got = wrf_runs(answer(_storm(period={"hours": 24}, runs=lines), {"a": done, "b": done}))
+    assert [times(one) for one in got["fields"]] == [["2030-01-09T08:30:00+05:30", "2030-01-09T09:30:00+05:30"]] * 2
+
+
+def test_two_lines_with_the_same_settings_have_one_run_each_under_its_own_name(answer, wrf_runs):
+    same = {"id": "0123456789abcdef", "state": "done", "finished": 2, "rain": 4}
+    got = wrf_runs(answer(_storm({"name": "again", "from": "root"}), {"root": same, "again": same}))
+    root, _other, again = (one.get("rain") for one in got["fields"])
+    assert (root.read() == again.read()).all() and [raster.tags(1)["run"] for raster in (root, again)] == ["root", "again"]
+    assert root.name != again.name
+
+
+def test_a_run_that_failed_keeps_the_hours_it_finished(answer, wrf_runs):
+    got = wrf_runs(answer(_storm(), {"wsm6": {"state": "failed", "done": 1, "finished": 2, "says": BROKE_OFF}}))
+    wsm6 = got["fields"][1]
+    assert wsm6["rain"].count == 2 and _rows(got["runs"], "says")[1] == [BROKE_OFF]
+    # What is drawn of a run names it in words, for which the first line is enough.
+    assert wsm6["about"]["says"] == "wrf: failed with code 139. The last lines of rsl.error.0003:"
+
+
+def test_the_finest_domain_or_the_one_that_is_named(answer, wrf_runs):
+    folder = answer(_storm(), {"root": {"state": "done", "finished": 1}})
+    first = lambda **widgets: int(wrf_runs(folder, **widgets)["fields"][0]["temperature"].read(1)[0, 0])  # noqa: E731
+    # The made-up temperature begins at 20 degrees for each domain's number.
+    assert [first(), first(domain="finest"), first(domain="1"), first(domain="2")] == [4000, 4000, 2000, 4000]
+
+
+@pytest.mark.parametrize("finished", [0, 1], ids=["no-hour-yet", "with-hours"])
+def test_a_domain_that_the_document_does_not_have_is_told(answer, wrf_runs, finished):
+    with pytest.raises(ValueError, match=r"^These runs have no domain 3\. Take 1, 2 or finest\.$"):
+        wrf_runs(answer(_storm(), {"root": {"state": "running", "finished": finished}}), domain="3")
+
+
+@pytest.mark.parametrize(("boxes", "turns"), [
+    ([list(OUTER), list(INNER)], 0), (_left("three nested, 18 km"), 0), ([[174, -22, 186, -13], [176.5, -19.5, 182.5, -15.5]], 0),
+    ([[174, -22, 186, -13], [176.5, -19.5, 182.5, -15.5]], -1), ([[-186, -22, -174, -13], [-183.5, -19.5, -177.5, -15.5]], 1),
+], ids=["two", "three", "across-180", "across-180-a-turn-to-the-west", "across-180-a-turn-to-the-east"])
+def test_every_domain_is_cut_to_the_innermost_one(answer, wrf_runs, module, boxes, turns):
+    """To the cells whose middle lies in it, counted here by where the model begins each domain in the one around it."""
+    import numpy as np
+
+    document = _storm(domains={"cellSize": 18000, "boxes": boxes}, runs=[{"name": "root"}])
+    domains, folder = module.ensemble.read(document).domains, answer(document, {"root": {"state": "done", "finished": 1}}, turns)
+    for domain in domains:
+        # The innermost one in cells of this one: where it begins, counted from the south and west, and its size.
+        (begins, rises), cell = (0, 0), 1
+        for inner in domains[domain.number:]:
+            begins, rises, cell = begins + (inner.i_parent_start - 1) * cell, rises + (inner.j_parent_start - 1) * cell, cell / 3
+        wide, tall = (cells * cell for cells in domains[-1].cells)
+        across, up = np.arange(domain.cells[0]) + 0.5, np.arange(domain.cells[1])[::-1] + 0.5
+        columns, rows = (begins < across) & (across < begins + wide), (rises < up) & (up < rises + tall)
+
+        whole, cut = (wrf_runs(folder, domain=str(domain.number), inner_box=inner)["fields"][0]["temperature"] for inner in (False, True))
+        assert whole.shape == domain.cells[::-1] and cut.shape == (rows.sum(), columns.sum())
+        assert (cut.read(1) == whole.read(1)[rows][:, columns]).all()
+        # Each cell stays where it was.
+        assert cut.res == pytest.approx(whole.res) and cut.transform * (0, 0) == pytest.approx(whole.transform * (int(columns.argmax()), int(rows.argmax())))
+    assert cut.shape == whole.shape  # the innermost one itself
+
+
+def test_a_value_too_large_for_the_step_takes_a_coarser_one_in_its_band_alone(answer, wrf_runs, monkeypatch):
+    """Whole numbers of 0.01 mm end at 327.67 mm, and a downpour may not turn into another number."""
+    falls = _hour
+    monkeypatch.setitem(globals(), "_hour", lambda name, rain, hour, domain: falls(name, [1, 399, -1][hour], hour, domain))
+    rain = wrf_runs(answer(_storm(), {"root": {"state": "done", "finished": 3}}))["fields"][0]["rain"]
+    assert rain.scales == pytest.approx([0.01, 0.1, 0.01]) and [int(rain.read(band).max()) for band in rain.indexes] == [100, 4000, 100]
+
+
+def test_a_file_that_the_answer_names_and_the_folder_lacks_is_told(answer, wrf_runs):
+    folder = answer(_storm(), {"wsm6": {"state": "done", "finished": 2}})
+    [gone] = [folder / file["name"] for file in _files(folder, "wsm6") if file["name"].endswith("d02/20300109T0400Z.tif")]
+    gone.unlink()
+    with pytest.raises(ValueError) as stopped:
+        wrf_runs(folder)
+    assert str(stopped.value) == "The server's answer names d02/20300109T0400Z.tif of wsm6, and that file did not come with it. Run this node again."
+    # The other domain is whole.
+    assert wrf_runs(folder, domain="1")["fields"][1]["rain"].count == 2
+
+
+# ---------------------------------------------------------------------------
+# What WRF Runs hands on
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def ensembles(tmp_path_factory):
+    """The module of Ensembles' two nodes."""
+    with _staged(ENSEMBLES, tmp_path_factory.mktemp("ensembles"), "ensembles") as module:
+        yield module
+
+
+def _half_way(answer) -> Path:
+    """An answer about four runs: one is whole, one broke off, one goes on and one waits. In the first hour 1, 4 and 10 mm of rain fall."""
+    return answer(_storm({"name": "bmj", "from": "root", "physics": {"cumulus": "BMJ"}}, {"name": "late", "from": "root"}), {
+        "root": {"state": "done", "finished": 3, "rain": 1}, "wsm6": {"state": "failed", "finished": 2, "rain": 4, "says": BROKE_OFF},
+        "bmj": {"state": "running", "finished": 1, "rain": 10}, "late": {"state": "on hold"}})
+
+
+def test_both_nodes_of_ensembles_read_its_fields_as_they_are(answer, wrf_runs, ensembles, tmp_path):
+    import numpy as np
+    import pandas as pd
+
+    fields, out = wrf_runs(_half_way(answer))["fields"], lambda name: str(tmp_path / name)  # noqa: E731
+    made = ensembles.ensemble_map(fields, time="2030-01-09T06:00+02:00", output_file=out)
+    assert list(made) == list(UNITS)
+    # In the second hour root has 2 mm and wsm6 5. The others have no such hour yet.
+    assert np.unique(made["rain"].read(1)).tolist() == [3.5] and np.unique(made["rain"].read(2)).tolist() == [2]
+    assert made["rain"].units == ("mm", "runs") and made["rain"].descriptions[0] == "rain: mean, 2030-01-09 06:00"
+    made = ensembles.ensemble_map(
+        fields, group_by="microphysics", group="WSM6", time="2030-01-09T05:00+02:00", measure="share", limit=dict.fromkeys(UNITS, 4), output_file=out)
+    assert np.unique(made["rain"].read(1)).tolist() == [100] and np.unique(made["rain"].read(2)).tolist() == [1]
+
+    over = ensembles.ensemble_over_time(fields, group_by="cumulus")
+    rain = over["runs"][over["runs"]["variable"] == "rain"]
+    assert rain[["run", "hour", "value"]].values.tolist() == [["root", 0, 1], ["root", 1, 2], ["root", 2, 3], ["wsm6", 0, 4], ["wsm6", 1, 5], ["bmj", 0, 10]]
+    assert rain["time"].iloc[0] == pd.Timestamp("2030-01-09 05:00") and set(rain["unit"]) == {"mm"}
+    about = dict(zip(rain["run"], rain["about"]))
+    assert "state: failed" in about["wsm6"] and "microphysics: WSM6" in about["wsm6"] and "SIGSEGV" not in about["wsm6"]
+    groups = over["groups"][over["groups"]["variable"] == "rain"]
+    assert _rows(groups[groups["hour"] == 0], "group", "value", "runs") == [["Kain-Fritsch", 2.5, 2], ["BMJ", 10, 1], ["All", 5, 3]]
+    # In the first hour twice the spread of all is more than their mean, and a band stops where there is no less rain.
+    assert groups["low"].min() == 0
+
+
+def test_no_run_with_a_finished_hour_is_told_by_ensembles(answer, wrf_runs, ensembles):
+    fields = wrf_runs(answer(_storm(), dict.fromkeys(("root", "wsm6"), NEW)))["fields"]
+    with pytest.raises(ValueError, match=r"^The runs have no raster yet: what came is a row about each and nothing else\.$"):
+        ensembles.ensemble_over_time(fields)
+
+
+def test_the_line_of_the_readme_hands_on_one_variable(answer, wrf_runs, ensembles, tmp_path):
+    import numpy as np
+
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    [line] = re.findall(r"`(return \[\{part: .*?\])`", (PACKAGE / "README.md").read_text(encoding="utf-8"))
+    alone = call_as_node(f"    {line}", {}, wrf_runs(_half_way(answer)), [0])
+    made = ensembles.ensemble_map(alone, time="2030-01-09T06:00+02:00", measure="share", limit=5, output_file=lambda name: str(tmp_path / name))
+    assert list(made) == ["rain"] and np.unique(made["rain"].read(1)).tolist() == [50]
+    assert made["rain"].descriptions[0] == "rain: share that reaches 5 mm, 2030-01-09 06:00"
+
+
+def _through_an_isolated_run(value, folder: Path):
+    """*value* as the node below reads it, when the node that returned it ran in a process of its own with *folder* for its files: described,
+    its description checked, its files moved into the store, and loaded from there. Its own rasters are closed by then, as that process is gone."""
+    from utk_curio.sandbox.isolation import child, protocol
+    from utk_curio.sandbox.util.parsers import load_artifact
+    from utk_curio.sandbox.util.rasters import close_datasets
+    from utk_curio.sandbox.util.staging import persist_output
+
+    described = json.dumps({"ok": True, "output": child.serialize_output(value, str(folder))})
+    close_datasets(value)
+    return load_artifact(persist_output(protocol.parse_child_result(described, scratch_dir=str(folder))["output"]))
+
+
+def _told(raster) -> tuple:
+    """All that a raster says of itself, and its numbers."""
+    return (raster.read().tolist(), [raster.tags(band) for band in raster.indexes], raster.scales, raster.units, raster.nodata, raster.crs.to_epsg(), raster.transform)
+
+
+def test_its_fields_keep_all_that_they_say_through_an_isolated_run(store, answer, wrf_runs, tmp_path_factory):
+    folder = tmp_path_factory.mktemp("scratch")
+    fields = wrf_runs(_half_way(answer), into=folder)["fields"]
+    before = [{name: _told(held) if name in UNITS else held for name, held in run.items()} for run in fields]
+    back = _through_an_isolated_run(fields, folder)
+    assert [list(run) for run in back] == [list(run) for run in before]
+    for run, was in zip(back, before):
+        assert run["about"] == was["about"] and _rows(run["variables"], "variable", "unit", "lowest") == _rows(was["variables"], "variable", "unit", "lowest")
+        assert {name: _told(held) for name, held in run.items() if name in UNITS} == {name: held for name, held in was.items() if name in UNITS}
+
+
+def test_all_that_it_returns_goes_through_an_isolated_run(store, answer, wrf_runs, ensembles, tmp_path_factory):
+    """The table and the fields, as the two parts of one output."""
+    folder = tmp_path_factory.mktemp("scratch")
+    got = wrf_runs(_half_way(answer), into=folder)
+    back = _through_an_isolated_run(got, folder)
+    assert list(back) == ["runs", "fields"] and _rows(back["runs"], *got["runs"].columns) == _rows(got["runs"], *got["runs"].columns)
+    over = ensembles.ensemble_over_time(back["fields"])
+    assert over["runs"]["run"].unique().tolist() == ["root", "wsm6", "bmj"]
+
+
+def test_forty_runs_go_through_what_an_isolated_run_may_open_and_hand_on(store, answer, wrf_runs, ensembles, tmp_path_factory):
+    """As many as Curio takes of one node, with every variable: 480 files, which the node returns open."""
+    import resource
+
+    from utk_curio.sandbox.isolation.supervisor import DEFAULT_LIMITS
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    runs, folder = [{"name": f"run-{number}"} for number in range(40)], tmp_path_factory.mktemp("scratch")
+    same = {"id": "0123456789abcdef", "state": "done", "finished": 2}
+    before = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (DEFAULT_LIMITS["nofile"], before[1]))
+    try:
+        back = _through_an_isolated_run(wrf_runs(answer(_storm(runs=runs), {run["name"]: same for run in runs}), into=folder)["fields"], folder)
+        over = ensembles.ensemble_over_time(back)
+        close_datasets(back)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, before)
+    assert len(back) == 40 and len(over["runs"]) == 40 * 2 * len(UNITS)
+
+
+def test_a_new_node_has_the_words_that_were_agreed(module):
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+    assert load_package_manifest(PACKAGE).version == "1.1.0"
+    node = _template("wrf-runs")
+    assert (node["label"], node["iconRef"], node["summary"]) == (
+        "WRF Runs", "fa-solid:cloud-showers-heavy", "Sends weather runs to a server and brings back their hours")
+    assert [(widget["label"], widget["type"], widget["default"]) for widget in node["widgets"]] == [
+        ("Domain", "choice", "finest"), ("Only the area of the innermost box", "checkbox", False)]
+    assert node["widgets"][0]["options"]["choices"] == ["finest", *(str(number + 1) for number in range(module.domains.MOST))]
+    assert [(widget["label"], widget["type"], widget["default"]) for widget in _template("wrf-settings")["widgets"]] == [("Server", "text", "")]
+    # The README has each of them, and each variable.
+    readme = (PACKAGE / "README.md").read_text(encoding="utf-8")
+    assert all(f"| {widget['label']} |" in readme for widget in node["widgets"]) and all(f"`{name}`" in readme for name in UNITS)

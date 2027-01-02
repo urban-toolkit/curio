@@ -124,8 +124,9 @@ def clear_test_stores(keep: str | None = None, dataflows: Collection[str] = ()) 
     # (agents/repositories/publications.py) and leak the same way: a skill one
     # test publishes would be in the next test's accounts' Skill Catalog. So do
     # the map tiles every account shares (discovery/infrastructure/tile_store.py):
-    # a tile one test fetched would be there for the next, which asks for it.
-    shared = ("agents-catalog", "skills-catalog", "source-tiles")
+    # a tile one test fetched would be there for the next, which asks for it. And
+    # so do the files of servers' runs (execution/server_runs_store.py).
+    shared = ("agents-catalog", "skills-catalog", "source-tiles", "server-runs")
     for target in (users_base(), *((root / name).resolve() for name in shared)):
         if not is_within(target, root):  # pragma: no cover - both are children
             continue

@@ -19,6 +19,7 @@ names are imported in each test, so a checkout without them fails test by test.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -277,6 +278,95 @@ def test_curios_llm_endpoints_are_set_in_every_process_and_put_back_in_every_one
         ("llm-deployment", {"restore": True}),
     ], start.other.calls
     _signed(start.other)
+
+
+def test_a_tests_server_of_runs_is_one_for_every_process_until_it_is_taken_back(app, start):
+    """Started once, by the process the call reached, which says to every other
+    its address, its port, its key and its certificate."""
+    from utk_curio.backend import config as settings
+    from utk_curio.backend.app.execution import run_servers as asking
+    from utk_curio.common import run_servers
+
+    client, launch = app.test_client(), settings.RUN_SERVERS
+    document = {"hours": 2, "runs": [{"name": "root", "rain": 1}]}
+
+    def asked(**how) -> dict:
+        [run] = asking.ask(settings.RUN_SERVERS["localhost"], document, package="", version="", **how)["runs"]
+        return run
+
+    try:
+        started = _post(client, "run-server", {})
+        here = settings.RUN_SERVERS
+        asked(asker={"name": "rita", "dataflow": "0" * 16, "node": "0" * 16})
+        goes = _post(client, "run-server", {"start": True, "hours": 1})
+        one_hour = asked()
+        refused = _post(client, "run-server", {"hours": "2"})
+        _post(client, "run-server", {"silent": True})
+        with pytest.raises(asking.NoAnswer):
+            asked(within=1.0)
+        _post(client, "run-server", {"silent": False})
+        assert asked() == one_hour
+        stands = _post(client, "run-server", {"runs": {"root": {
+            "state": "failed", "done": 2, "says": "It broke off.",
+            "files": {"d01/a.txt": base64.b64encode(b"an hour").decode("ascii")},
+        }}})
+        broke_off = asked()
+        taken_back = client.delete("/api/testing/run-server")
+        back = settings.RUN_SERVERS
+    finally:
+        client.delete("/api/testing/run-server")
+        asking._silent.clear()
+        settings.RUN_SERVERS = launch
+
+    assert [answer.status_code for answer in (started, goes, refused, taken_back)] == [200, 200, 400, 200]
+    assert started.get_json() == {"address": "localhost", "asked": [], "runs": []} and list(here) == ["localhost"]
+    assert [ask["send"] for ask in goes.get_json()["asked"]] == [True]
+    assert goes.get_json()["runs"] == [{"name": "root", "state": "running"}]
+    assert (one_hour["state"], one_hour["done"], len(one_hour["files"])) == ("running", 1, 1)
+    assert stands.get_json()["runs"] == [{"name": "root", "state": "failed"}]
+    assert broke_off == {
+        **one_hour, "state": "failed", "step": None, "done": 2, "left_s": None, "says": "It broke off.",
+        "files": [{"name": "d01/a.txt", "sha256": hashlib.sha256(b"an hour").hexdigest(), "size": 7}],
+    }
+    assert back is launch, "the launch's servers did not come back here"
+    (step, sent), last, *_more = start.other.steps()
+    assert step == "run-servers" and run_servers.parse_servers(sent["file"], "what the other got") == here
+    assert last == ("run-servers", {})
+    _signed(start.other)
+    with pytest.raises(asking.NoAnswer):
+        asking.ask(here["localhost"], document, package="", version="", within=5.0)
+
+
+def test_a_tests_server_of_runs_outlives_a_reset_that_leaves_it_and_no_other(app, start):
+    """As a real one does, which goes on with its runs while Curio is emptied."""
+    from utk_curio.backend import config as settings
+    from utk_curio.backend.app.execution import run_servers as asking
+
+    client, launch = app.test_client(), settings.RUN_SERVERS
+    document, asker = {"hours": 2, "runs": [{"name": "root"}]}, {"name": "rita", "dataflow": "0" * 16, "node": "0" * 16}
+
+    def reset(**body):
+        answer = _post(client, "reset-db", body)
+        assert answer.status_code == 200, answer.get_data(as_text=True)
+        return settings.RUN_SERVERS, start.other.steps()[-1]
+
+    try:
+        _post(client, "run-server", {})
+        here = settings.RUN_SERVERS
+        asking.ask(here["localhost"], document, package="", version="", asker=asker)
+        left, sent = reset(run_server=False)
+        goes_on = _post(client, "run-server", {}).get_json()
+        put_back, sent_last = reset()
+    finally:
+        client.delete("/api/testing/run-server")
+        settings.RUN_SERVERS = launch
+
+    assert left == here and sent == ("reset.open", {"restore": True, "run_server": False})
+    assert goes_on["runs"] == [{"name": "root", "state": "on hold"}]
+    assert put_back is launch and sent_last == ("reset.open", {"restore": True})
+    with pytest.raises(asking.NoAnswer):
+        asking.ask(here["localhost"], document, package="", version="", within=5.0)
+    asking._silent.clear()
 
 
 def test_the_scripted_endpoint_takes_a_model_name_of_a_tests_own(app, start):

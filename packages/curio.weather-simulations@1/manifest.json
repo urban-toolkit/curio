@@ -10,7 +10,9 @@
     "packages": {},
     "python": {
       "geopandas": ">=1.1.3",
+      "numpy": "",
       "pandas": ">=3.0.2",
+      "rasterio": ">=1.4",
       "shapely": ">=2.0"
     }
   },
@@ -34,7 +36,7 @@
       "dataflowCategories": {
         "dataTypes": ["Tables", "Geometries"]
       },
-      "description": "Sets up an ensemble of runs of the weather model WRF from one document. Its first part says what all the runs share: the dates, one to three boxes, the source of the boundary data and five physics schemes. Then each run is a line: its name, the run it comes from, and only what it changes, be it schemes, dates, levels or any other setting of WRF. The dates can come from an input as a table of one row, with start, and end or hours, and the boxes as a layer of areas, whose column resolution can give the cell in metres. Returns, each named by key: runs, a table with every run in full; domains, a layer with the outline of each domain where the model puts it; and files, for each run the texts of namelist.wps, namelist.input, run.json and run_wrf.py, which prepares its data and runs the model on a cluster. What WRF would refuse, such as two schemes that do not go together, stops the node, which says why. It starts no run.",
+      "description": "Sets up an ensemble of runs of the weather model WRF from one document. Its first part says what all the runs share: the dates, one to three boxes, the source of the boundary data and five physics schemes. Then each run is a line: its name, the run it comes from, and only what it changes, be it schemes, dates, levels or any other setting of WRF. The dates can come from an input as a table of one row, with start, and end or hours, and the boxes as a layer of areas, whose column resolution can give the cell in metres. Returns, each named by key: runs, a table with every run in full; domains, a layer with the outline of each domain where the model puts it; and files, for each run the texts of namelist.wps, namelist.input, run.json and run_wrf.py, which prepares its data and runs the model on a cluster. With a server's name in the document, also server, that name, and ensemble, the document with every input read in, which a WRF Runs node below takes. What WRF would refuse, such as two schemes that do not go together, stops the node, which says why. It starts no run.",
       "editor": "grammar",
       "engine": "python",
       "grammarId": "wrf-ensemble",
@@ -58,8 +60,65 @@
       ],
       "paletteOrder": 0,
       "source": "sources/wrf-settings.json",
-      "summary": "Sets up an ensemble of weather runs for WRF"
+      "summary": "Sets up an ensemble of weather runs for WRF",
+      "widgets": [
+        {
+          "name": "server",
+          "type": "text",
+          "label": "Server",
+          "default": ""
+        }
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "dataflowCategories": {
+        "dataTypes": ["Tables", "Rasters"]
+      },
+      "description": "Sends the runs of the WRF Settings node above it to the server that its document names, each run once, and brings back how far every run is and its finished hours. A new run waits on hold on the server until somebody starts it there. domain is the domain of the model to hand on, finest or a number, 1 for the first box, and inner_box cuts it to the area of the innermost box. Returns, each named by key: runs, a table with a row for each run, which has the run it comes from, its state, its hours, what there is to say of it, and its settings; and fields, a list with a dict for each run, as Ensemble Map and Ensemble Over Time read them: about, the run's row, variables, a table with the unit and the lowest value of each, and for a run with a finished hour a raster for each variable, a band for each hour, tagged run and time. Running the node again restarts no run, and brings what was finished since.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:cloud-showers-heavy",
+      "id": "wrf-runs",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["JSON"]
+        }
+      ],
+      "label": "WRF Runs",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["JSON"]
+        }
+      ],
+      "paletteOrder": 1,
+      "source": "sources/wrf-runs.py",
+      "starterIsContent": true,
+      "summary": "Sends weather runs to a server and brings back their hours",
+      "widgets": [
+        {
+          "name": "domain",
+          "type": "choice",
+          "label": "Domain",
+          "default": "finest",
+          "options": {
+            "choices": ["finest", "1", "2", "3"]
+          }
+        },
+        {
+          "name": "inner_box",
+          "type": "checkbox",
+          "label": "Only the area of the innermost box",
+          "default": false
+        }
+      ]
     }
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

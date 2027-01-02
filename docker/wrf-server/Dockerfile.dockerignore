@@ -1,0 +1,5 @@
+# What the images are built from: this folder, and the package whose code they run.
+*
+!docker/wrf-server/**
+!packages/curio.weather-simulations@1/**
+**/__pycache__

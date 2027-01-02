@@ -27,7 +27,7 @@ from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
     visitor_field,
 )
-from utk_curio.backend.app.execution import named_paths, run_tiles
+from utk_curio.backend.app.execution import named_paths, run_servers, run_tiles
 from utk_curio.backend.app.execution.run_stop import RunStop
 from utk_curio.backend.app.execution.run_tiles import Brought, Looked
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
@@ -35,6 +35,7 @@ from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
+from utk_curio.common import server_runs
 from utk_curio.sandbox import run_place
 from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, OF_A_POOL
 
@@ -105,6 +106,13 @@ class NodeRun:
     # brought them ahead of its turn (:func:`with_its_tiles`, runs/viewer.py).
     # None for any other run, which brings its own.
     map_tiles: Brought | None = field(default=None, repr=False, compare=False)
+    # The same of the runs its code loads from a server (:func:`with_its_runs`).
+    its_runs: run_servers.Brought | None = field(default=None, repr=False, compare=False)
+    # Whether a server may take the runs it does not have yet for this run
+    # (:func:`sends_runs`): only for one a person starts, a node's own or a run on
+    # the server. Set by the place that makes the run, never read from a
+    # request's body, and off for whatever an agent or a dashboard's viewer runs.
+    may_send: bool = field(default=False, repr=False, compare=False)
     # The step a browser ran, an Autark node's on its GPU, when this run stores
     # what it made (``resultOf``). The run reads no input of its own: whose the
     # result is comes from that step's input, and what made it from that step
@@ -1138,7 +1146,7 @@ def as_compiled_here(run: NodeRun) -> NodeRun:
 
 def _step_key_of(
     user, run: NodeRun, *, language: str, owners=None, datasets: dict | None = None, made: dict | None = None,
-    kept_on: str | None = None, stores=(),
+    kept_on: str | None = None, stores=(), found: dict | None = None,
 ) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
     step builds it (``runs/viewer.py``, ``kept.call_key``): the call it makes
@@ -1156,7 +1164,8 @@ def _step_key_of(
     that stores what a browser made (``NodeRun.result_of``) is keyed by that
     alone, its own code, whatever the packages and datasets there are, so it
     is stored once in a copy of the dataflow too, and told by the step that
-    made it (:func:`what_made`)."""
+    made it (:func:`what_made`). *found* holds what servers told the lookups of
+    one run (``run_servers.seen``)."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
@@ -1165,7 +1174,10 @@ def _step_key_of(
     call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
     step, made_by = what_made(run, language=language)
     if datasets is None:
-        datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user)
+        datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user, runs=run_servers.seen(
+            made_by.code, made_by.input, made_by.slots, {} if found is None else found,
+            sends=run.may_send, within=run_servers.ASK_S,
+        ))
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
     reads = {"packages": packages, "datasets": datasets} if step is run else {"packages": "", "datasets": {}}
@@ -1376,18 +1388,42 @@ def plain_value(envelope):
     return data
 
 
-def read_artifact_value(
-    name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None, owners=(),
+def read_artifact_value(name: str, **reads):
+    """The value the artifact *name* holds, read with *reads* as
+    :func:`_read_envelope` reads one. Each table inside a dict or a list is its
+    columns alone, with no rows. Raises :class:`InputReadError`, also when it
+    holds more than :data:`INPUT_VALUE_MAX_BYTES`."""
+    return plain_value(_read_envelope(name, {"withoutRows": 1}, INPUT_VALUE_MAX_BYTES, **reads))
+
+
+#: The most bytes of a setup that a run reads of its input.
+SETUP_MAX_BYTES = 256 * 1024
+
+
+def read_setup(name: str, **reads) -> dict:
+    """What the artifact *name* holds of a setup to ask a server about
+    (``server_runs.SETUP``), and nothing else of it, read with *reads* as
+    :func:`_read_envelope` reads one. Raises ``run_servers.NoAnswer``, whose
+    words the node says, when it cannot be read."""
+    try:
+        body = _read_envelope(name, {"only": ",".join(server_runs.SETUP), "maxRows": 1}, SETUP_MAX_BYTES, **reads)
+    except InputReadError as problem:
+        raise run_servers.NoAnswer(f"Curio could not read the setup of the node above: {problem}.") from None
+    return body["data"] if isinstance(body, dict) and isinstance(body.get("data"), dict) else {}
+
+
+def _read_envelope(
+    name: str, asks: dict, most: int, *, session_id: str | None, saved_path: str | None = None,
+    account: str | None, owners=(),
 ):
-    """The value the artifact *name* holds, read by the sandbox under
-    *session_id*, else from the saved output's file *saved_path*, as a run
-    reads an input (``parsers.load_artifact``), for the account *account*
-    and the accounts whose files it reads for it, *owners*, as the run that
-    reads that input is made (``sandbox_client.sandbox_request``). Each
-    table inside a dict or a list is its columns alone, with no rows. Raises
-    :class:`InputReadError` when the sandbox refuses it, or it holds more
-    than :data:`INPUT_VALUE_MAX_BYTES`."""
-    params = {"fileName": name, "sessionId": session_id, "withoutRows": 1}
+    """The envelope of the artifact *name*, read by the sandbox as *asks* says,
+    under *session_id*, else from the saved output's file *saved_path*, as a run
+    reads an input (``parsers.load_artifact``), for the account *account* and the
+    accounts whose files it reads for it, *owners*, as the run that reads that
+    input is made (``sandbox_client.sandbox_request``). Raises
+    :class:`InputReadError` when the sandbox refuses it, or it holds more than
+    *most* bytes."""
+    params = {"fileName": name, "sessionId": session_id, **asks}
     if saved_path:
         params["savedPath"] = str(saved_path)
     response = sandbox_request(
@@ -1398,19 +1434,19 @@ def read_artifact_value(
         chunks, total = [], 0
         for chunk in response.iter_content(chunk_size=32_768):
             total += len(chunk or b"")
-            if total > INPUT_VALUE_MAX_BYTES:
-                raise InputReadError(f"it holds more than {INPUT_VALUE_MAX_BYTES:,} bytes")
+            if total > most:
+                raise InputReadError(f"it holds more than {most:,} bytes")
             chunks.append(chunk or b"")
     finally:
         response.close()
     try:
         body = json.loads(b"".join(chunks).decode("utf-8", "replace"))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise InputReadError("the sandbox's answer is no JSON") from exc
     if not response.ok:
         message = body.get("message") if isinstance(body, dict) else None
         raise InputReadError(str(message or f"the sandbox answered {response.status_code}"))
-    return plain_value(body)
+    return body
 
 
 def _input_on(run: NodeRun, slot: int) -> dict | None:
@@ -1558,6 +1594,78 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
         return replace(run, map_tiles=look_at_tiles(user, session_token, run).bring(lambda: _stopped(run)))
 
 
+#: What is said of each run that a server does not have, to who does not send it:
+#: on a canvas that is not saved, to a guest or a dashboard's visitor, and to
+#: somebody with an account who only watches the dataflow.
+SAVE_FIRST = "Save the dataflow first. Curio sends the runs of a saved dataflow."
+SIGN_IN = "To send runs, sign in with an account of your own."
+WATCHES = "Only the owner and the editors of this dataflow send its runs."
+
+
+def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
+    """Whether a server is to take the runs it does not have yet for *run*, and,
+    where it is not, what tells the person who started *run* why: None for a run
+    that nobody started by hand.
+
+    It takes them from the owner of a saved dataflow and the editors she invited,
+    in a run that may (``NodeRun.may_send``). Not from a guest on a Curio with
+    accounts, asked first since each is the owner of their own copy
+    (``access.agents_role``) and every visitor is that guest, nor from Curio's
+    own account, which runs the dataflows it ships."""
+    from utk_curio.backend.app.users.capabilities import is_curio, is_hosted_guest
+
+    if not run.may_send or server_runs.FUNCTION not in run.code or user is None or is_curio(user):
+        return False, None
+    if is_hosted_guest(user):
+        return False, SIGN_IN
+    if not run.node_id or not run.dataflow_id or _dataflow_row(user, run.dataflow_id) is None:
+        return False, SAVE_FIRST
+    if _reader_on(user, run.dataflow_id, keeps=True) is None:
+        return False, WATCHES
+    return True, None
+
+
+def bring_its_runs(
+    user, session_token: str | None, run: NodeRun, access: _InputAccess | None = None, *, unsent: str | None = None,
+) -> run_servers.Brought:
+    """What servers have of the runs *run*'s code, a Python node's, loads, with
+    their files here (``run_servers.bring``). The setup on a circle is read as
+    *run* reads its input (*access*, looked up here for a run that is not under
+    way). *unsent* is said of each run a server does not have and was not sent
+    (:func:`sends_runs`). Code that loads none asks nobody."""
+    from utk_curio.backend.app.packages.service import package_of_node
+
+    if server_runs.FUNCTION not in run.code:
+        return run_servers.Brought()
+    input_ref = parse_input_ref(run.input)
+
+    def read(circle: int) -> tuple[str | None, dict]:
+        name = run_tiles.stored_on(circle, input_ref["path"], input_ref["dataType"], run.input_slots)
+        reads = access or _input_access(user, session_token, run, input_ref)
+        if name is None or _reads_a_foreign_wrapper(session_token, reads):
+            return None, {}  # the run is refused for a foreign wrapper before anything else
+        return name, read_setup(name, **_read_as(user, session_token, run, reads, name))
+
+    return run_servers.bring(
+        run.code, read, unsent=unsent, stopped=lambda: _stopped(run),
+        asker=run_servers.asked_by(user, run.dataflow_id, run.node_id) if run.may_send else None,
+        **package_of_node(
+            exec_user_key(user), run.node_type, run.dataflow_id, owners=owners_packages_for(user, run.dataflow_id),
+        ),
+    )
+
+
+def with_its_runs(user, session_token: str | None, run: NodeRun, *, unsent: str | None = None) -> NodeRun:
+    """*run*, a Python node's, with what came of the runs its code loads from a
+    server (``NodeRun.its_runs``), brought here as :func:`with_its_tiles` brings
+    its map tiles. Such a run sends none, and *unsent* is said of those the
+    server does not have (:func:`bring_its_runs`)."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    with left_out_files.downloading():
+        return replace(run, its_runs=bring_its_runs(user, session_token, run, unsent=unsent))
+
+
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str, made_in: str | None = None):
     """``(installed dataset, diagnostic)`` of *output*, *run*'s, made in the
     session *made_in*: installed in
@@ -1627,7 +1735,7 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
     return answer
 
 
-def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=None) -> dict | None:
+def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=None, found=None) -> dict | None:
     """The reply of a request that may reuse (``NodeRun.reuse_kept``), or of one
     that stores what a browser made (``NodeRun.result_of``), a kept
     run (:func:`_kept_run`), whose key (:func:`_step_key_of`) holds an output
@@ -1641,7 +1749,7 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
     kept_run = access.kept_run
     try:
         key, made_from = _step_key_of(
-            user, run, language=language, owners=owners, made=kept_run.made, kept_on=kept_run.kept_on,
+            user, run, language=language, owners=owners, made=kept_run.made, kept_on=kept_run.kept_on, found=found,
         )
         if run.stored_as:
             entry = kept.dataflow_entry(kept_run.kept_on, run.stored_as, kept_run.made_by)
@@ -1658,7 +1766,7 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
         return None
 
 
-def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = None) -> dict | None:
+def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = None, found=None) -> dict | None:
     """:func:`_reused` for someone who only has the dataflow's link
     (:func:`_only_by_its_link`), whose own runs keep nothing, and for a hosted
     guest on a dataflow every guest opens, where their own copy holds nothing
@@ -1691,7 +1799,7 @@ def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = Non
         if made is None:
             read = {name: its(name) for name in input_names(parse_input_ref(step.input))}
             made = {name: entry.made_from for name, entry in read.items() if entry is not None}
-        key, made_from = _step_key_of(project.owner, as_compiled_here(run), language=language, made=made)
+        key, made_from = _step_key_of(project.owner, as_compiled_here(run), language=language, made=made, found=found)
         if run.stored_as:
             held = its(run.stored_as)
             key = held.step_key if held is not None else None
@@ -1826,6 +1934,14 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if _stopped(run):
         # Its turn came after the Stop: it reads and downloads nothing.
         return _stopped_answer(run, input_ref)
+    # Told once, of who asked, before the run may become another account's or
+    # leave its dataflow below: from here on what the run may send is what it
+    # sends. *found* is what servers tell its lookups, never what it sends.
+    sends, unsent = sends_runs(user, run)
+    if sends != run.may_send:
+        run = replace(run, may_send=sends)
+        step = run.result_of or run
+    found: dict = {}
     from utk_curio.backend.app.execution import link_package_nodes
 
     answered = link_package_nodes.answer(user, run, language=language)
@@ -1851,7 +1967,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             access = replace(access, visitor=_Visitor(copy=run.dataflow_id, reason=CURIOS_OUTPUT_REASON))
     if by_link and asks:
         # Before a hosted guest's copy is made, which only a run that computes needs.
-        reused = _shown_by_link(user, run, language=language)
+        reused = _shown_by_link(user, run, language=language, found=found)
         if reused is not None:
             return reused, 200
     if access is None or by_link:
@@ -1877,9 +1993,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # their own copy holds, else with what the dataflow it copies does, asked
     # above for a guest whose copy was made just now.
     if asks and kept_run is not None:
-        reused = _reused(user, run, access, language=language, owners=owners)
+        reused = _reused(user, run, access, language=language, owners=owners, found=found)
         if reused is None and not by_link and kept.copied_dataflow(access.kept_on) is not None:
-            reused = _shown_by_link(user, run, language=language, made=kept_run.made)
+            reused = _shown_by_link(user, run, language=language, made=kept_run.made, found=found)
         if reused is not None:
             return reused, 200
     by_link = by_link and visitor is None
@@ -1931,6 +2047,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     dataset_paths = None
     # What is at the folders and files outside Curio the code names, by path.
     seen = None
+    # What servers have of the runs the code loads.
+    its_runs = run_servers.Brought()
     collections = None
     exec_secrets = None
     user_key = None
@@ -1969,17 +2087,24 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
                     exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id)
                 if looked is not None and not unavailable:
                     map_tiles = looked.bring(lambda: _stopped(run))
+                if run.its_runs is not None:
+                    its_runs = run.its_runs
+                elif map_tiles.refused is None and not unavailable and not _stopped(run):
+                    its_runs = bring_its_runs(user, session_token, run, access, unsent=unsent)
             no_tiles = map_tiles.refused is not None
             seen = {} if no_tiles or unavailable else named_paths.look(named_paths.in_code(run.code))
         words = [*unavailable.values(), *named_paths.problems(seen)]
         if no_tiles:
             words.append(str(map_tiles.refused))
+        if its_runs.refused is not None:
+            words.append(its_runs.refused)
         if words and _stopped(run):
             return _stopped_answer(run, input_ref, kept_run=kept_run)
         if words:
             return _unavailable_reply(
                 user, run, input_ref, words, started=t0, journal_on=journal_on,
-                summary=FILE_NOT_DOWNLOADED if unavailable else TILES_NOT_BROUGHT if no_tiles else PATH_NOT_READ,
+                summary=FILE_NOT_DOWNLOADED if unavailable else TILES_NOT_BROUGHT if no_tiles
+                else RUNS_NOT_BROUGHT if its_runs.refused is not None else PATH_NOT_READ,
                 reads=_what_it_read(user, run, access.names, owners=owners, journal_on=journal_on,
                                     dataset_ids=list(dataset_paths or {})),
             ), 200
@@ -2016,6 +2141,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             **({"model_weights": exec_model_weights} if exec_model_weights else {}),
             # And only when it asks for the tiles of a photo of map tiles.
             **({"tiles": map_tiles.tiles} if map_tiles.tiles else {}),
+            # And only when it loads the runs of a server.
+            **({"server_runs": its_runs.handed} if its_runs.handed else {}),
             # And only when the node's package ships modules beside its templates.
             **({"package_modules": package_modules} if package_modules else {}),
             # And only when a function among them takes the node's document.
@@ -2046,6 +2173,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         try:
             datasets = kept.datasets_read(
                 what_made(run, language=language)[1].code, kept_run.kept_on, user, paths=dataset_paths, seen=seen,
+                runs=its_runs.stamps,
             )
         except Exception as e:  # noqa: BLE001 - the run goes on, and its output is not kept
             print(f"[node_exec] what node {run.node_id} reads could not be told: {e.__class__.__name__}", flush=True)
@@ -2213,6 +2341,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 #: (:func:`_unavailable_reply`).
 FILE_NOT_DOWNLOADED = "A file Curio downloads on first use could not be downloaded"
 TILES_NOT_BROUGHT = "A node did not get the map tiles its code asks for"
+RUNS_NOT_BROUGHT = "A node did not get the runs its code asks a server for"
 PATH_NOT_READ = "A node names a folder or a file that Curio could not read"
 
 
@@ -2222,9 +2351,10 @@ def _unavailable_reply(
 ) -> dict:
     """The reply of a Python run whose code reads what could not be
     downloaded for it: a file Curio downloads on first use, which the pip
-    package leaves out, the weights a model package's ``fetch`` names, or
-    map tiles (:func:`look_at_tiles`). Or one whose code names a folder or a
-    file outside Curio that cannot be read (``named_paths.problems``). A failed
+    package leaves out, the weights a model package's ``fetch`` names,
+    map tiles (:func:`look_at_tiles`) or a server's runs
+    (:func:`bring_its_runs`). Or one whose code names a folder or a file outside
+    Curio that cannot be read (``named_paths.problems``). A failed
     run whose error is *words*, the download's own or the look's, recorded as a
     failed run is, in the runtime journal of
     *journal_on* (:func:`_journal_on`), with what it read (*reads*), and in the

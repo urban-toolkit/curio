@@ -2,7 +2,7 @@ from flask import request, abort, jsonify, Response
 from functools import wraps
 import re
 import sys
-from utk_curio.common import open_files
+from utk_curio.common import open_files, server_runs
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.app import app
 from utk_curio.sandbox.app.auth import require_sandbox_token
@@ -56,6 +56,7 @@ from utk_curio.sandbox.util.parsers import (
     describe_session_artifacts,
     forget_session_artifacts,
     load_artifact,
+    only,
     open_tabular_arrow_from_duckdb,
     parseOutput,
     saved_output_kind,
@@ -319,7 +320,9 @@ def get_artifact():
     no further, and its own envelope says so (``preview``, ``previewRows`` and
     ``totalRows``). What is no table goes whole. With ``withoutRows``, each
     table inside a dict or a list is its columns alone
-    (:func:`~utk_curio.sandbox.util.parsers.without_rows`).
+    (:func:`~utk_curio.sandbox.util.parsers.without_rows`). With ``only``, names
+    with a comma between, a dict is what it holds under them
+    (:func:`~utk_curio.sandbox.util.parsers.only`).
     """
     import traceback as _tb
 
@@ -404,6 +407,8 @@ def _envelope_here(art_id, session_id, max_rows):
         # output the producing session no longer owns.
         saved_paths = _saved_paths_of_read(art_id)
         raw = load_artifact(art_id, session_id=session_id, saved_paths=saved_paths, rows=max_rows)
+        if request.args.get('only'):
+            raw = only(raw, _only())
         if request.args.get('withoutRows'):
             raw = without_rows(raw)
         stored_levels = None
@@ -412,6 +417,11 @@ def _envelope_here(art_id, session_id, max_rows):
             # names them. A table's first rows come with theirs.
             stored_levels = stored_table_levels(art_id, session_id=session_id, saved_paths=saved_paths)
         return parseOutput(raw, stored_levels)
+
+
+def _only():
+    """The keys ``/get``'s ``only`` names."""
+    return [key for key in request.args.get('only', '').split(',') if key]
 
 
 def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
@@ -432,7 +442,8 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
             [reads.artifact(
                 art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
             )],
-            {"filename": art_id, "withoutRows": bool(request.args.get('withoutRows'))}, isolation=isolation, **_read_for(),
+            {"filename": art_id, "withoutRows": bool(request.args.get('withoutRows')), "only": _only()},
+            isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({
@@ -1711,6 +1722,13 @@ def exec():
         tiles = tile_refs(tiles)
     except ValueError as wrong:
         abort(400, str(wrong))
+    # {digest: {"answer", "document", "files"}}: what servers have of the runs of
+    # the setups the code's curio_load_runs calls name. Checked as an answer is,
+    # and refused whole, since files are linked by it.
+    try:
+        runs = server_runs.handed(request.json.get('server_runs') or {})
+    except server_runs.Unreadable:
+        abort(400, "server_runs is not what a run's request holds")
     # {modelId: folder} for the code's curio_load_model("<id>") calls, resolved by
     # the backend from the account's Model Catalog, like dataset_paths.
     models = request.json.get('models') or {}
@@ -1781,6 +1799,7 @@ def exec():
                 **({"model_weights": model_weights} if model_weights else {}),
                 **({"visitor": True} if visitor else {}),
                 **({"tiles": tiles} if tiles else {}),
+                **({"server_runs": runs} if runs else {}),
                 **({"document_rules": document_rules} if document_rules is not None else {}),
             )
         return execute_code(
@@ -1793,6 +1812,7 @@ def exec():
             **({"accounts": accounts_read} if accounts_read else {}),
             **({"model_weights": model_weights} if model_weights else {}),
             **({"tiles": tiles} if tiles else {}),
+            **({"server_runs": runs} if runs else {}),
             **({"document_rules": document_rules} if document_rules is not None else {}),
         )
 

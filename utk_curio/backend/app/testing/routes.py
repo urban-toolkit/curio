@@ -32,9 +32,10 @@ left running before it deletes their user.
 In a start of several backend processes (``--backend-processes``) a testing
 route reaches the home process, since it names no dataflow. A route whose
 change lives in a process's memory makes it in every process of the start
-(``every_process.py``): the record clock, Curio's own LLM endpoints, the run
-hold, pip's behaviour, the wheelhouse's pip settings, a broken library's
-import path and the monitor's histories written now (``monitor-flush``).
+(``every_process.py``): the record clock, Curio's own LLM endpoints, the servers
+it may ask for runs, the run hold, pip's behaviour, the wheelhouse's pip
+settings, a broken library's import path and the monitor's histories written now
+(``monitor-flush``).
 ``discovery-requests`` reads in every process what it asked of the recorded
 Discovery corpus, and ``reset-db`` closes every process's door before it
 deletes, and opens every one after. Users, projects, the shared catalog, the
@@ -322,7 +323,8 @@ def dataset_paths():
     Response: ``{"paths": {"<id>": "<absolute path>"}, "formats": {...},
     "collections": {...}, "mediaDir": ..., "models": {...},
     "modelWeights": {...}, "packageModules": ..., "tiles": {...},
-    "tilesRefused": ...}``: ``paths`` with each folder and file outside Curio
+    "tilesRefused": ..., "serverRuns": {...}, "serverRunsRefused": ...}``:
+    ``paths`` with each folder and file outside Curio
     the code names, by its own path (``named_paths.in_code``), ``formats`` as
     ``/processPythonCode`` sends them for ``curio_load_data``, ``collections``
     and ``mediaDir`` as ``resolve_exec_collections`` gives them for
@@ -335,8 +337,9 @@ def dataset_paths():
     ``node_exec.resolve_document_rules`` does for a node whose document runs,
     and ``tiles`` as ``run_tiles.look`` finds and
     brings them for ``curio_load_tiles`` calls, or ``tilesRefused``, what the
-    node would say instead. Ids that do not resolve are simply absent,
-    matching production's fail-open behaviour.
+    node would say instead, and so ``serverRuns`` and ``serverRunsRefused`` of
+    its ``curio_load_runs`` calls, whose servers are sent no run. Ids that do not
+    resolve are simply absent, matching production's fail-open behaviour.
     """
     from flask import g
 
@@ -345,9 +348,10 @@ def dataset_paths():
         read_account_for,
         resolve_exec_collections,
     )
-    from utk_curio.backend.app.execution import named_paths, run_starter, run_tiles
+    from utk_curio.backend.app.execution import named_paths, run_servers, run_starter, run_tiles
     from utk_curio.backend.app.execution.node_exec import (
         parse_input_slots,
+        read_setup,
         resolve_dataset_paths,
         resolve_document_rules,
         resolve_fetched_weights_for,
@@ -355,6 +359,7 @@ def dataset_paths():
         resolve_package_modules,
     )
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.packages.service import package_of_node
     from utk_curio.backend.app.projects.services import _user_dir_key
 
     body = request.get_json(silent=True) or {}
@@ -380,19 +385,29 @@ def dataset_paths():
     model_weights = resolve_fetched_weights_for(code, user_key) if models else {}
     package_modules = resolve_package_modules(body.get("nodeType"), user_key, body.get("dataflow_id"))
 
-    def first_row(slot: int):
-        name = run_tiles.stored_on(
+    def named_on(slot: int):
+        return run_tiles.stored_on(
             slot, body.get("filePath"), body.get("dataType"), parse_input_slots(body.get("inputSlots")))
+
+    def first_row(slot: int):
+        name = named_on(slot)
         return run_tiles.read_first_row(name, session_id=None, account=read_account_for(g.user)) if name else None
+
+    def setup_on(slot: int):
+        name = named_on(slot)
+        return name, read_setup(name, session_id=None, account=read_account_for(g.user)) if name else {}
 
     photos = run_tiles.photos_for(g.user, body.get("dataflow_id"), run_starter.of(g.user))
     with left_out_files.downloading():
         brought = run_tiles.look(code, first_row=first_row, photos=photos).bring()
+        runs = run_servers.bring(
+            code, setup_on, **package_of_node(user_key, body.get("nodeType"), body.get("dataflow_id")))
     return jsonify({
         "paths": paths, "formats": formats, "collections": collections, "mediaDir": media_dir,
         "models": models, "modelWeights": model_weights, "packageModules": package_modules,
         "documentRules": resolve_document_rules(body.get("nodeType"), user_key, body.get("dataflow_id")),
         "tiles": brought.tiles, "tilesRefused": str(brought.refused) if brought.refused else None,
+        "serverRuns": runs.handed, "serverRunsRefused": runs.refused,
     }), 200
 
 
@@ -648,12 +663,16 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
 def _opened_after_a_reset(arguments: dict) -> dict:
     """This process's door open again after a reset, and its agent jobs free
     to start again (``agent_jobs.a_reset_ends``). With ``restore``, after a
-    reset that deleted, its record clock and its LLM endpoints are put back
-    first: a clock a failed test left set would date the next test's records,
-    and a stand-in endpoint would offer the next test Curio's models."""
+    reset that deleted, its record clock, its LLM endpoints and its servers for
+    runs are put back first: a clock a failed test left set would date the next
+    test's records, and a stand-in endpoint would offer the next test Curio's
+    models. ``run_server`` false leaves the servers for runs."""
     if arguments.get("restore"):
         record_clock.set_now(None)
         _restore_llm_deployment()
+        if arguments.get("run_server", True):
+            _run_servers_here({})
+            _stop_run_server()
     agent_jobs.a_reset_ends()
     _in_flight().open()
     return {}
@@ -670,11 +689,12 @@ def _merged_waits(answers: dict) -> dict:
     return merged
 
 
-def _open_after_a_reset(restore: bool) -> str | None:
+def _open_after_a_reset(restore: bool, *, run_server: bool = True) -> str | None:
     """Every process's door open again (``reset.open``): None, or why some
     process's may not be."""
+    arguments = {"restore": restore, **({} if run_server else {"run_server": False})}
     try:
-        every_process.everywhere("reset.open", {"restore": restore})
+        every_process.everywhere("reset.open", arguments)
     except every_process.NotEveryProcess as exc:
         log.error("reset-db could not open every backend process after it: %s", exc)
         return str(exc)
@@ -699,6 +719,9 @@ def reset_db():
         ``.curio/test/``, which the truncate would otherwise orphan onto the
         ids it is about to free. Pass ``false`` only to inspect what a previous
         test left behind; a test that skips it is asking to inherit it.
+      * ``run_server``: default ``true``. Also stop the server of runs a test
+        started (:func:`run_server`). With ``false`` it goes on, as a real one
+        does while Curio is emptied, until the next reset.
 
     Curio's own account stays, with the dataflows it ships and their files,
     which a start of the rig made and every account's gallery lists: making
@@ -815,7 +838,7 @@ def reset_db():
             restore = True
             answer = {"truncated": truncated, "stores_cleared": stores_cleared, **waited}
     finally:
-        unopened = _open_after_a_reset(restore)
+        unopened = _open_after_a_reset(restore, run_server=body.get("run_server", True) is not False)
     if unopened:
         return jsonify({**answer, "error": f"Not every backend process opened after the reset: {unopened}"}), 502
     return jsonify(answer), status
@@ -1033,6 +1056,86 @@ def llm_deployment():
     except every_process.NotEveryProcess as exc:
         return _not_every_process(exc)
     return jsonify(answers[backend_processes.this_process()]), 200
+
+
+#: The servers the launch gave this process to ask for runs, while a test's own
+#: stands in for them, and that server, in the process that started it.
+_run_servers_saved: dict | None = None
+_run_server = None
+
+
+@every_process.step("run-servers")
+def _run_servers_here(arguments: dict) -> dict:
+    """The servers this process may ask for runs: those of a servers' file's
+    text (``file``), read as the launch reads the file, or the launch's own."""
+    global _run_servers_saved
+    from utk_curio.backend import config as settings
+    from utk_curio.common import run_servers
+
+    if "file" in arguments:
+        found = run_servers.parse_servers(arguments["file"], "the test's servers file")
+        if _run_servers_saved is None:
+            _run_servers_saved = settings.RUN_SERVERS
+        settings.RUN_SERVERS = found
+    elif _run_servers_saved is not None:
+        settings.RUN_SERVERS, _run_servers_saved = _run_servers_saved, None
+    return {"servers": list(settings.RUN_SERVERS)}
+
+
+def _stop_run_server() -> None:
+    """Stop the server of runs a test started in this process, if one did."""
+    global _run_server
+    server, _run_server = _run_server, None
+    if server is not None:
+        server.close()
+
+
+@testing_bp.route("/run-server", methods=["POST", "DELETE"])
+def run_server():
+    """A server of runs for a test, which computes nothing
+    (``tests/_support/run_server.py``): the first POST starts it here, on
+    127.0.0.1, and from then on every backend process may ask it, as
+    ``--run-servers-file`` has it. ``DELETE`` stops it and gives back the
+    launch's servers, as ``reset-db`` does.
+
+    Body (POST), all optional and done in this order: ``start``, true to start
+    every run that waits on hold, as the server's owner does; ``hours``, how many
+    hours the started runs have by now; ``runs``, how single runs stand, by the
+    name each came under: any of ``state``, ``hours``, ``done``, ``left_s``,
+    ``says`` and ``files``, each file in base64 by its name; ``silent``, whether
+    it gives no answer.
+    Response: ``{"address", "asked", "runs"}``: what a person types for it, each
+    request about runs it got, and the name and the state of each run it has.
+    """
+    global _run_server
+    import base64
+
+    from utk_curio.backend.tests._support import run_server as of_the_tests
+
+    body = request.get_json(silent=True) or {}
+    if "hours" in body and (type(body["hours"]) is not int or body["hours"] < 0):
+        return jsonify({"error": "hours must be a whole number"}), 400
+    try:
+        if request.method == "DELETE":
+            every_process.everywhere("run-servers", {})
+            _stop_run_server()
+            return jsonify({"address": None, "asked": [], "runs": []}), 200
+        if _run_server is None:
+            _run_server = of_the_tests.RunServer().listen()
+            every_process.everywhere("run-servers", {"file": _run_server.section})
+    except every_process.NotEveryProcess as exc:
+        return _not_every_process(exc)
+    if body.get("start"):
+        _run_server.start()
+    if "hours" in body:
+        _run_server.compute(body["hours"])
+    for name, now in (body.get("runs") or {}).items():
+        if "files" in now:
+            now = {**now, "files": {file: base64.b64decode(data) for file, data in now["files"].items()}}
+        _run_server.stands(name, **now)
+    if "silent" in body:
+        _run_server.instead = of_the_tests.silent if body["silent"] else None
+    return jsonify({"address": _run_server.name, "asked": _run_server.asked, "runs": _run_server.every_run()}), 200
 
 
 @every_process.step("monitor-flush")

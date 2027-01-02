@@ -4,8 +4,9 @@ reader that reads a flag by a rule of its own is found as it is written
 (``test_scripts/test_launcher_env.py``). The search reads every Python file
 of the repository: those at its top, ``curio.py`` and ``setup.py``, and
 those of the folders that hold its Python, Curio's code and its tests, the
-e2e tests among them, the scripts, the packages' node code and the docs'
-examples (:func:`curio_sources`, :data:`PYTHON_FOLDERS`); and the Python
+e2e tests among them, the scripts, the packages' node code, the docs'
+examples and the server for weather runs (:func:`curio_sources`,
+:data:`PYTHON_FOLDERS`); and the Python
 the repository's shell scripts, workflows and actions run inline, a
 heredoc's, a ``-c``'s or a step's whose shell is Python
 (:func:`inline_sources`). A test on a checkout fails on a Python file the
@@ -122,9 +123,10 @@ class Found:
 
 #: The folders of the repository that hold its Python, beside the files at
 #: its top: Curio's code and its tests, the e2e tests among them, the
-#: developer and CI scripts, the packages' node code, and the docs' examples
-#: (a model package to import). The image ships the Python of each.
-PYTHON_FOLDERS = ("utk_curio", "scripts", "packages", "docs")
+#: developer and CI scripts, the packages' node code, the docs' examples (a
+#: model package to import) and the server for weather runs. The image ships
+#: the Python of each but the last.
+PYTHON_FOLDERS = ("utk_curio", "scripts", "packages", "docs", "docker")
 
 
 def curio_sources(checkout: Path) -> Iterator[tuple[str, str]]:

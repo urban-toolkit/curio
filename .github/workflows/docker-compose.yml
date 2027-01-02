@@ -154,7 +154,7 @@ on:
       # `auto` defers to the repository variables CURIO_CI_POOL and
       # CURIO_CI_GPU_POOL, and picks when those are unset.
       pool:
-        description: 'CPU jobs: auto (GitHub-hosted first, then arcade, then utk-desktop-03, -02 and -01 in that order), hosted, arcade, or desktop (any utk-desktop runner)'
+        description: 'CPU jobs: auto (GitHub-hosted first, then arcade, then utk-desktop-03 and -01 in that order), hosted, arcade, or desktop (utk-desktop-01 or -03)'
         type: choice
         options: [auto, hosted, arcade, desktop]
         default: auto
@@ -211,17 +211,17 @@ concurrency:
 #   * CPU jobs: GitHub-hosted ubuntu-latest while the organization's hosted
 #     runners have room, the self-hosted arcade runners ([self-hosted, arcade,
 #     cpu], 40 of them) for the rest, and the utk-desktop runners when arcade
-#     is full too: utk-desktop-03, then -02, then -01, each asked for by name
+#     is full too: utk-desktop-03, then -01, each asked for by name
 #     ([self-hosted, utk-desktop-03]), since GitHub sends a job to any idle
-#     runner that has its labels.
+#     runner that has its labels. Never utk-desktop-02: its 12 GB hold the
+#     weather model that dev and flow send runs to (docker/wrf-server/).
 #   * arcade-cpu-40 also carries skill-evals, the label of the skills' live
 #     evaluations (skill-evals.yml): one running there holds that CPU runner
 #     as any job does.
 #   * test-gpu: an arcade GPU runner (arcade-gpu-01..04, [self-hosted, arcade,
 #     gpu]) while one is free, then utk-gpu ([self-hosted, utk, gpu]), and
 #     utk-desktop-03, then -01, by name, when utk-gpu is busy too, with as
-#     many workers as the desktop holds. Never utk-desktop-02: its 12 GB hold
-#     one worker, 47 minutes.
+#     many workers as the desktop holds.
 #   * A self-hosted runner's labels are its machine (arcade, utk,
 #     utk-desktop-01 to -03; every desktop also carries utk-desktop) and its
 #     kind (cpu or gpu).
@@ -722,7 +722,7 @@ jobs:
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 90 }}
     # One queue per ref and GPU pool, named by the pool's machine label
     # (arcade, utk, utk-desktop-03 or utk-desktop-01, or utk-desktop for a
-    # dispatch to any desktop), so a run on one pool never waits for, or
+    # dispatch to either), so a run on one pool never waits for, or
     # evicts, a run on another.
     concurrency:
       group: gpu-ci-${{ github.ref }}-${{ fromJSON(needs.pick-runners.outputs.runners || '{"test-gpu":["","none"]}')['test-gpu'][1] }}${{ inputs.remint && '-remint' || '' }}
@@ -1962,6 +1962,9 @@ jobs:
       CURIO_LIVE_SANDBOX_TOKEN: ci-sandbox-token-not-a-secret
       CURIO_LIVE_LAUNCH_DIR: /app
       CURIO_LIVE_EXEC_USER: curio-exec
+      # The file of the servers this Curio asks for runs, which the overlay hands
+      # over as the LLM endpoints' (live/test_exec_user_llm_endpoint.py).
+      CURIO_LIVE_CLOSED: /run/secrets/curio_run_servers
     steps:
       - *reclaim
 
@@ -1984,7 +1987,7 @@ jobs:
           # file itself, and could not once it is hardened. The seed runs after
           # the pull, so the stack's own image, never pulled, makes it root's.
           seed: |
-            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery .curio/source-tiles instance datasets
+            mkdir -p .curio/data .curio/users/some-other-user .curio/discovery .curio/source-tiles .curio/server-runs instance datasets
             echo "another user's private dataset" > .curio/users/some-other-user/canary.txt
             echo "SECRET_KEY=ci-planted-not-a-secret" > ci-planted.env
             docker run --rm --pull=never -v "$PWD:/w" curio-ci-exec-user-curio sh -c 'chown 0:0 /w/ci-planted.env && chmod 0644 /w/ci-planted.env'
@@ -1993,6 +1996,9 @@ jobs:
             # deploy.yml writes it, which the overlay hands over as a secret.
             install -m 600 /dev/null ci-planted-llm-endpoint
             echo "api_key=ci-planted-not-a-secret" > ci-planted-llm-endpoint
+            # And that of the servers it asks for runs, the same way.
+            install -m 600 /dev/null ci-planted-run-servers
+            echo "key=ci-planted-not-a-secret" > ci-planted-run-servers
             # What a pip install keeps after downloading the files its package
             # leaves out (left_out_files.py): one release's folder under
             # .curio/fetched, which the boot's hardening closes as it closes

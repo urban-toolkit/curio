@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 
 from utk_curio.cli.logs import log_always, log_warning
-from utk_curio.common import env_flags, llm_endpoint
+from utk_curio.common import env_flags, llm_endpoint, run_servers
 
 
 #: The unprivileged account isolated node code runs as. The Docker image
@@ -109,7 +109,7 @@ def _refuse_unisolated_deploy(exec_user, blockers):
         "and run it as the single-user tool it then is."
     )
 
-def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_port, no_project=False, deploy=False, with_examples=False, reseed=False, allow_publish=True, testing=False, catalog_root=None, exec_memory_mb=None, exec_timeout=None, exec_parallelism=None, agent_search_url=None, backend_url=None, discovery_root=None, save_node_outputs=None, solve_max_attempts=None, solve_node_budget=None, solve_session_deadline=None, solve_batch_deadline=None, validation_exec_timeout=None, validation_node_limit=None, discovery_max_download_mb=None, media_cache_max_gb=None, media_cache_max_file_gb=None, map_tiles_max_gb=None, db_pool_size=None, db_pool_overflow=None, db_pool_timeout=None, proxy_hops=None, package_workers=None, js_parallelism=None, read_parallelism=None, js_registry_url=None, js_block_unpinned=None, shared_guest_name=None, shared_guest_username=None, guest_packages=None, collab_origins=None, collab_namespace=None, log_to_stdout=None, packages_root=None, llm_endpoint_file=None, model_weights_dir=None, monitor_dir=None, bucket_mounts_dir=None, bucket_mount_socket=None):
+def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_port, no_project=False, deploy=False, with_examples=False, reseed=False, allow_publish=True, testing=False, catalog_root=None, exec_memory_mb=None, exec_timeout=None, exec_parallelism=None, agent_search_url=None, backend_url=None, discovery_root=None, save_node_outputs=None, solve_max_attempts=None, solve_node_budget=None, solve_session_deadline=None, solve_batch_deadline=None, validation_exec_timeout=None, validation_node_limit=None, discovery_max_download_mb=None, media_cache_max_gb=None, media_cache_max_file_gb=None, map_tiles_max_gb=None, db_pool_size=None, db_pool_overflow=None, db_pool_timeout=None, proxy_hops=None, package_workers=None, js_parallelism=None, read_parallelism=None, js_registry_url=None, js_block_unpinned=None, shared_guest_name=None, shared_guest_username=None, guest_packages=None, collab_origins=None, collab_namespace=None, log_to_stdout=None, packages_root=None, llm_endpoint_file=None, model_weights_dir=None, monitor_dir=None, bucket_mounts_dir=None, bucket_mount_socket=None, run_servers_file=None):
     """Sets the environment variables for Backend and Sandbox."""
     os.environ["FLASK_BACKEND_HOST"] = backend_host
     os.environ["FLASK_BACKEND_PORT"] = str(backend_port)
@@ -305,7 +305,20 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # The one way to give it one is the endpoint file.
     _refuse_the_old_llm_variables()
     if llm_endpoint_file:
-        _use_endpoint_file(llm_endpoint_file, deploy=deploy, exec_user=exec_user, accounts_apply=accounts_apply)
+        _use_a_file_of_the_backends(
+            llm_endpoint_file, llm_endpoint.ENDPOINT_FILE_VARIABLE, llm_endpoint.read_endpoint_file,
+            "LLM endpoint file", "the LLM endpoints' URLs and keys",
+            deploy=deploy, exec_user=exec_user, accounts_apply=accounts_apply,
+        )
+
+    # The servers this Curio may ask for runs that take hours
+    # (common/run_servers.py). With no such file, it asks none.
+    if run_servers_file:
+        _use_a_file_of_the_backends(
+            run_servers_file, run_servers.SERVERS_FILE_VARIABLE, run_servers.read_servers_file,
+            "run servers file", "the keys this Curio shows the servers it asks for runs",
+            deploy=deploy, exec_user=exec_user, accounts_apply=accounts_apply,
+        )
 
     # The agents' web-search tool. Unset, it uses DuckDuckGo's keyless Instant
     # Answer API (DEFAULT_SEARCH_URL in agents/application/tools.py).
@@ -537,29 +550,31 @@ def _accounts_apply(isolation, exec_user) -> bool:
     return isolation == isolation_mode.FORK and bool(exec_user) and hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def _use_endpoint_file(path, *, deploy, exec_user, accounts_apply):
-    """``--llm-endpoint-file``: check the file, then hand its path, and only its
-    path, to the backend (``services.py`` keeps it from every other child).
+def _use_a_file_of_the_backends(path, variable, read, name, holds, *, deploy, exec_user, accounts_apply):
+    """``--llm-endpoint-file`` or ``--run-servers-file``: check the file with
+    *read*, then hand its path, and only its path, to the backend in
+    *variable* (``services.py`` keeps it from every other child).
 
     Under ``--deploy`` the execution user must not be able to read it, as
     ``hardening.SENSITIVE_PATHS`` asks of ``instance/``: a node that could open
-    it would read the key. Where *accounts_apply* (:func:`_accounts_apply`),
-    no account's system account may read it either.
+    it would read the keys. Where *accounts_apply* (:func:`_accounts_apply`),
+    no account's system account may read it either. A refusal calls the file
+    *name*, and says that it *holds* keys.
     """
     resolved = Path(path).expanduser().resolve()
     try:
-        llm_endpoint.read_endpoint_file(resolved)
-    except llm_endpoint.EndpointFileError as exc:
+        read(resolved)
+    except (llm_endpoint.EndpointFileError, run_servers.ServersFileError) as exc:
         raise SystemExit(f"Refusing to start: {exc}.") from None
     if deploy and exec_user:
-        _refuse_an_endpoint_file_node_code_can_read(resolved, exec_user, accounts_apply=accounts_apply)
-    os.environ[llm_endpoint.ENDPOINT_FILE_VARIABLE] = str(resolved)
+        _refuse_a_file_node_code_can_read(resolved, name, holds, exec_user, accounts_apply=accounts_apply)
+    os.environ[variable] = str(resolved)
 
 
-def _refuse_an_endpoint_file_node_code_can_read(path, exec_user, *, accounts_apply):
-    """Stop the start when node code could read the endpoint file *path*:
-    as the execution user *exec_user*, or, where *accounts_apply*, as the
-    system account of one of Curio's accounts (``hardening.audit``, with
+def _refuse_a_file_node_code_can_read(path, name, holds, exec_user, *, accounts_apply):
+    """Stop the start when node code could read the file *path*, called *name*
+    there: as the execution user *exec_user*, or, where *accounts_apply*, as
+    the system account of one of Curio's accounts (``hardening.audit``, with
     the execution account's group)."""
     from utk_curio.sandbox.isolation import hardening
 
@@ -570,12 +585,12 @@ def _refuse_an_endpoint_file_node_code_can_read(path, exec_user, *, accounts_app
     except (ImportError, KeyError):
         raise SystemExit(
             f"Refusing to start: the execution user {exec_user!r} has no account, so "
-            f"who can read the LLM endpoint file {path} cannot be checked."
+            f"who can read the {name} {path} cannot be checked."
         ) from None
     group = hardening.accounts_group(account.pw_uid) if accounts_apply else None
     findings = hardening.audit(
         os.sep, uid=account.pw_uid, gid=account.pw_gid,
-        paths=((str(path), "the LLM endpoints' URLs and keys"),), account_group=group,
+        paths=((str(path), holds),), account_group=group,
     )
     if findings:
         owner = "" if group is None else ", an owner outside the range of ids Curio runs its accounts' node code with"

@@ -1,4 +1,5 @@
 {
+  "server": "[!! server !!]",
   "period": "[!! input_0 !!]",
   "domains": { "boxes": "[!! input_1 !!]" },
   "boundaryData": "GFS",

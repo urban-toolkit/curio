@@ -17,9 +17,12 @@ describe("The deploy's LLM endpoint", () => {
 
     test("each job reads the two secrets and the models through a step's env only", () => {
         const lines = text.split("\n").filter((line) => /(secrets|vars)\.CURIO_DEPLOY_/.test(line));
-        expect(lines).toHaveLength(6);
+        // And a third secret, the servers for runs (deployRunServers.test.ts).
+        expect(lines).toHaveLength(8);
         for (const line of lines) {
-            expect(line).toMatch(/^ {10}CURIO_DEPLOY_(API_KEY|BASE_URL|MODELS): \$\{\{ (secrets|vars)\.CURIO_DEPLOY_\1 \}\}$/);
+            expect(line).toMatch(
+                /^ {10}CURIO_DEPLOY_(API_KEY|BASE_URL|MODELS|RUN_SERVERS): \$\{\{ (secrets|vars)\.CURIO_DEPLOY_\1 \}\}$/,
+            );
         }
         expect(sends).toHaveLength(2);
         for (const send of sends) {
@@ -48,7 +51,11 @@ describe("The deploy's LLM endpoint", () => {
         expect(text.match(/grep -q -e '"--llm-endpoint-file"' utk_curio\/main\.py/g)).toHaveLength(2);
         expect(text.match(/llm_args=', "--llm-endpoint-file", "\/run\/secrets\/curio_llm_endpoint"'/g)).toHaveLength(2);
         // The checkout's file, the one the job sent, by its absolute path.
-        expect(text.match(/file: %s\/\.secrets\/llm-endpoint\\n' "\$PWD"/g)).toHaveLength(2);
+        expect(
+            text.match(
+                /^( +)if \[ -n "\$llm_args" \]; then\n\1 {2}curio_secrets=curio_llm_endpoint\n\1 {2}secret_files="curio_llm_endpoint: \{file: \$PWD\/\.secrets\/llm-endpoint\}"\n\1fi$/gm,
+            ),
+        ).toHaveLength(2);
         expect(text).not.toMatch(/--llm-(models|model|provider|base-url)\b/);
     });
 
