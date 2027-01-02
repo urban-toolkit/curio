@@ -90,6 +90,7 @@ def test_a_view_that_failed_drew_nothing_or_is_not_there_says_so():
     assert _problems(shown=shown) == [
         ("drew", "Chart", "rendered nothing: no marks"), ("drew", "View", "it shows nothing: No rows to show")]
     assert _problems(shown={**DRAWN, "chart": _shown("", None)}) == [("drew", "Chart", "it drew nothing")]
+    assert _problems(shown={**DRAWN, "chart": _shown("exec")}) == [("drew", "Chart", "it never finished drawing")]
     assert _problems(shown={"load": _shown(), "code": _shown(), "view": _shown()}) == [
         ("drew", "Chart", "it is not on the page")]
 
@@ -431,7 +432,8 @@ class Solving(live.HttpClient):
 
 def _solved(client: Solving, left: float = 60) -> tuple:
     run = live.LiveRun(client=client, templates={}, report=RunReport(run_id="r"))
-    return (*run._solve("p", "a", live.time.monotonic() + left), run.notes)
+    results, tries = run._solve("p", "a", live.time.monotonic() + left)
+    return results, tries, run.notes
 
 
 def test_the_nodes_with_tries_left_are_solved_on_when_another_spent_its_own():
@@ -524,10 +526,11 @@ def test_every_run_of_an_agent_is_found_in_a_chat_and_counted_once():
 
 
 class _Page:
-    """A page whose Run all goes for *going* looks, then has ended."""
+    """A page whose Run all goes for *going* looks, then has ended, its chart
+    drawn *draws* looks later."""
 
-    def __init__(self, going: int):
-        self.going, self.clicks = going, 0
+    def __init__(self, going: int, draws: int = 0):
+        self.going, self.draws, self.clicks = going, draws, 0
 
     def get_by_role(self, role, name):
         assert role == "button" and name.match("Run all nodes") and name.match("Cancel run")
@@ -544,13 +547,27 @@ class _Page:
         return "true" if self.going >= 0 else None
 
     def evaluate(self, script):
-        return {"nodes": {"chart": _shown()}}
+        return {"nodes": {"load": {"shown": True, "output": None},
+                          "chart": _shown("exec" if -self.going <= self.draws else "success")}}
+
+
+def test_the_tab_waits_until_what_its_run_gave_has_drawn(monkeypatch):
+    """Opus's first build of example 03 drew its line a moment after its run
+    ended, and was called one whose chart drew nothing (53248372191)."""
+    tab = skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
+    page = tab._chrome._page = _Page(going=2, draws=9)
+    assert tab.run_all()["chart"] == _shown()
+    assert page.going == -(page.draws + skill_eval_tab.STILL)
+    # One that never ends its drawing is told as it stands, and keeps no build waiting.
+    monkeypatch.setattr(skill_eval_tab, "DRAWS_S", 0)
+    tab._chrome._page = _Page(going=2, draws=10**9)
+    assert tab.run_all()["chart"] == _shown("exec")
 
 
 def test_the_tab_waits_until_its_run_all_has_ended(monkeypatch):
     tab = skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
     page = tab._chrome._page = _Page(going=7)
-    assert tab.run_all() == {"chart": _shown()}
+    assert tab.run_all() == {"load": {"shown": True, "output": None}, "chart": _shown()}
     assert page.clicks == 1 and page.going == -skill_eval_tab.STILL
     monkeypatch.setattr(skill_eval_tab, "RUNS_S", 0)
     tab._chrome._page = _Page(going=10**9)

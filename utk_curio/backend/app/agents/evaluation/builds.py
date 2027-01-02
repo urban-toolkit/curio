@@ -64,7 +64,8 @@ def _said(error: object) -> str:
 def _undrawn(state: Mapping | None) -> str | None:
     """Why a chart, a map or a Simple View whose node a page shows as *state*
     drew nothing; None when it drew. A node that draws says so (``success``),
-    and one with nothing to show also says what it waits for (``empty``)."""
+    and one with nothing to show also says what it waits for (``empty``). One
+    that still draws (``exec``) had its time to (``skill_eval_tab.DRAWS_S``)."""
     if state is None:
         return "it is not on the page"
     output = state.get("output") or {}
@@ -72,7 +73,7 @@ def _undrawn(state: Mapping | None) -> str | None:
         return _said(output.get("content"))
     if state.get("empty"):
         return f"it shows nothing: {state['empty']}"
-    return None if output.get("code") == "success" else "it drew nothing"
+    return {"success": None, "exec": "it never finished drawing"}.get(output.get("code"), "it drew nothing")
 
 
 def meant_to_draw_nothing(spec: Mapping, *, templates: TemplateIndex, shown: Mapping | None, declared: Mapping) -> set:

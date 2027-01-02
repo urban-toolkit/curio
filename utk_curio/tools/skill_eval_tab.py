@@ -60,8 +60,9 @@ ENDPOINT = (skill_evals.ENV_BASE_URL, skill_evals.ENV_API_KEY)
 STARTS_S, OPENS_S = 180, 180
 #: How long a browser may take to start, and a tab to close or to be pictured, in seconds.
 LAUNCHES_S, ENDS_S = 60, 20
-#: How long a tab's Run all may take, in seconds.
-RUNS_S = 1200
+#: How long a tab's Run all may take, and its charts and maps to draw once it
+#: has ended, in seconds.
+RUNS_S, DRAWS_S = 1200, 60
 #: How often the tab is looked at while its dataflow opens or runs, in
 #: milliseconds, and how many looks in a row must find it open, or its run
 #: ended: a view can draw again as an input comes in.
@@ -273,7 +274,7 @@ class Tab:
         every chart, map and pool has drawn what it was given: each node's
         state then, as :meth:`open` gives it. Raises :class:`Fault` when it
         does not come to that; what a node failed with is in its state."""
-        return self._ask(RUNS_S + ENDS_S, _Chrome.run_all)
+        return self._ask(RUNS_S + DRAWS_S + ENDS_S, _Chrome.run_all)
 
     def close(self, *, browser: bool = False) -> None:
         """Close the tab, and the *browser* with it when asked, so the next
@@ -395,13 +396,20 @@ class _Chrome:
         try:
             button = self._page.get_by_role("button", name=_RUN_ALL)
             button.click(timeout=ENDS_S * 1000)
-            until, ended_for = time.monotonic() + RUNS_S, 0
+            until, drawn_by, ended_for, nodes = time.monotonic() + RUNS_S, None, 0, {}
             while ended_for < STILL:
                 self._page.wait_for_timeout(LOOK_MS)
-                ended_for = 0 if button.get_attribute("data-run-active") == "true" else ended_for + 1
-                if time.monotonic() > until:
-                    raise Fault(f"the tab's Run all still went after {RUNS_S} s")
-            return self._page.evaluate(_CANVAS_JS)["nodes"]
+                if button.get_attribute("data-run-active") == "true":
+                    drawn_by, ended_for = None, 0
+                    if time.monotonic() > until:
+                        raise Fault(f"the tab's Run all still went after {RUNS_S} s")
+                    continue
+                # A chart can still be drawing what the run gave it as the run ends.
+                drawn_by = drawn_by or time.monotonic() + DRAWS_S
+                nodes = self._page.evaluate(_CANVAS_JS)["nodes"]
+                drawing = any((node["output"] or {}).get("code") == "exec" for node in nodes.values())
+                ended_for = 0 if drawing and time.monotonic() < drawn_by else ended_for + 1
+            return nodes
         except PlaywrightError as error:
             raise Fault(f"the tab did not run the dataflow: {error}") from error
 
