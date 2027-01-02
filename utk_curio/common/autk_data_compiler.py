@@ -136,6 +136,9 @@ def _in_node(args: list, asked: str, *, needs: str, slow: str, failed: str) -> s
         # Node prints the stack, then its version: the error's own line says why.
         lines = [line.strip() for line in (done.stderr or "").splitlines() if line.strip()]
         reason = next((line for line in lines if "Error" in line.split(":", 1)[0]), None)
+        if done.returncode == 1 and reason is None and lines:
+            # A document refused as its node refuses it, in the node's words.
+            raise AutkCompileError(lines[-1], refused=True)
         raise AutkCompileError(
             f"{failed}: {reason or (lines[-1] if lines else 'no output')}", refused=done.returncode == 1)
     return done.stdout

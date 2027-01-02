@@ -70,6 +70,7 @@
   "tilesOnTerrain": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap.",
   "askedElsewhere": "{at} asks an input for {layer}. Only a layer of a map can: name the table there.",
   "notConnected": "{at} reads an input that nothing is connected to. Only a layer of a map is left out then: connect the input, or take {at} out.",
+  "nothingTaken": "Name a column to take from the points{at}: sum, mean, min and max are all empty.",
   "starterColoring": {
     "geometry+quantitative": { "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" },
     "geometry+nominal": { "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10" }

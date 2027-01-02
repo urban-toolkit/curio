@@ -546,7 +546,10 @@ BACK_BAY_ROADS = {"type": "osm", "pbfFileUrl": "docs/examples/data/back_bay.osm.
     ({"data": [BACK_BAY_ROADS,
                {"type": "join", "tableRootName": "table_osm_roads", "joinDataRef": "table_osm_surface"}]},
      'This spec uses "tableRootName" at data[1], which autk-grammar 5 renamed to "dataRef".'),
-], ids=["renamed-key"])
+    ({"data": [BACK_BAY_ROADS,
+               {"type": "nearby", "dataRef": "table_osm_roads", "joinDataRef": "table_osm_surface", "distance": 20, "sum": []}]},
+     "Name a column to take from the points at data[1]: sum, mean, min and max are all empty."),
+], ids=["renamed-key", "no-column-to-take"])
 def test_a_load_that_writes_a_key_the_node_refuses_fails_with_its_words(
         client, user_and_token, sandbox, recorded, document, said):
     """The compiler refuses the document as the node does
@@ -561,6 +564,7 @@ def test_a_load_that_writes_a_key_the_node_refuses_fails_with_its_words(
     (step,) = run["steps"]
     assert step["status"] == "error", step
     assert said in (step["stderrTail"] or ""), step
+    assert "compiled" not in step["stderrTail"], step
     assert sandbox.bodies("/execJs") == []
     assert recorded == []
     assert run["status"] == "failed"

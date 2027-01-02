@@ -574,6 +574,24 @@ export function autkTilesOnTerrainProblem(spec: unknown): string | null {
   return refused ? autkGrammar.tilesOnTerrain : null;
 }
 
+/** What a `nearby` source takes of the points near a row: each is a list of their columns. */
+const NEARBY_TAKES = ["sum", "mean", "min", "max"];
+
+/**
+ * What a document is told with a `nearby` source that takes no column of its
+ * points, as the widgets of a new node leave it, else null (autkGrammar.json's
+ * `nothingTaken`): in a document of several sources, with where it is written.
+ * The grammar refuses it too, once its tables are loaded.
+ */
+export function autkNothingTakenProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const sources = objectsAt(spec as Record<string, unknown>, "data[]");
+  const empty = sources.find(({ object }) => fieldOf(object, "type") === "nearby"
+    && NEARBY_TAKES.every((take) => listOf((object as Record<string, unknown>)[take]).length === 0));
+  if (empty === undefined) return null;
+  return fill(autkGrammar.nothingTaken, { at: sources.length > 1 ? fill(autkGrammar.keyAt, { path: empty.path }) : "" });
+}
+
 /**
  * What a document that writes a key a node does not run is told, else null.
  * A key autk-grammar 5 renamed comes first, named with its new name; then a
@@ -587,7 +605,8 @@ export function autkTilesOnTerrainProblem(spec: unknown): string | null {
  * (autkRasterPassProblem). Then tiles selected on a map with terrain
  * (autkTilesOnTerrainProblem).
  * Last, a layer asked of an input anywhere but as a layer of a map
- * (autkAskedElsewhereProblem).
+ * (autkAskedElsewhereProblem), and a source that takes no column of the points
+ * near its rows (autkNothingTakenProblem).
  */
 export function autkKeyProblem(spec: unknown): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
@@ -606,7 +625,8 @@ export function autkKeyProblem(spec: unknown): string | null {
     ?? autkOsmElementsProblem(document)
     ?? autkRasterPassProblem(document, ownRasters(document))
     ?? autkTilesOnTerrainProblem(document)
-    ?? autkAskedElsewhereProblem(document);
+    ?? autkAskedElsewhereProblem(document)
+    ?? autkNothingTakenProblem(document);
 }
 
 /** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */

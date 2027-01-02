@@ -714,6 +714,28 @@ def autk_tiles_on_terrain_problem(document: object) -> str | None:
     return None
 
 
+#: What a ``nearby`` source takes of the points near a row: each is a list of
+#: their columns. ``NEARBY_TAKES`` is the node's twin.
+_NEARBY_TAKES = ("sum", "mean", "min", "max")
+
+
+def autk_nothing_taken_problem(document: object) -> str | None:
+    """What a document is told with a ``nearby`` source that takes no column of
+    its points, as the widgets of a new node leave it, else None (the file's
+    ``nothingTaken``): in a document of several sources, with where it is
+    written. ``autkNothingTakenProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+    sources = _objects_at(document, "data[]")
+    for path, source in sources:
+        if not isinstance(source, dict) or source.get("type") != "nearby":
+            continue
+        if not any(_list_of(source.get(take)) for take in _NEARBY_TAKES):
+            at = _fill(_AUTK_GRAMMAR["keyAt"], path=path) if len(sources) > 1 else ""
+            return _fill(_AUTK_GRAMMAR["nothingTaken"], at=at)
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
@@ -726,7 +748,9 @@ def autk_key_problem(document: object) -> str | None:
     compute pass over a raster the document's own data, or a pass before it,
     writes (``autk_raster_pass_problem``), then tiles selected on a map with
     terrain (``autk_tiles_on_terrain_problem``), and last a layer asked of an
-    input anywhere but as a layer of a map (``autk_asked_elsewhere_problem``).
+    input anywhere but as a layer of a map (``autk_asked_elsewhere_problem``),
+    and a source that takes no column of the points near its rows
+    (``autk_nothing_taken_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -745,7 +769,8 @@ def autk_key_problem(document: object) -> str | None:
             return _not_run_yet(rule["what"], path)
     return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
             or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
-            or autk_tiles_on_terrain_problem(document) or autk_asked_elsewhere_problem(document))
+            or autk_tiles_on_terrain_problem(document) or autk_asked_elsewhere_problem(document)
+            or autk_nothing_taken_problem(document))
 
 
 #: A chip standing as a whole value: ``REFERENCE_RE`` in

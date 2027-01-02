@@ -3562,8 +3562,8 @@ load or those a Python node returns. Their lengths are in meters on the ground.
 - `nearby` adds up what lies near each row of its `dataRef`, and writes it
   there. Of the points of `joinDataRef` within `distance`, or of the `nearest`
   few, it takes the `sum`, `mean`, `min` or `max` of the columns you list, each
-  under its own name. It measures from the middle of a street, or with
-  `"around": "street"` from all of it.
+  under its own name. One of these four has to name a column. It measures from
+  the middle of a street, or with `"around": "street"` from all of it.
 - `corners` makes a point for each corner where pieces meet, a new table
   `outputTableName`, with how many `pieces` meet there and the `mean` of the
   columns you list. It needs pieces as long as their block, cut with no
