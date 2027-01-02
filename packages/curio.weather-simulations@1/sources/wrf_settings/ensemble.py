@@ -17,7 +17,7 @@ import pandas as pd
 
 from .domains import FINEST, boxes_of, layer_of, placed, problems_of_boxes, problems_of_domains
 from .levels import LAID_BY, problems_of_levels
-from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, NO_SNOW, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
+from .namelists import ALWAYS, BOUNDARY_HOURS, FORECAST_HOURS, LAST_HOUR, SCHEMES, SURFACE_LAYERS, near, problems_of, settings_files
 
 __all__ = ["set_up"]
 
@@ -319,16 +319,12 @@ def _summary(run: Run, domains) -> str:
     }, indent=1, ensure_ascii=False) + "\n"
 
 
-def _named(runs: list[Run]) -> str:
-    more = f" and {len(runs) - MOST_NAMED} more" if len(runs) > MOST_NAMED else ""
-    return ", ".join(run.name for run in runs[:MOST_NAMED]) + more
-
-
 def _printed(runs: list[Run]) -> str:
-    said = [f"{len(runs)} {'run' if len(runs) == 1 else 'runs'} set up: {_named(runs)}. Nothing was started."]
-    if waiting := [run for run in runs if run.boundary_data != "GFS"]:
-        said.append(f"The script of a run prepares boundary data of GFS alone, and stops for {_named(waiting)}.")
-    if unset := [run for run in runs if run.physics["boundaryLayer"] == "MYNN3" and run.physics["microphysics"] in NO_SNOW]:
-        said.append(f"WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {_named(unset)}. To mend it, add the line "
-                    "sqs(k) = zero below sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
-    return "\n".join(said)
+    names = [run.name for run in runs]
+    more = f" and {len(names) - MOST_NAMED} more" if len(names) > MOST_NAMED else ""
+    said = f"{len(names)} {'run' if len(names) == 1 else 'runs'} set up: {', '.join(names[:MOST_NAMED])}{more}. Nothing was started."
+    waiting = [run.name for run in runs if run.boundary_data != "GFS"]
+    if waiting:
+        said += (f"\nThe script of a run prepares boundary data of GFS alone, and stops for {', '.join(waiting[:MOST_NAMED])}"
+                 f"{f' and {len(waiting) - MOST_NAMED} more' if len(waiting) > MOST_NAMED else ''}.")
+    return said

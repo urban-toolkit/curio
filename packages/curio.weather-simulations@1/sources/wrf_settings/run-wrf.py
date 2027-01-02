@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#SBATCH --ignore-pbs
 #SBATCH --hold
 #SBATCH --ntasks=8
 #SBATCH --time=24:00:00
@@ -51,7 +50,6 @@ RECORD = "prepared.json"
 EVERY = 3  # hours from one time of the boundary data to the next
 BEGINS = 6  # hours from one forecast of GFS to the next
 POINTS = 10  # the fewest points of a domain, each way, that WRF gives a process
-BROKE = re.compile(r"FATAL|ERROR:|SIG[A-Z]{3}|signal \d|forrtl")  # the words of a log whose process broke off
 
 
 def say(text):
@@ -78,22 +76,20 @@ def text_of(path):
     return path.read_text(errors="replace") if path.exists() else ""
 
 
-def program(name, command, logs, done):
-    """Run a program, and stop unless it or one of its logs says the words that it ends with when all went well."""
+def program(name, command, log, done):
+    """Run a program, and stop unless it or its log says the words that it ends with when all went well."""
     say("{}: started".format(name))
-    for log in list(Path().glob(logs)):  # of an earlier start, which may have ended well
-        remove(log)
+    remove(Path(log))  # of an earlier start, which may have ended well
     began, out = time.monotonic(), Path(name + ".out")
     with out.open("w") as said:
         try:
             code = subprocess.run([str(word) for word in command], stdout=said, stderr=subprocess.STDOUT).returncode
         except OSError as error:
             stop("{}: {}".format(name, error))
-    texts = [(file.name, text_of(file)) for file in sorted(Path().glob(logs)) + [out]]
-    if not any(done in text for _file, text in texts):
-        # Each process of the model has a log, and the first one's just ends when another process broke off.
-        told = [one for one in texts if BROKE.search(one[1])] + [one for one in texts if one[1].strip()] + [(out.name, "nothing")]
-        stop("{}: failed with code {}. The last lines of {}:\n{}".format(name, code, told[0][0], "\n".join(told[0][1].splitlines()[-25:])))
+    texts = [text_of(Path(log)), text_of(out)]
+    if not any(done in text for text in texts):
+        last = next((text for text in texts if text.strip()), "nothing")
+        stop("{}: failed with code {}. Its last lines:\n{}".format(name, code, "\n".join(last.splitlines()[-25:])))
     say("{}: done in {:.1f} minutes".format(name, (time.monotonic() - began) / 60))
 
 
@@ -272,7 +268,7 @@ def command_of(mpirun, run, tasks, settings):
 
 def model(here, wrf, mpirun, name, done):
     log = here / "rsl.error.0000"
-    program(name, mpirun + [wrf / "main" / (name + ".exe")], "rsl.error.*", done)
+    program(name, mpirun + [wrf / "main" / (name + ".exe")], str(log), done)
     if log.exists():
         log.rename(here / (name + ".log"))
 
