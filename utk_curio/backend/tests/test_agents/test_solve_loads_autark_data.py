@@ -31,7 +31,7 @@ import pytest
 
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application.turns import titles
-from utk_curio.backend.app.agents.domain import document_validation
+from utk_curio.backend.app.agents.domain import contracts, document_validation
 from utk_curio.backend.app.execution import autk_spec_kind, workflow_spec
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -354,6 +354,8 @@ class TestCodeBelowAGpuPass:
             ("fail", "execution-error"), ("not-executable", "not-executable")], outcome["attempts"]
         assert LIST_INDEX in asked[0]["validationError"] and asked[0]["previousAttempt"] == NO_KEY, asked[0]
         assert outcome["candidate"] == OF_THE_PASS
+        # Its card of attempts never says the sandbox cannot run Python.
+        assert contracts.STOPPED_BY_PHRASES[outcome["stoppedBy"]] == "only a browser makes what it reads"
 
     def test_its_own_code_that_nothing_failed_on_stays(self, app, tmp_curio):
         (spec, step), sandbox = self._step(OF_THE_PASS), _Sandbox()
@@ -527,6 +529,11 @@ def test_a_step_below_a_gpu_pass_is_written_and_said_to_be_unrun(client, user_an
     else:
         [said] = _said_in_its_own_chat(flow)
         assert said.startswith("Wrote '") and said.endswith(f": {NOT_RUN}."), said
+
+    # Its row's Run says the same, and no failure.
+    assert _sse_events(flow._post(flow.att, "run-node", {"ref": "shares"}))[-1][1]["error"] == NOT_RUN
+    [said] = flow.said("Did not run ")
+    assert said.endswith(f": {NOT_RUN}.") and flow.said("FAILED") == [], said
 
 
 def test_solve_this_node_corrects_it_by_the_run_that_failed_on_it(client, user_and_token, tmp_curio, monkeypatch):
