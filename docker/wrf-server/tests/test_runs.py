@@ -629,6 +629,17 @@ def test_stop_drop_and_show(place):
     assert "bmj, from root" in shown and "12 by 11 cells, 45 levels" in shown and "GFS of 2022-03-31 00:00 GMT" in shown and str(place.folder(runs["bmj"])) in shown
 
 
+def test_a_run_that_came_to_its_end_before_it_was_stopped_is_done(place):
+    run = place.ask(ensemble("root"))["root"]
+    place.work.look()
+    place.start(run)
+    place.model(run, outputs=4)
+    place.ends(run)
+    assert place.tell("stop", 1)["refused"] == "Run 1 has just come to its end."
+    place.round()
+    assert place.ask(ensemble("root"))["root"]["state"] == DONE
+
+
 def test_all_that_one_person_has_on_hold_goes_and_what_somebody_else_points_at_stays(place):
     place.ask(ensemble("root", BMJ))
     place.ask(ensemble("root"), person="ben")

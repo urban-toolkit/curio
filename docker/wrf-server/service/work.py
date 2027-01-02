@@ -480,7 +480,10 @@ class Work:
         return words + (", and takes its weather data" if before and before[-1]["id"] == parent["id"] else f", and takes the weather data of {parent['number']}")
 
     def stop(self, run, says=None):
+        """End the job of a run. Raises ValueError when it came to its end before."""
         with self.hands:
-            self.door(f"stop {run['id']}")
+            job = self.door(f"stop {run['id']}").get(run["id"])
+            if job and job["state"] == "COMPLETED":
+                raise ValueError("has just come to its end")
             self.store.update(self.store.numbered(run["number"]), state=STOPPED, says=says or f"It was stopped on {self.store.address}.",
                               ended=self.store.clock(), step=None, left_s=None)

@@ -155,7 +155,10 @@ class Desk:
     def _stop(self, run):
         if run["state"] not in (WAITS, RUNNING) or run["whole"]:
             return {"refused": f"Run {run['number']} does not go." + (f" wrf drop {run['number']} takes it away." if run["state"] == ON_HOLD else "")}
-        self.work.stop(run)
+        try:
+            self.work.stop(run)
+        except ValueError as refused:
+            return {"refused": f"Run {run['number']} {refused}."}
         return {"text": f"Run {run['number']} is stopped. Its finished hours stay."}
 
     def _drop(self, run):
