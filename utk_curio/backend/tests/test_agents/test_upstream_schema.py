@@ -10,6 +10,10 @@ pool) in the order its circles are read.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from utk_curio.backend.app.agents.application.solve import budgets
 from utk_curio.backend.app.agents.application.solve import session
 from utk_curio.backend.app.agents.domain import upstream_schema as us
@@ -152,6 +156,66 @@ class TestSummarize:
         assert us.describe(None) == ""
 
 
+def _dict_of(**values) -> dict:
+    """What the sandbox answers for a dict that holds tables, each value in an envelope."""
+    return {"dataType": "dict", "data": values}
+
+
+class TestADictOfTables:
+    """A whole build's step returned nine frames in a dict, and the builder of
+    the node below was told ``{"kind": "dict"}`` and guessed their names."""
+
+    def test_each_table_is_told_by_its_key_with_its_columns_and_first_rows(self):
+        s = us.summarize(_dict_of(areas=BOUNDARIES, people=POPULATION, year={"dataType": "int", "data": 2020}))
+        areas, people, year = s["parts"]
+        assert (s["kind"], year) == ("dict", {"key": "year", "kind": "int"})
+        assert (areas["key"], areas["kind"], areas["crs"]) == ("areas", "geotable", "urn:ogc:def:crs:EPSG::4326")
+        assert areas["sampleRows"][0]["community"] == "DOUGLAS"
+        assert (people["key"], people["rowCount"]) == ("people", 77)
+        assert [c["name"] for c in people["columns"]] == ["GEOID", "community_area_name", "TOT_POP"]
+        # An input's slot names the columns too, and repeats no row.
+        from utk_curio.backend.app.agents.domain.input_contract import _trim_schema
+
+        slot = _trim_schema(s)["parts"][1]
+        assert slot["columns"] == people["columns"] and "sampleRows" not in slot
+        assert us.describe(s).startswith("geotable · 2 rows · area_numbe") and " | table · 77 rows · " in us.describe(s)
+
+    def test_a_dict_of_plain_values_says_only_what_it_is(self):
+        for plain in ({}, {"year": 2020, "of": {"wards": 50}}, {"type": "FeatureCollection", "features": []}):
+            assert us.summarize({"dataType": "dict", "data": plain}) == {"kind": "dict"}, plain
+
+    def test_it_stops_at_as_many_as_a_list_does_and_says_how_many_it_leaves_out(self):
+        nine = {f"polygons_{at}": BOUNDARIES for at in range(us.MAX_PARTS + 1)}
+        for cut in (us.summarize(_dict_of(**nine)), us.summarize({"dataType": "list", "data": list(nine.values())})):
+            assert (len(cut["parts"]), cut["partsElided"]) == (us.MAX_PARTS, 1)
+        assert "partsElided" not in us.summarize(_dict_of(areas=BOUNDARIES))
+
+    def test_a_key_that_holds_a_saved_key_is_told_without_it(self):
+        key = "not-a-real-key-0042"
+        s = us.summarize(_dict_of(**{f"areas_{key}": BOUNDARIES, key: POPULATION}), {"weather": key})
+        assert len(s["parts"]) == 2 and key not in str(s), s
+
+    def test_every_column_that_is_there_is_known_to_a_documents_check(self):
+        outlines = {"dataType": "dataframe", "data": {"geometry": ["POINT (0 0)"]}}
+        pooled = {"dataType": "outputs", "data": [_dict_of(areas=BOUNDARIES, people=POPULATION), outlines]}
+        for held in (_dict_of(areas=BOUNDARIES, people=POPULATION), pooled):
+            rows = [{"schema": us.summarize(held)}]
+            assert us.columns_of(rows) == ["area_numbe", "community", "shape_area", "geometry", "GEOID",
+                                           "community_area_name", "TOT_POP"]
+        # One of them is a text in another table, which no geometry fills.
+        assert us.geometry_columns_of([{"schema": us.summarize(_dict_of(areas=BOUNDARIES))}]) == ["geometry"]
+        assert us.geometry_columns_of(rows) == []
+
+    def test_an_input_told_in_part_leaves_the_columns_unknown(self):
+        """A check is given no names then, and refuses none: the column may be
+        the one left out."""
+        wide = {"dataType": "dataframe", "data": {f"c{i}": [i] for i in range(us.MAX_COLUMNS + 1)}}
+        ninth = _dict_of(**{f"t{at}": POPULATION for at in range(us.MAX_PARTS)}, last=BOUNDARIES)
+        for schema in (us.summarize(wide), us.summarize(ninth), us.summarize(_dict_of(wide=wide)), None):
+            rows = [{"schema": us.summarize(POPULATION)}, {"schema": schema}]
+            assert (us.columns_of(rows), us.geometry_columns_of(rows)) == ([], []), schema
+
+
 class TestTheWalkThroughAPool:
     """The owner's graph shape with a node of no output between: two loaders
     on a pool's circles, the pool into the analysis. (Their Merge Flow left
@@ -246,6 +310,27 @@ class TestTheWalkThroughAPool:
         assert [r["nodeId"] for r in rows] == ["b"]
         assert "argIndex" not in rows[0]
         assert rows[0]["circle"] == 0
+
+    @pytest.mark.parametrize("kind, content", [
+        ("curio.builtin/autk-grammar", {"compute": [{"dataRef": "input_0", "outputColumnName": "sky"}]}),
+        ("curio.builtin/autk-grammar", {"data": [{"type": "geojson", "outputTableName": "parks"}]}),
+        ("curio.builtin/python-computation", "return input_0.assign(sky=1)"),
+    ], ids=["a-gpu-pass", "a-load", "code"])
+    def test_a_node_that_makes_its_own_tables_and_has_not_run_here_says_nothing_of_them(self, kind, content):
+        """What it reads is no input of the node below it: a chart of the
+        column ``sky`` was refused, as the loader's rows hold none."""
+        spec = {"dataflow": {
+            "nodes": [{"id": "b", "type": "curio.builtin/data-loading", "goal": "Boundaries"},
+                      {"id": "m", "type": kind, "goal": "Sky",
+                       "content": content if isinstance(content, str) else json.dumps(content)},
+                      {"id": "a", "type": "curio.builtin/vis-vega", "goal": "Chart"}],
+            "edges": [{"id": "e0", "source": "b", "target": "m", "targetHandle": "in"},
+                      {"id": "e1", "source": "m", "target": "a", "targetHandle": "in"}],
+        }}
+        rows = session._upstream_outputs_for(
+            spec, "a", self._wave_outputs(), schema_fn=lambda _artifact: us.summarize(BOUNDARIES))
+        assert rows == [{"nodeId": "m", "circle": 0}]
+        assert us.columns_of(rows) == []
 
     def test_the_walk_is_depth_bounded(self):
         # A chain of pools longer than the bound resolves nothing rather than

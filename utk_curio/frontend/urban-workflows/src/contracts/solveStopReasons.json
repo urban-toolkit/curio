@@ -10,6 +10,7 @@
     "blocker": "something outside its code blocked it",
     "infrastructure": "the sandbox could not run code",
     "not-executable": "the sandbox cannot run this kind of node",
+    "browser-input": "only a browser makes what it reads",
     "source": "a source you must confirm",
     "passed": "it passed"
   }

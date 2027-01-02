@@ -210,6 +210,9 @@ def validate_candidate(
         # dev/118 (DEC-075): a browser-rendered kind. Not a failure of the
         # content and not a pass — a labeled outcome with nothing executed.
         evidence.update({"kind": "not-executable", "detail": report.get("error")})
+        if report.get("browserInput"):
+            # Code that reads what only a browser makes: written, with no verdict.
+            evidence["browserInput"] = True
         return {"verdict": "not-executable", "evidence": evidence}
     target_record = report["nodes"].get(node_id) or {}
     if not report["ok"]:

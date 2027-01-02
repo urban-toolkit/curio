@@ -391,12 +391,12 @@ def _draws_no_table_there(payload: dict, arriving: autk_spec_kind.Arriving | Non
     ):
         return None
     return agent_text.message(
-        "document.autk-tables-not-there", asked=_tables_by_place(drawn, _ASKED_CHARS),
-        there=_tables_by_place([*arriving.tables, *autk_spec_kind.in_order(made - set(arriving.tables))], _THERE_CHARS),
+        "document.autk-tables-not-there", asked=tables_by_place(drawn, _ASKED_CHARS),
+        there=tables_by_place([*arriving.tables, *autk_spec_kind.in_order(made - set(arriving.tables))], _THERE_CHARS),
     )
 
 
-def _tables_by_place(tables, room: int) -> str:
+def tables_by_place(tables, room: int) -> str:
     """*tables* by the workspace they are in, each workspace with as many of
     its names, one at least, as its share of *room* characters holds, and how
     many more it has."""

@@ -65,7 +65,6 @@ from utk_curio.backend.app.agents.domain import validation as agents_validation
 from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import autk_spec_kind
 from utk_curio.backend.app.execution import node_names
-from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.code_references import node_run_code, widget_names_in
 from utk_curio.backend.app.packages import service as packages_services
@@ -77,7 +76,8 @@ log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
-#: What :attr:`VerifiedRounds._arriving` is until a document is checked.
+#: What :attr:`VerifiedRounds._arriving` is until its builder is told of it, or
+#: a document is checked.
 _NOT_ASKED = object()
 #: The verdict, and the ``stoppedBy``, of rounds a Stop ended before their
 #: next round (``VerifiedRounds.stopped``): nothing is written, and the node
@@ -137,8 +137,8 @@ class VerifiedRounds:
     grounded: source_grounding.GroundingVerdict | None = None
     found_no_file: bool = False
 
-    #: The tables that reach an Autark node, once its document was first
-    #: checked (:meth:`_tables_arriving`).
+    #: The tables that reach an Autark node, once they were first asked for
+    #: (:meth:`_tables_arriving`).
     _arriving: object = _NOT_ASKED
 
     def __init__(
@@ -570,8 +570,13 @@ class VerifiedRounds:
                 inputs["sourceGrounding"]["confirmedSource"] = confirmed
         if self.arg_contract.get("kind") != input_contract.KIND_NONE:
             # dev/128 (DEC-063, ninth application): the shape of the inputs, per
-            # node, on the first generation and on every correction.
+            # node, on the first generation and on every correction. An Autark
+            # document draws them by name, as its check holds it to.
             inputs["inputContract"] = self.arg_contract
+            arriving = self._tables_arriving()
+            if arriving is not None and arriving.tables:
+                inputs["inputContract"] = {**self.arg_contract, "tables": document_validation.tables_by_place(
+                    arriving.tables, upstream_schema.TRIED_ROWS_CHARS)}
         if self.extra_inputs:
             inputs.update({k: v for k, v in self.extra_inputs.items() if k not in inputs})
         if self.previous_attempt is not None or (self.previous_error or "").strip():
@@ -1232,6 +1237,8 @@ class VerifiedRounds:
         row only: an unknown kind is not passive."""
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
             return None
+        if self.verdict_result["evidence"].get("browserInput"):
+            return (yield from self._failure_of_its_last_run())
         grammar_id = workflow_spec.grammar_id_of(self.node_type, self.loop_templates)
         arriving = self._tables_arriving()
         # #662: checked as it runs, its references resolved the way the canvas
@@ -1279,6 +1286,20 @@ class VerifiedRounds:
             evidence["documentPassive"] = bool(document.get("passive"))
         return None
 
+    def _failure_of_its_last_run(self):
+        """Code that reads what only a browser makes runs nowhere here, and has
+        no verdict. But the node's own, which a run of the dataflow failed on,
+        failed: the round says with what, and the next corrects it."""
+        failed = self.use_current and (self.recorded_failure or agents_rounds.recorded_failure(
+            self.user_key, self.project_id, self.node_id, self.candidate, asker=self.acting_user))
+        if not failed or not failed.get("stderr"):
+            return None
+        said = kept_text.kept(failed["stderr"], self.secrets, agents_budgets.ERROR_CHARS, end=True, anew=True)
+        yield from self._record_failed_round(
+            "execution-error", said, trace=failure_text.summary(said, limit=200), keys=self.secrets)
+        self._carry()
+        return CONTINUE
+
     def _holds_autark(self, node_type) -> bool:
         return document_validation.holds_autark(
             node_type, workflow_spec.grammar_id_of(str(node_type or ""), self.loop_templates))
@@ -1295,15 +1316,6 @@ class VerifiedRounds:
                 self._arriving = None
         return self._arriving
 
-    def _below_a_browsers_work(self) -> bool:
-        """Whether a node above this one hands on what only a browser makes: an
-        Autark document that computes, or draws and loads. A run through the
-        node stands that node's input in for it."""
-        graph = workflow_spec.parse_workflow_dict(self.spec or {}, templates=self.loop_templates)
-        above = run_plan.ancestors(self.node_id, graph.edges) - {self.node_id}
-        return any(node.id in above and self._holds_autark(node.raw_type)
-                   and autk_spec_kind.only_a_browser_makes(node.content) for node in graph.nodes)
-
     def _load_check(self):
         """A valid Autark document's own data, loaded before its node is called
         solved, once a round, as its page has the server load it
@@ -1319,10 +1331,11 @@ class VerifiedRounds:
         if not document_validated(self.verdict_result.get("verdict"), evidence) or not self._holds_autark(self.node_type):
             return None
         resolved, _unresolved = self._resolved_document()
-        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here() or (
-                autk_spec_kind.reads_input_tables({"content": resolved}) and self._below_a_browsers_work()):
+        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here():
             return None
         loaded = yield from self._attempt(load_data=True)
+        if loaded["evidence"].get("browserInput"):
+            return None
         if loaded["verdict"] == "pass" and autk_spec_kind.classify_autk_spec_string(resolved) != "data":
             evidence["dataLoaded"] = True
             return None
@@ -1447,7 +1460,6 @@ class VerifiedRounds:
         if self.verdict_result.get("verdict") != "pass" or self.result_summary_fn is None:
             return None
         summary = self._summary_of((self.verdict_result.get("evidence") or {}).get("output"))
-        upstream_rows = (self.extra_inputs or {}).get("upstreamOutputs")
         # dev/137 (dev/133's own F1): a result can be non-empty and still
         # contain nothing. A `how="left"` join on keys that cannot match
         # keeps its rows and fills the other side with nulls — the row
@@ -1455,13 +1467,16 @@ class VerifiedRounds:
         # every plot below is empty. An all-null column this node CREATED
         # is the same verdict as no rows at all.
         null_created = self._columns_emptied(summary)
+        if not null_created and not result_shape.is_empty(summary):
+            return None
+        upstream_rows = self._inputs_read()
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
                 columns=null_created,
                 summary=summary,
                 upstream_outputs=upstream_rows,
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._quotes_inputs())
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=bool(upstream_rows))
             self._carry()
             return CONTINUE
         if result_shape.is_empty(summary) and (
@@ -1474,7 +1489,7 @@ class VerifiedRounds:
                     (self.verdict_result.get("evidence") or {}).get("outputDataType") or ""
                 ),
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._quotes_inputs())
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=bool(upstream_rows))
             self._carry()
             return CONTINUE
         return None
@@ -1506,18 +1521,21 @@ class VerifiedRounds:
     def _inputs_read(self) -> list[dict]:
         """A row of each input of the node, with its ``schema`` when something
         says it: those the loop was handed, else those of the outputs the
-        round's own run made, since Solve this node hands it none. Both are
-        looked for through the nodes that hand on what they get, and an Autark
-        load above the node is one of them (``session._upstream_outputs_for``)."""
+        round's own run made, since Solve this node and Build & validate hand
+        it none, and a Solve none of a node it did not run. Both are looked
+        for through the nodes that hand on what they get
+        (``session._upstream_outputs_for``)."""
         handed = [row for row in (self.extra_inputs or {}).get("upstreamOutputs") or () if isinstance(row, dict)]
-        return handed or agents_session._upstream_outputs_for(
+        if handed and all(row.get("schema") for row in handed):
+            return handed
+        return agents_session._upstream_outputs_for(
             self.spec, self.node_id, {nid: {"output": output} for nid, output in self.round_outputs.items()},
-            schema_fn=self.result_summary_fn)
+            schema_fn=self.result_summary_fn) or handed
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first
-        rows (``DatasetPreviewService.first_rows``), as many as an input's
-        summary samples, summarized as an input is
+        rows (``DatasetPreviewService.first_rows``), as many as a preview of
+        an input reads, summarized as an input is
         (``upstream_schema.table_of_rows``), without the saved keys of
         whoever asked, as its result is read: read by the paths the round
         looked up, a layer group's by its layers', for the account the
@@ -1531,7 +1549,7 @@ class VerifiedRounds:
         from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
         from utk_curio.backend.app.datasets.domain.layer_group import ids_read
         from utk_curio.backend.app.datasets.service import DatasetPreviewService
-        from utk_curio.backend.app.execution.runner import run_account
+        from utk_curio.backend.app.execution.runner import ARTIFACT_PREVIEW_MAX_ROWS, run_account
         from utk_curio.sandbox.reads import ReadRefused
 
         paths = self.dataset_paths or {}
@@ -1553,7 +1571,7 @@ class VerifiedRounds:
             fmt = entry.get("format") if isinstance(entry, dict) else None
             try:
                 rows = reader.first_rows(
-                    paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS, account=account, owners=owners,
+                    paths[dataset_id], fmt, limit=ARTIFACT_PREVIEW_MAX_ROWS, account=account, owners=owners,
                 )
             except ReadRefused as refused:
                 log.warning("The first rows of %s were not read (%s): %s", dataset_id, refused.status, refused)
@@ -1592,8 +1610,11 @@ class VerifiedRounds:
         self.attempts.append(attempt)
         if verdict_result["verdict"] != "fail":
             # Any other verdict ends the loop and is why: it passed, the
-            # sandbox could not run code, or the sandbox does not run this kind.
-            self.stopped_by = "passed" if verdict_result["verdict"] == "pass" else verdict_result["verdict"]
+            # sandbox could not run code, the sandbox does not run this kind,
+            # or only a browser makes what this code reads.
+            self.stopped_by = (
+                "passed" if verdict_result["verdict"] == "pass"
+                else "browser-input" if round_evidence.get("browserInput") else verdict_result["verdict"])
             return BREAK
         if (
             round_evidence.get("kind") == "precondition"

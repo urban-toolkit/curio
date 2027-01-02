@@ -27,7 +27,7 @@ import time
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import runtime_journal
 from utk_curio.backend.app.execution.autk_spec_kind import (
-    classify_autk_spec_string, is_autk_data_node, reads_input_tables,
+    classify_autk_spec_string, is_autk_data_node, only_a_browser_makes, reads_input_tables,
 )
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
@@ -470,6 +470,11 @@ def run_through_node(
     journal. Nodes above it run only when its data section reads what they
     hand on (``autk_spec_kind.reads_input_tables``).
 
+    Nothing runs below an Autark node that computes, or draws and loads: only
+    a browser makes what it hands on, and its own input in the place of that
+    would fail a right step and pass a wrong one. The report is then
+    ``notExecutable`` and ``browserInput``, unless *prior_outputs* holds it.
+
     *downloads*, when given, is told how far each download on first use of
     what a node of the slice reads has come, as ``downloads(node id,
     fields)``, the fields a run's event says (``left_out_files.progress_fields``:
@@ -591,6 +596,11 @@ def run_through_node(
                 return report
         seen.add(node.id)
     prior_outputs = dict(prior_outputs or {})
+    if any(n.id != node_id and n.category != "code" and only_a_browser_makes(n.content)
+           and not isinstance(prior_outputs.get(n.id), dict) for n in ordered):
+        report["notExecutable"] = report["browserInput"] = True
+        report["error"] = "only a browser makes what it reads, so its code was not run; Run the dataflow to see it"
+        return report
     limit = node_limit if node_limit is not None else validation_node_limit()
     loads = _autk_loads(ordered, node_id, user_key, load_data)
     # #467: the bound is on what the sandbox runs. An ancestor that reuses an
@@ -695,7 +705,9 @@ def run_through_node(
         try:
             resolved = spec.node_code(
                 node, "json" if is_load else "python" if is_py else "javascript", content_text,
-                picked=None if is_load else _picked_values(
+                # A load's layer chips go by what each circle holds, as on its page.
+                picked={slot: {"dataType": (outputs.get(source) or {}).get("dataType")} for slot, source in zip(
+                    spec.input_slots(node.id), spec.upstream_nodes(node.id))} if is_load else _picked_values(
                     spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
             if is_load:

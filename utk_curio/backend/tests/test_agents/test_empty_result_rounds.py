@@ -457,6 +457,24 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass"
 
+    def test_a_column_its_dataset_fills_from_its_fourth_row_on_is_not_its_own(self, app, tmp_curio, tmp_path):
+        """The dataset's rows are read as far as the loader's result is: three
+        of them excused a column the code blanked."""
+        from utk_curio.backend.app.agents.domain import upstream_schema
+
+        data = tmp_path / "notes.csv"
+        data.write_text("name,notes,count\nLoop,,1\nPilsen,,2\nHyde Park,,3\nBridgeport,open late,4\n", encoding="utf-8")
+        loader = ('import pandas as pd\nshops = pd.read_csv(curio_data_path("imported.xnotes"))\n'
+                  'shops["notes"] = None\nreturn shops')
+        output = upstream_schema.summarize({"dataType": "dataframe", "data": {
+            "name": ["Loop", "Pilsen", "Hyde Park", "Bridgeport"], "notes": [None] * 4, "count": [1, 2, 3, 4]}})
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xnotes", path=data, fmt="csv", output=output,
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of notes is NULL" in first["detail"], first["detail"]
+
     def test_a_column_its_dataset_holds_empty_is_its_own_whatever_its_name(
         self, app, tmp_curio, tmp_path, monkeypatch,
     ):
@@ -611,6 +629,75 @@ class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
         first = outcome["attempts"][0]
         assert first["kind"] == "empty-result", outcome["attempts"]
         assert "every sampled value of species is NULL" in first["detail"], first["detail"]
+
+
+    def test_an_input_that_arrived_with_no_rows_is_not_its_doing(self, app, tmp_curio):
+        """Its own run made that input, which a Solve's rows say of the nodes
+        it ran: a filter of no rows was refused, try after try."""
+        node = {"id": "n1", "type": CA, "goal": "the oaks", "content": "return input_0[input_0.osm_id > 0]"}
+        spec = {"dataflow": {
+            "nodes": [dict(self.LOADER), node], "name": "wf", "task": "trees",
+            "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
+        }}
+        none = {"kind": "table", "rowCount": 0, "columns": [{"name": "osm_id", "dtype": "unknown"}], "sampleRows": []}
+        events, outcome, inputs = _rounds(
+            app, node, replies=[], exec_fn=_Exec(), start_from_current=True, spec=spec,
+            result_summary_fn=lambda _artifact: none,
+        )
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+
+
+#: A step's tables and, below it, one that joins them, by what its code does.
+JOINS = {
+    "matched none": ('return input_0.merge(input_0, left_on="area", right_on="tract")', {"area": [], "density": []},
+                     "EMPTY result"),
+    "left blank": ('return input_0.merge(input_0, left_on="area", right_on="tract", how="left")',
+                   {"area": [32, 41], "density": [None, None]}, "every sampled value of density is NULL"),
+}
+MATCHED = 'return input_0.merge(input_0, on="area")'
+JOIN_PLAN = {"goal": "compare densities", "nodes": [
+    {"ref": "areas", "nodeType": CA, "title": "Areas", "intent": "the areas with their densities"},
+    {"ref": "joined", "nodeType": CA, "title": "Joined", "intent": "set each area beside its density"},
+], "edges": [{"from": "areas", "to": "joined"}]}
+
+
+@pytest.mark.parametrize("way", ["solve", "build", "node"])
+@pytest.mark.parametrize("join", list(JOINS))
+def test_every_way_to_fill_a_node_refuses_what_holds_nothing(
+    client, user_and_token, tmp_curio, monkeypatch, way, join,
+):
+    """A Solve, a row's Solve, which Build & validate runs for each row, and
+    Solve this node. Build & validate called such a join built, as it handed
+    its rounds no reader of what they made."""
+    from utk_curio.backend.app.execution import runner
+    from utk_curio.backend.tests.test_agents.test_solve_loads_autark_data import _Flow
+
+    code, held, said = JOINS[join]
+    made = {"art-areas": {"area": [32, 41], "density": [1.5, 2.5]}, "art-none": held}
+    asked_for = set()
+
+    def run(_endpoint, payload):
+        return {"stdout": [], "stderr": "", "output": {
+            "path": "art-none" if "tract" in payload["code"] else "art-areas", "dataType": "dataframe"}}
+
+    def first_rows(artifact, **how):
+        asked_for.add(how.get("account"))
+        return {"dataType": "dataframe", "data": made[artifact]}
+
+    monkeypatch.setattr(runner, "load_artifact_preview", first_rows)
+    user, token = user_and_token
+    flow = _Flow(client, user, token, monkeypatch, plan=JOIN_PLAN, sandbox=run,
+                 documents={"Areas": "return areas()", "Joined": [code, MATCHED]})
+    assert flow.fill(way, "Areas")["verdict"] == "pass"
+
+    filled = flow.fill(way, "Joined")
+
+    assert [(a["verdict"], a["kind"]) for a in filled["attempts"]] == [
+        ("fail", "empty-result"), ("pass", "executed")], filled
+    told = [frame for frame in flow.asked if '"intent": "Joined: ' in frame][1]
+    assert said in told and "area int e.g. 32" in told, "the next try is told neither why nor what it joined"
+    assert flow.held("Joined") == MATCHED
+    assert asked_for == {flow.key}, "an output is read for the account whose run made it"
 
 
 class TestABlankColumnOfAnInputTooLargeToDescribe:

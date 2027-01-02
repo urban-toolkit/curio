@@ -39,6 +39,7 @@ from utk_curio.backend.app.agents.application.solve import node_work as agents_n
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs, owner_guard
+from utk_curio.backend.app.execution import autk_spec_kind
 
 log = logging.getLogger(__name__)
 
@@ -492,8 +493,10 @@ def _upstream_outputs_for(
     was handed an empty list and had to invent its inputs (memo dev/127 §1 D5,
     the owner's join that guessed ``community_area`` three times).
 
-    So the walk goes THROUGH a node that produced nothing, into its own
-    upstreams, in circle order (``in``, ``in_1``, ...). Each row carries the
+    So the walk goes THROUGH a node that hands on its input, into its own
+    upstreams, in circle order (``in``, ``in_1``, ...). One that makes what it
+    hands on, as code does and an Autark document that loads or computes, and
+    that has not run here, is a row with no schema. Each row carries the
     ``circle`` of this node its value arrives on, which the child reads as
     ``input_<circle>``, and ``argIndex`` when it is one of several values a
     node with no code gathered on that circle (``input_<circle>[argIndex]``).
@@ -509,9 +512,11 @@ def _upstream_outputs_for(
         graph = parse_workflow_dict(spec or {})
     except Exception:
         return []
+    makers = {node.id for node in graph.nodes
+              if node.category == "code" or autk_spec_kind.hands_on_its_own(node.content)}
 
     def _row(nid: str, circle: int, arg_index: int | None) -> dict:
-        record = wave_outputs[nid]
+        record = wave_outputs.get(nid) or {"nodeId": nid}
         row = {k: v for k, v in record.items() if k != "output"}
         row["circle"] = circle
         if arg_index is not None:
@@ -544,12 +549,11 @@ def _upstream_outputs_for(
                 # Through a node with no code: several values gather, in order,
                 # on the one circle of this node it feeds.
                 here, item = circle, (index if len(ups) > 1 else arg_index)
-            if up in wave_outputs:
+            if up in wave_outputs or up in makers:
                 rows.append(_row(up, here, item))
             else:
-                # A node with no recorded output of its own (a pool, or one
-                # that has not run): look through it, keeping the order the
-                # child will read by.
+                # A node with no output of its own (a pool): look through it,
+                # keeping the order the child will read by.
                 rows.extend(_walk(up, here, item, depth + 1))
         return rows
 

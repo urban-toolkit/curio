@@ -41,6 +41,7 @@ from utk_curio.backend.app.agents.domain.contracts import (
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
+from utk_curio.backend.app.agents.domain import upstream_schema
 
 #: The summary kinds emptiness is defined for. A ``VALUE``, a ``dict``, a raster
 #: or a plot has no row count, and inventing one would be a guess.
@@ -65,18 +66,14 @@ def row_count(summary: dict | None) -> int | None:
     if kind in COUNTABLE_KINDS:
         count = summary.get("rowCount")
         return int(count) if isinstance(count, int) else None
-    if kind == "parts":
-        # Several inputs are a LIST of frames: the row count is the total across the
-        # parts, so "empty" means every part is empty.
-        total = 0
-        seen = False
-        for part in summary.get("parts") or []:
-            part_count = row_count(part if isinstance(part, dict) else None)
-            if part_count is not None:
-                seen = True
-                total += part_count
-        return total if seen else None
-    return None
+    # Several inputs are a LIST of frames: the row count is the total across the
+    # parts, so "empty" means every part is empty. Nothing says so of the parts
+    # left out, nor of a raster or a text beside the tables of a dict.
+    counts = [row_count(part) for part in summary.get("parts") or []]
+    known = [count for count in counts if count is not None]
+    if not known or summary.get("partsElided") or (kind == "dict" and len(known) < len(counts)):
+        return None
+    return sum(known)
 
 
 def is_empty(summary: dict | None) -> bool:
@@ -132,8 +129,17 @@ def _sampled_rows(summary: dict | None) -> list[dict]:
     return [row for one in [summary, *parts] for row in one.get("sampleRows") or [] if isinstance(row, dict)]
 
 
+def _with_values(summary: dict | None) -> set[str]:
+    """The columns a row of the preview holds a value of, as their dtype says:
+    the rows a summary shows are the first few of those."""
+    return {column["name"] for column in upstream_schema.columns_in(summary or {})
+            if column.get("dtype") not in (None, "unknown", "geometry")}
+
+
 def null_columns(summary: dict | None) -> list[str]:
-    """Columns whose every SAMPLED value is null (memo dev/137).
+    """Columns whose every SAMPLED value is null (memo dev/137): in every row
+    the preview read, past those the summary shows, so a mean of four rows,
+    blank in the first three, is none.
 
     dev/133's own **F1**: a result can be non-empty and still contain nothing.
     The owner's `7a27b702` is the proof — a ``how="left"`` join on keys that
@@ -145,11 +151,11 @@ def null_columns(summary: dict | None) -> list[str]:
     what the evidence supports, and that is what the refusal says. A summary
     with no sample rows yields nothing — an unverifiable claim is never made.
     """
-    samples = _sampled_rows(summary)
+    samples, filled = _sampled_rows(summary), _with_values(summary)
     empty: list[str] = []
     for name in column_names(summary):
         seen = [row[name] for row in samples if name in row]
-        if seen and all(value is None for value in seen):
+        if seen and name not in filled and all(value is None for value in seen):
             empty.append(name)
     return empty
 
@@ -160,10 +166,11 @@ _HOLDS_ANY = frozenset({"parts", "list", "tuple", "outputs", "dict"})
 
 def says_its_columns(schema: object) -> bool:
     """Whether an input's summary says which columns it brings: a table's
-    does, and a raster or a number brings none. One with no summary, or a list
-    or a dict of things no column of which is named, may bring any: what an
-    Autark node loads is one list of layers, more than a preview holds."""
-    if not isinstance(schema, dict):
+    does, and a raster or a number brings none. One with no summary, one that
+    leaves some out, or a list or a dict of things no column of which is named,
+    may bring any: what an Autark node loads is one list of layers, more than a
+    preview holds."""
+    if upstream_schema.leaves_out(schema):
         return False
     return bool(column_names(schema)) or "texts" in schema or schema.get("kind") not in _HOLDS_ANY
 
@@ -314,7 +321,7 @@ def created_null_columns(
         return []
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     told = bool(inputs) and all(says_its_columns(schema) for schema in inputs)
-    blank = all(value is None for row in _sampled_rows(summary) for value in row.values())
+    blank = not _with_values(summary) and all(value is None for row in _sampled_rows(summary) for value in row.values())
     if blank and code is not None and not told:
         return nulls
     arrived_empty: set = set()
@@ -332,7 +339,7 @@ def created_null_columns(
     made = set(column_names(summary)) - described - answers
     if told and 2 * len(made.intersection(nulls)) >= len(made):
         answers = answers | made
-    if not told or len(inputs) > 1 or inputs[0].get("kind") == "parts":
+    if not told or len(inputs) > 1 or inputs[0].get("parts"):
         answers = answers | described
     return [name for name in emptied if name in answers]
 

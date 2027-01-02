@@ -86,7 +86,9 @@ export const ValidationBlock: React.FC<{ validation: Validation }> = ({ validati
                     : attempt.verdict === "not-executable"
                       ? documentValidated(validation)
                         ? "validated against its grammar, not executed"
-                        : "not executable: no code to run, nothing ran"
+                        : validation.evidence?.browserInput
+                          ? "not run"
+                          : "not executable: no code to run, nothing ran"
                       : attempt.verdict}
                   {attempt.kind && attempt.verdict !== "pass" && attempt.verdict !== "not-executable" ? ` · ${attempt.kind}` : ""}
                   {attempt.source === "current content" ? " · the node's current code" : ""}

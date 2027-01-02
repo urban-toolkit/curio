@@ -267,6 +267,14 @@ def loads_data(spec_text) -> bool:
         isinstance(source, dict) and "after" not in source for source in spec["data"])
 
 
+def hands_on_its_own(spec_text) -> bool:
+    """Whether a node hands on tables its document, given as text, loads or
+    computes, rather than its input as it came: never one that holds no Autark
+    document."""
+    spec = _parsed(spec_text)
+    return classify_autk_spec(spec) != "unknown" and not only_draws_its_input(spec)
+
+
 def only_a_browser_makes(spec_text) -> bool:
     """Whether what an Autark node hands on, its document given as text, only
     a browser makes: it computes, or it draws and loads data of its own. One
