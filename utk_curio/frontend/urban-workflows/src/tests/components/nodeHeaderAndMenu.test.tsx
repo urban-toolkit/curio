@@ -698,12 +698,14 @@ describe("zoomed out", () => {
   });
 
   test.each([
-    ["says what it does, where its manifest does, in the place of its settings and of what it gives", TRIPS,
+    ["says what it does, where its manifest does, in the place of its settings and of what it gives", TRIPS, undefined,
       ["Trips that start or end in each place"], []],
-    ["says its settings and what it gives, where its manifest does not", ICON_ONLY, [], ["Reach: 30", "Gives a table"]],
-  ])("a node %s", (_what, nodeType, does, facts) => {
+    ["says its settings and what it gives, where its manifest does not", ICON_ONLY, undefined, [], ["Reach: 30", "Gives a table"]],
+    ["says the text Node settings gave it, over its manifest's", TRIPS, { summary: "Trips by taxi" }, ["Trips by taxi"], []],
+    ["says its settings again, once Node settings emptied its text", TRIPS, { summary: "" }, [], ["Reach: 30", "Gives a table"]],
+  ])("a node %s", (_what, nodeType, packageTemplateConfig, does, facts) => {
     const widgets = [{ name: "reach", type: "number", label: "Reach", default: 30 }];
-    draw({ nodeType, widgets }, { output: { code: "success", content: "", outputType: "dataframe" } as any });
+    draw({ nodeType, widgets, packageTemplateConfig }, { output: { code: "success", content: "", outputType: "dataframe" } as any });
     zoom(0.3);
     const words = (kind: string) => Array.from(summary()!.querySelectorAll(`[data-curio-summary-${kind}]`), (el) => el.textContent);
     expect([words("does"), words("fact")]).toEqual([does, facts]);

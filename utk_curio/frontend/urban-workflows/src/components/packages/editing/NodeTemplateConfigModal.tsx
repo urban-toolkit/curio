@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ModalShell from "../../ModalShell";
 import type { Editor, Engine } from "../../../services/packages";
 import type { CanvasTemplateConfig } from "../../../utils/canvasTemplateConfig";
-import { canvasTemplateConfigFromDescriptor } from "../../../utils/canvasTemplateConfig";
+import { canvasTemplateConfigFromDescriptor, MAX_SUMMARY } from "../../../utils/canvasTemplateConfig";
+import { isNoteType } from "../../../utils/nodeTitle";
 import { tryGetNodeDescriptor } from "../../../registry/nodeRegistry";
 import { NodeTemplateId } from "../../../registry/types";
 import { TemplatePortEditor } from "./TemplatePortEditor";
@@ -119,6 +120,26 @@ export function NodeTemplateConfigModal({
             onChange={(e) => patch({ description: e.target.value })}
           />
         </div>
+
+        {/* Zoomed out, a node that loads data says what it loads, and a note its own words. */}
+        {desc.loadsDataset || isNoteType(nodeType) ? null : (
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor="kind-config-summary">
+              Summary
+            </label>
+            <input
+              id="kind-config-summary"
+              className={styles.input}
+              maxLength={MAX_SUMMARY}
+              aria-describedby="kind-config-summary-hint"
+              value={config.summary ?? desc.summary ?? ""}
+              onChange={(e) => patch({ summary: e.target.value })}
+            />
+            <p id="kind-config-summary-hint" className={styles.hint}>
+              What the node does, in at most {MAX_SUMMARY} characters. Zoomed out, the node shows it in place of its settings.
+            </p>
+          </div>
+        )}
 
         <p className={styles.sectionTitle}>Editor</p>
         <div className={styles.row}>

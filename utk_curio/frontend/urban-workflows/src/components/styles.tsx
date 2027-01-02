@@ -15,7 +15,7 @@ import {
 import { resolveNodeDisplayLabel } from "../utils/palettePackageFactoryDraft";
 import { colorForCategory } from "../constants/nodeCategoryPalette";
 import type { CanvasTemplateConfig } from "../utils/canvasTemplateConfig";
-import { readCanvasTemplateConfig } from "../utils/canvasTemplateConfig";
+import { nodeSummary, readCanvasTemplateConfig } from "../utils/canvasTemplateConfig";
 import { HeaderIconButton } from "./HeaderIconButton";
 import { useTooltipContent } from "./tooltip/useTooltipContent";
 import {
@@ -1053,7 +1053,7 @@ export const NodeContainer = ({
                             <NodeSummary
                                 {...standIn}
                                 loads={loads}
-                                does={loads ? undefined : packageDescriptor?.summary}
+                                does={loads ? undefined : nodeSummary(data, packageDescriptor)}
                                 facts={() => loads
                                     ? loadedFacts(loads)
                                     : [...settingFacts(data.widgets), givesFact(givenType)].filter((fact): fact is string => fact !== null)}
