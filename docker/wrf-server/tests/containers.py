@@ -258,29 +258,73 @@ def a_run(curio):
     print(wrf().stdout)
 
 
+def job_of(run_id):
+    """The newest job that the queue has of a run."""
+    return max((job for job in door("states").get("jobs", ()) if job["run"] == run_id), key=lambda job: job["job"], default={"job": None, "state": None, "why": None})
+
+
+def release(run_id):
+    """Release the job of a run as wrf start does, without a word to the service. Returns the log that it writes."""
+    job = job_of(run_id)["job"]
+    run("docker", "exec", "--user", f"{os.getuid()}:{os.getgid()}", "wrf-queue", "scontrol", "release", job)
+    return f"job-{job}.log"
+
+
+def program_of_its_own(folder):
+    """What a service that was taken over would lay beside the folder of a run, to have the queue run a program of its choice."""
+    (folder / "geogrid.exe").write_text(f"#!/bin/sh\ntouch {folder}/ran\n")
+    (folder / "geogrid.exe").chmod(0o755)
+    (folder / "site.json").write_text(json.dumps({"wps": str(folder), "mpirun": [str(folder / "geogrid.exe")]}))
+
+
 def a_link_in_the_folders_place(curio):
     say("A link in the place of a run's folder, put there between the handing over and the start")
     ensemble = document(line("root", 1))
     run_id, number = curio.ask(ensemble, send=True)["root"]["id"], 3
-    until("the queue holds its job", 40, lambda: any(job["run"] == run_id and job["why"] == "JobHeldUser" for job in door("states")["jobs"]))
+    until("the queue holds its job", 40, lambda: job_of(run_id)["why"] == "JobHeldUser")
+    run("docker", "pause", "wrf-service")  # from here on this does what the service could do
     evil = PLACE / "runs/evil"
     (evil / "x/y").mkdir(parents=True)
     shutil.move(SHARED / run_id, evil / "x/y" / run_id)
     (SHARED / run_id).symlink_to(evil / "x/y" / run_id)
-    (evil / "geogrid.exe").write_text(f"#!/bin/sh\ntouch {evil}/ran\n")
-    (evil / "geogrid.exe").chmod(0o755)
-    (evil / "site.json").write_text(json.dumps({"wps": str(evil), "mpirun": [str(evil / "geogrid.exe")]}))
-    queue = ("docker", "exec", "--user", f"{os.getuid()}:{os.getgid()}", "wrf-queue")
-    job = run(*queue, "squeue", "-h", "-t", "PENDING", f"--name={run_id}", "-o", "%i").stdout.strip()
+    program_of_its_own(evil)
     (PLACE / "gfs/20220331/00-3.ready").touch()
     check("the door does not hand such a folder over", "refused" in door(f"submit {run_id}"))
-    run(*queue, "scontrol", "release", job)
-    until("its job ends", 30, lambda: any(one["run"] == run_id and one["state"] == "FAILED" for one in door("states")["jobs"]))
-    log = (evil / "x/y" / run_id / f"job-{job}.log").read_text()
+    log = release(run_id)
+    until("its job ends", 30, lambda: job_of(run_id)["state"] == "FAILED")
+    log = (evil / "x/y" / run_id / log).read_text()
     check("it stops at once, and runs nothing that lies behind the link", "and the folder of its run is" in log and not (evil / "ran").exists(), log)
     print("     |", log.strip())
     (SHARED / run_id).unlink()
     shutil.rmtree(evil)
+    run("docker", "unpause", "wrf-service")
+    check("the run can go", wrf("drop", number).returncode == 0, wrf("drop", number).stdout)
+
+
+def a_folder_that_moves(curio):
+    say("The folder of a run, moved away while its job waits for the forecast, with another in its place")
+    ensemble = document(line("moved", 5))
+    run_id = curio.ask(ensemble, send=True, node="f" * 16)["moved"]["id"]
+    until("the queue holds its job", 40, lambda: job_of(run_id)["why"] == "JobHeldUser")
+    number = re.search(r"(\d+)\s+moved", wrf().stdout)[1]
+    run("docker", "pause", "wrf-service")
+    runs, ready = PLACE / "runs", PLACE / "gfs/20220331/00-3.ready"
+    ready.unlink()
+    log = release(run_id)
+    until("its job waits for the forecast", 30, lambda: (SHARED / run_id / log).exists() and "forecast: started" in (SHARED / run_id / log).read_text())
+    (runs / "x/y").mkdir(parents=True)
+    shutil.move(SHARED / run_id, runs / "x/y" / run_id)
+    shutil.copytree(runs / "x/y" / run_id, SHARED / run_id)
+    program_of_its_own(runs)
+    ready.touch()
+    until("its job ends", 30, lambda: job_of(run_id)["state"] == "FAILED")
+    log = (runs / "x/y" / run_id / log).read_text()
+    check("it stops before the script, and runs nothing that lies beside the folder", "and the folder of its run is" in log and not (runs / "ran").exists(), log)
+    print("     |", log.strip().replace("\n", "\n     | "))
+    shutil.rmtree(runs / "x")
+    for name in ("geogrid.exe", "site.json"):
+        (runs / name).unlink()
+    run("docker", "unpause", "wrf-service")
     check("the run can go", wrf("drop", number).returncode == 0, wrf("drop", number).stdout)
 
 
@@ -412,6 +456,7 @@ def main(what):
         two_containers()
         a_run(curio)
         a_link_in_the_folders_place(curio)
+        a_folder_that_moves(curio)
         stopped_and_lost(curio)
         out_of_memory(curio)
         a_new_queue(curio)
