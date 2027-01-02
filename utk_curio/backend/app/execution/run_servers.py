@@ -357,22 +357,21 @@ class _Connection(http.client.HTTPSConnection):
 
 def _told_by(
     server: Server, method: str, path: str, most: int, within: float, body: bytes | None = None,
-) -> tuple[int, bytes]:
+) -> tuple[int, bytearray]:
     """What *server* answers to one request: its status and its body, of which
-    no more than one byte past *most* is read. All of it ends *within* seconds,
-    whatever the server does. It follows no redirect and knows no proxy. Raises
-    :class:`NoAnswer`."""
+    no more than one byte past *most* is read, in as much memory as it has
+    bytes. All of it ends *within* seconds, whatever the server does. It follows
+    no redirect and knows no proxy. Raises :class:`NoAnswer`."""
     deadline = egress.Deadline(within)
     connection = _Connection(server, deadline)
     try:
         headers = {"Authorization": f"Bearer {server.key}", "Content-Type": "application/json", "Connection": "close"}
         connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
-        parts, left = [], most + 1
-        while left and (part := response.read1(min(left, _PIECE))):
+        told = bytearray()
+        while len(told) <= most and (part := response.read1(min(most + 1 - len(told), _PIECE))):
             deadline.check()
-            parts.append(part)
-            left -= len(part)
+            told += part
         deadline.check()
     except ssl.SSLCertVerificationError:
         raise NoAnswer(
@@ -391,4 +390,4 @@ def _told_by(
         connection.close()
         deadline.stop()
     _silent.pop(server.name, None)
-    return response.status, b"".join(parts)
+    return response.status, told

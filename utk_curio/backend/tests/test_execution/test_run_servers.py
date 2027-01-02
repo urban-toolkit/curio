@@ -25,6 +25,7 @@ import os
 import socket
 import threading
 import time
+import tracemalloc
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -35,7 +36,14 @@ from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.execution import run_servers, server_runs_store as store
 from utk_curio.backend.app.runs import kept
-from utk_curio.backend.tests._support.run_server import RunServer, asked_by_this_curio, dripping, saying, silent
+from utk_curio.backend.tests._support.run_server import (
+    RunServer,
+    asked_by_this_curio,
+    dripping,
+    in_single_bytes,
+    saying,
+    silent,
+)
 from utk_curio.common import server_runs
 
 LOADS = "    return curio_load_runs(input_0)\n"
@@ -302,6 +310,22 @@ def test_a_file_that_drips_ends_with_the_downloads_time(server, monkeypatch):
     server.instead = dripping(0.5)
 
     assert _refused(lambda: _says(_bring())) == NO_ANSWER
+
+
+def test_a_body_that_comes_byte_by_byte_takes_as_much_memory_as_it_has_bytes(server):
+    """A server sets how its answer is cut, and four files of a run come at once."""
+    body = b"0123456789abcdef" * 12_500
+    server.instead = in_single_bytes(body)
+
+    tracemalloc.start()
+    try:
+        status, told = run_servers._told_by(config.RUN_SERVERS["localhost"], "GET", "/files/any", len(body), 120)
+        _now, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert (status, bytes(told)) == (200, body)
+    assert most < 15 * len(body), f"{len(body):,} bytes took {most:,}"
 
 
 def _says(brought: run_servers.Brought) -> None:
@@ -683,7 +707,7 @@ def test_a_lookup_that_finds_no_place_goes_without_an_answer(server):
     try:
         assert places == [True] * 8 and _seen() != _seen() and server.asked == []
     finally:
-        for _place in places:
+        for _ in places:
             run_servers._LOOKUPS.release()
     assert _seen() == _seen()
 

@@ -13,7 +13,7 @@ last request named, by asker and run name, and drops a run on hold that no asker
 names any more. :class:`RunServer` can be derived from.
 
 ``instead`` has it do something else than answer: :func:`silent`,
-:func:`dripping` or :func:`saying`. :func:`asked_by_this_curio` has this process
+:func:`dripping`, :func:`in_single_bytes` or :func:`saying`. :func:`asked_by_this_curio` has this process
 know it, and no other.
 """
 
@@ -243,6 +243,16 @@ def dripping(every: float, *, body: bool = True):
             talk.wfile.write(b" " if body else b"H")
             talk.wfile.flush()
     return drip
+
+
+def in_single_bytes(body: bytes):
+    """Answer *body*, each byte of it as a part of its own."""
+    sent = b"".join(b"1\r\n%c\r\n" % byte for byte in body) + b"0\r\n\r\n"
+
+    def send(talk: "_Talk") -> None:
+        with contextlib.suppress(OSError):  # who asked may read no further
+            talk.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + sent)
+    return send
 
 
 def saying(status: int, body: bytes | dict = b"", **headers: str):
