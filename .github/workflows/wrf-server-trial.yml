@@ -1,7 +1,7 @@
 name: WRF server trial
 
-# Tries runs of a weather model on the image that an earlier run of this workflow built, side by side, each on a machine
-# of its own. Nothing of Curio's is built or tested here, and this branch is not for main.
+# Adds one line to the image that an earlier run of this workflow built, and tries runs of a weather model on it, side by
+# side, each on a machine of its own. Nothing of Curio's is built or tested here, and this branch is not for main.
 on:
   push:
     branches: [tmp/wrf-server-trial]
@@ -14,13 +14,9 @@ env:
   IMAGE_RUN: "53322085895"
 
 jobs:
-  run:
+  mend:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        runs: [closure26, noedmf, noseaice]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
@@ -28,6 +24,36 @@ jobs:
           name: image
           run-id: ${{ env.IMAGE_RUN }}
           github-token: ${{ github.token }}
+      - name: One line more
+        run: |
+          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
+          docker build --progress plain -t wrf:4.8.1 -f wrf/Dockerfile.mended wrf
+          docker save wrf:4.8.1 | zstd -q -3 -T0 -o image.tar.zst && ls -l image.tar.zst
+      - uses: actions/upload-artifact@v6
+        with:
+          name: image-mended
+          path: image.tar.zst
+          retention-days: 5
+          compression-level: 0
+
+  run:
+    needs: mend
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runs: asis, hours: 3, copy: 1 }
+          - { runs: asis, hours: 3, copy: 2 }
+          - { runs: asis, hours: 3, copy: 3 }
+          - { runs: asis, hours: 3, copy: 4 }
+          - { runs: day, hours: 24, copy: 1 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: image-mended
       - name: Place
         run: |
           zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
@@ -36,50 +62,6 @@ jobs:
       - name: Queue
         run: bash "$HOME/wrf/setup/up.sh"
       - name: Data
-        run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 3
+        run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 ${{ matrix.hours }}
       - name: Runs
         run: bash wrf/trial.sh "$HOME/wrf" ${{ matrix.runs }}
-
-  first-bad-number:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # As fast as the real one, with its numbers, and it stops at the first bad one.
-          - build: traps
-            flags: -g -fbacktrace -ffpe-trap=invalid,zero,overflow
-          # Every number that the code never sets is one that stops it.
-          - build: unset
-            flags: -g -fbacktrace -ffpe-trap=invalid -finit-real=snan -finit-derived
-          # WRF's own, which looks at the bounds of every array too, and is slow.
-          - build: full
-            configure: -D
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: image
-          run-id: ${{ env.IMAGE_RUN }}
-          github-token: ${{ github.token }}
-      - name: Place
-        run: |
-          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
-          mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-          lscpu | grep -E 'Model name|^CPU\(s\)'
-      - name: Data and build
-        run: |
-          bash "$HOME/wrf/setup/get_data.sh" 20220331 00 3 > data.txt 2>&1 & data=$!
-          docker build -t wrf:4.8.1 -f wrf/Dockerfile.debug --build-arg JOBS=4 --build-arg CONFIGURE="${{ matrix.configure }}" --build-arg FLAGS="${{ matrix.flags }}" wrf > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
-          grep -E 'FCDEBUG|FCOPTIM' build.txt
-          wait "$data"; tail -2 data.txt
-      - name: Queue
-        run: bash "$HOME/wrf/setup/up.sh"
-      - name: Runs
-        env:
-          MOST_MINUTES: 45
-        run: bash wrf/trial.sh "$HOME/wrf" asis
-      - name: Where
-        if: always()
-        run: python3 wrf/where.py "$HOME/wrf/runs/trial/asis"

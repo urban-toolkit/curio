@@ -1,0 +1,12 @@
+# The image of the trial with the line that MYNN's driver lacks: without snow in the microphysics, snow is zero, as cloud
+# water and ice are. The scheme's own repository has it since. That one file is compiled anew, and the programs with it.
+FROM wrf:4.8.1
+RUN set -e; cd /opt/WRF \
+ && file=phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90 && ls -l phys/module_bl_mynnedmf_driver.F "$file" \
+ && test "$(grep -c '^ *sqi(k) = zero' "$file")" = 1 && ! grep -q '^ *sqs(k) = zero' "$file" \
+ && sed -i 's/^\( *\)sqi(k) = zero.*/&\n\1sqs(k) = zero/' "$file" \
+ && grep -n -B3 -A2 'sqs(k) = zero' "$file" \
+ && cp main/wrf.exe before.exe && touch phys/module_bl_mynnedmf_driver.F "$file" \
+ && { ./compile -j 4 em_real > compile.mended.log 2>&1 || true; } \
+ && grep -n 'sqs(k) = zero' phys/module_bl_mynnedmf_driver.f90 \
+ && test -x main/wrf.exe && ! cmp -s main/wrf.exe before.exe && rm before.exe && ls -l main/*.exe
