@@ -157,17 +157,22 @@ class Desk:
     def _stop(self, run):
         if run["state"] not in (WAITS, RUNNING) or run["whole"]:
             return {"refused": f"Run {run['number']} does not go." + (f" wrf drop {run['number']} takes it away." if run["state"] == ON_HOLD else "")}
+        return self._end(run, "is stopped. Its finished hours stay")
+
+    def _end(self, run, words):
         try:
             self.work.stop(run)
         except ValueError as refused:
             return {"refused": f"Run {run['number']} {refused}."}
-        return {"text": f"Run {run['number']} is stopped. Its finished hours stay."}
+        return {"text": f"Run {run['number']} {words}."}
 
     def _drop(self, run):
-        if not self.store.drop(run["id"]):
-            return {"refused": f"Run {run['number']} is not on hold, or has hours of an earlier start."}
-        self.work.rounds[self.work.look].set()
-        return {"text": f"Run {run['number']} is gone."}
+        if self.store.drop(run["id"]):
+            self.work.rounds[self.work.look].set()
+            return {"text": f"Run {run['number']} is gone."}
+        if run["state"] != ON_HOLD:
+            return {"refused": f"Run {run['number']} is not on hold."}
+        return self._end(run, "has hours of an earlier start, which stay. It is out of the queue, and counts as stopped")
 
     def _show(self, run):
         about = run["about"]

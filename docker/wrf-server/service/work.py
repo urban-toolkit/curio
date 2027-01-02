@@ -108,6 +108,11 @@ def in_gb(forecast, folder):
     return f"{forecast + folder} GB on disk, {forecast} for its forecast and {folder} for its folder"
 
 
+def released(job):
+    """Whether a person has released a job, and it has not ended."""
+    return job is not None and job["state"] in LIVE and not job["why"].startswith("JobHeld")
+
+
 def gmt(moment):
     return datetime.fromtimestamp(moment, timezone.utc).strftime("%Y-%m-%d %H:%M GMT")
 
@@ -230,7 +235,7 @@ class Work:
             jobs = self.door("states")
             live = self.store.live()
             self._each([run for run in live if run["state"] != ON_HOLD and not run["whole"]], lambda run: self._told(run, jobs.get(run["id"])))
-            self._each([run for run in live if run["state"] == ON_HOLD and jobs.get(run["id"], {}).get("state") not in LIVE], self.hand_over)
+            self._each([run for run in live if run["state"] == ON_HOLD], lambda run: self._held(run, jobs.get(run["id"])))
             for run in {run for run, job in jobs.items() if job["state"] in LIVE} - {run["id"] for run in live}:
                 self.door(f"stop {run}")
                 if not self.store.found([run]):
@@ -255,6 +260,13 @@ class Work:
             raise QueueSilent("the queue took no job")
         return job["job"]
 
+    def _held(self, run, job):
+        """Hand a run on hold over, unless the queue has its job. Once that is released all the same, the run counts as started."""
+        if job is None or job["state"] not in LIVE:
+            self.hand_over(run)
+        elif released(job):
+            self.store.update(run, state=WAITS, started=self.store.clock(), ended=None, job=job["job"], whole=0, unread=1, heavy=1)
+
     def log(self, run):
         """The end of the log of a run's last start."""
         try:
@@ -271,8 +283,8 @@ class Work:
         else:
             state = job["state"]
         ended = {"ended": run["ended"] or now, "step": None, "left_s": None}
-        if state == "PENDING" and job["why"] == "JobHeldUser" and now - run["started"] > 60:
-            news = {"state": ON_HOLD, "started": None}  # it was marked as started, and then not released
+        if state == "PENDING" and not released(job) and now - run["started"] > 60:
+            news = {"state": ON_HOLD, "started": None, "ended": now, "unread": 0}  # it was marked as started, and then not released
         elif state == "PENDING":
             news = {"state": WAITS}
         elif state in LIVE:
@@ -416,11 +428,12 @@ class Work:
         now = self.store.clock()
         for run in self.store.rows("SELECT * FROM runs WHERE state = 'on hold' AND asked < ?", (now - KEEP_ON_HOLD,)):
             self.store.drop(run["id"])
-        # The files of a failed run that is whole are kept the longest, as its hours can be read again.
-        ended = self.store.rows("SELECT *, state = 'failed' AND whole AS last FROM runs WHERE heavy = 1 AND unread = 0 "
-                                "AND state IN ('done', 'failed', 'stopped') ORDER BY last, ended")
-        self._each(ended, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < (LEAST if run["last"] else CLEAR_BELOW) else None)
         self._drop_forecasts(now)
+        # The files of a failed run that is whole are kept the longest, as its hours can be read again. A run on hold has some when
+        # it was started before.
+        old = self.store.rows("SELECT *, state = 'failed' AND whole AS last FROM runs WHERE heavy = 1 AND unread = 0 "
+                              "AND state IN ('done', 'failed', 'stopped', 'on hold') ORDER BY last, state = 'on hold', ended")
+        self._each(old, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < (LEAST if run["last"] else CLEAR_BELOW) else None)
         if self.free() < LEAST:
             for run in self.ahead():
                 if run["state"] == RUNNING:
@@ -431,6 +444,8 @@ class Work:
         with self.hands:  # so that nobody starts it meanwhile
             now = self.store.numbered(run["number"])
             if (now["state"], now["attempt"]) != (run["state"], run["attempt"]):
+                return
+            if run["state"] == ON_HOLD and released(self.door("states").get(run["id"])):
                 return
             folder, settings = self.folder(run), json.loads(run["files"])
             if folder.is_dir():

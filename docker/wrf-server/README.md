@@ -97,7 +97,7 @@ $ wrf start 12 13
 | `wrf stop 12` | Stops a run. Its finished hours stay |
 | `wrf show 12` | Says what a run is, and what it needs on disk |
 | `wrf log 12` | Shows the last lines of its log |
-| `wrf drop 12` | Takes a run on hold away |
+| `wrf drop 12` | Takes a run on hold away. One that has hours of an earlier start keeps them, and counts as stopped |
 | `wrf drop --of ana` | Takes away all that one person has on hold |
 | `wrf key curio.your-uni.edu` | Prints the section for a Curio, and makes its key the first time |
 

@@ -294,6 +294,68 @@ def test_a_run_that_was_not_released_is_on_hold_again_after_a_minute(place):
     assert "refused" not in place.tell("start", 1)
 
 
+def on_hold_again(place, outputs=0):
+    """A run that failed after so many outputs, was started again, and not released. It is on hold."""
+    run = started(place)
+    place.model(run, outputs=outputs)
+    (place.folder(run) / "prepared.json").write_text("{}")
+    place.ends(run, "FAILED", "wrf: failed with code 1")
+    place.round()
+    place.tell("start", 1)
+    place.ahead = 61
+    place.work.look()
+    assert place.store.numbered(1)["state"] == ON_HOLD
+    return run
+
+
+def test_a_run_that_is_released_late_counts_as_started_and_gets_to_its_end(place):
+    run = on_hold_again(place)
+    place.queue.says(run["id"], "PENDING", "Resources")
+    place.round()
+    assert place.ask(ensemble("root"))["root"]["state"] == WAITS and [one["number"] for one in place.work.ahead()] == [1]
+    place.model(run, outputs=3)
+    place.round()
+    said = place.ask(ensemble("root"))["root"]
+    assert (said["state"], said["step"], said["done"]) == (RUNNING, "wrf", 1)
+
+    place.model(run, outputs=1, first=3)
+    place.ends(run)
+    place.round()
+    said = place.ask(ensemble("root"))["root"]
+    assert (said["state"], said["done"], len(said["files"]), len(place.queue.jobs)) == (DONE, 3, 4, 2)
+
+
+def test_a_run_on_hold_gives_back_the_disk_that_an_earlier_start_took(place):
+    run = on_hold_again(place, outputs=3)
+    prepared = place.folder(run) / "prepared.json"
+    place.work.tidy()
+    assert prepared.exists()
+
+    place.disk = 59 * GB
+    place.queue.says(run["id"], "RUNNING")  # it was released just now
+    place.work.tidy()
+    assert prepared.exists()
+    place.queue.says(run["id"], "PENDING", "JobHeldUser")
+    place.work.tidy()
+    assert sorted(path.name for path in place.folder(run).iterdir()) == ["forecast.txt", "job-1.log", "namelist.input", "namelist.wps", "run.json"]
+    place.disk = 400 * GB
+    assert place.tell("start", 1)["text"] == " 1    root   starts now" and len(place.queue.jobs) == 2
+
+
+def test_a_run_on_hold_that_has_hours_is_dropped_from_the_queue_and_keeps_them(place):
+    run = on_hold_again(place, outputs=3)
+    place.queue.refuses = "slurmctld is away"
+    with pytest.raises(work.QueueSilent):
+        place.tell("drop", 1)
+    place.queue.refuses = None
+
+    assert place.tell("drop", 1) == {"text": "Run 1 has hours of an earlier start, which stay. It is out of the queue, and counts as stopped."}
+    place.round()
+    said = place.ask(ensemble("root"))["root"]
+    assert (said["state"], said["done"], len(said["files"]), said["new"]) == (STOPPED, 1, 2, False)
+    assert place.queue.job(run["id"])["state"] == "CANCELLED" and "starts now" in place.tell("start", 1)["text"]
+
+
 @pytest.mark.parametrize("state, log, words", [
     ("FAILED", "wrf: failed with code 139. Its last lines:\n \x1b[31mSIGSEGV\x1b[0m: <b>Segmentation fault</b>\n\n",
      "wrf: failed with code 139. Its last lines:\n[31mSIGSEGV [0m: <b>Segmentation fault</b>"),
@@ -736,7 +798,7 @@ def test_stop_drop_and_show(place):
     assert place.tell("stop", 2)["refused"] == "Run 2 does not go. wrf drop 2 takes it away."
     assert place.tell("stop", 1)["text"] == "Run 1 is stopped. Its finished hours stay."
     assert place.ask(ensemble("root"), send=False)["root"]["says"] == f"It was stopped on {NAME}."
-    assert place.tell("drop", 1)["refused"] == "Run 1 is not on hold, or has hours of an earlier start."
+    assert place.tell("drop", 1)["refused"] == "Run 1 is not on hold."
     assert place.tell("drop", 3)["text"] == "Run 3 is gone." and place.tell("drop", 3)["refused"] == "There is no run 3."
     assert place.tell("drop", 99)["refused"] == "There is no run 99." and place.tell("explode", 2)["refused"] == "The command does not know this."
     shown = place.tell("show", 2)["text"]
