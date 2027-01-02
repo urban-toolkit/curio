@@ -28,7 +28,7 @@ The look itself comes from the request: the caller describes the appearance, and
 
 ## Dependencies
 
-Ground every dependency in what you were given: a package dependency names a dirName from "existingPackages". Every dependency goes in the request's own "dependencies", never in the manifest, and declares a version rather than "*": a Python library the lowest its code needs, such as ">=2.1", since it must fit the version Curio runs on. JavaScript dependencies are bundled by the build service into the package's behaviors script; never assume the browser can import them, and never bundle or replace Curio's shared runtime libraries (React, ReactDOM, ReactFlow).
+Ground every dependency in what you were given: a package dependency names a dirName from "existingPackages". Every dependency goes in the request's own "dependencies", never in the manifest, and declares a version rather than "*": a Python library the lowest its code needs and no upper bound, such as ">=2.1", since it must fit the version Curio runs on. JavaScript dependencies are bundled by the build service into the package's behaviors script; never assume the browser can import them, and never bundle or replace Curio's shared runtime libraries (React, ReactDOM, ReactFlow).
 
 ## Your reply
 
