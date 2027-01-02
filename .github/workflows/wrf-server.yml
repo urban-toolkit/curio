@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - run: docker build --progress plain -q -f docker/wrf-server/Dockerfile --target queue --build-arg MODEL=tools -t wrf-queue .
+      - run: docker build --progress plain -f docker/wrf-server/Dockerfile --target queue --build-arg MODEL=tools -t wrf-queue .
       - run: bash docker/wrf-server/explore/queue.sh
 
   service:
@@ -23,6 +23,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: |
-          docker build --progress plain -q -f docker/wrf-server/Dockerfile --target service -t wrf-service .
-          docker build --progress plain -q -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
+          docker build --progress plain -f docker/wrf-server/Dockerfile --target service -t wrf-service .
+          docker build --progress plain -f docker/wrf-server/Dockerfile --target tests -t wrf-tests .
       - run: bash docker/wrf-server/explore/service.sh
