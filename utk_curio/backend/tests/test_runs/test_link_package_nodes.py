@@ -820,6 +820,19 @@ def test_a_run_above_that_read_another_copy_of_a_dataset_says_so(client, flow, s
         _needs(answer, "changed")
 
 
+@pytest.mark.parametrize("call, shows", [("1", True), ("1 or curio_load_runs(None)", False)],
+                         ids=["loads-nothing", "loads-a-servers-runs"])
+def test_a_run_above_that_loads_a_servers_runs_says_so(client, flow, sandbox, call, shows):
+    """Nothing tells what the server had when carol's own run asked it."""
+    hers = _alices(client, flow, *_loading(call))
+    tab = Tab(client, flow, sandbox, hers.pid)
+
+    loaded = tab.run("load", code=f"# node load\nreturn {call}", again=True)
+
+    answer = tab.run("depth", [loaded.output])
+    _shows(answer, hers) if shows else _needs(answer, "changed")
+
+
 @pytest.mark.parametrize("holding", [
     {"dataType": "outputs", "data": [{"dataType": "dataframe", "data": {"hours": [3]}}]},
     {"dataType": "dataframe", "data": {"hours": [3]}},

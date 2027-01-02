@@ -109,7 +109,7 @@ class NodeRun:
     # The same of the runs its code loads from a server (:func:`with_its_runs`).
     its_runs: run_servers.Brought | None = field(default=None, repr=False, compare=False)
     # Whether a server may take the runs it does not have yet for this run
-    # (:func:`sending`): only for one a person starts, a node's own or a run on
+    # (:func:`sends_runs`): only for one a person starts, a node's own or a run on
     # the server. Set by the place that makes the run, never read from a
     # request's body, and off for whatever an agent or a dashboard's viewer runs.
     may_send: bool = field(default=False, repr=False, compare=False)
@@ -1599,7 +1599,7 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
 SAVE_FIRST = "Save the dataflow first. Curio sends the runs of a saved dataflow."
 
 
-def sending(user, run: NodeRun) -> tuple[bool, str | None]:
+def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
     """Whether a server is to take the runs it does not have yet for *run*, and,
     where *user* only has to save the dataflow for that, the words that say so.
 
@@ -1626,7 +1626,7 @@ def bring_its_runs(
     their files here (``run_servers.bring``). The setup on a circle is read as
     *run* reads its input (*access*, looked up here for a run that is not under
     way). *unsent* is said of each run a server does not have and was not sent
-    (:func:`sending`). Code that loads none asks nobody."""
+    (:func:`sends_runs`). Code that loads none asks nobody."""
     from utk_curio.backend.app.packages.service import package_of_node
 
     if server_runs.FUNCTION not in run.code:
@@ -1930,7 +1930,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # Told once, of who asked, before the run may become another account's or
     # leave its dataflow below: from here on what the run may send is what it
     # sends. *found* is what servers tell its lookups, never what it sends.
-    sends, unsent = sending(user, run)
+    sends, unsent = sends_runs(user, run)
     if sends != run.may_send:
         run = replace(run, may_send=sends)
         step = run.result_of or run

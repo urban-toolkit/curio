@@ -539,7 +539,7 @@ def _stage_files(tiles, server_runs):
     try:
         run_dir = make_scratch_dir(str(_shared_data_dir()))
     except OSError as error:
-        raise not_staged(error, "the files it reads") from None
+        raise not_staged(error, "the map tiles it reads" if tiles else "the files of its runs") from None
     try:
         return run_dir, stage_source_tiles(tiles, run_dir), stage_server_runs(server_runs or {}, run_dir)
     except BaseException:

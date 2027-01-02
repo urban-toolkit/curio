@@ -279,6 +279,52 @@ def test_curios_llm_endpoints_are_set_in_every_process_and_put_back_in_every_one
     _signed(start.other)
 
 
+def test_a_tests_server_of_runs_is_one_for_every_process_until_it_is_taken_back(app, start):
+    """Started once, by the process the call reached, which says to every other
+    its address, its port, its key and its certificate."""
+    from utk_curio.backend import config as settings
+    from utk_curio.backend.app.execution import run_servers as asking
+    from utk_curio.common import run_servers
+
+    client, launch = app.test_client(), settings.RUN_SERVERS
+    document = {"hours": 2, "runs": [{"name": "root", "rain": 1}]}
+
+    def asked(**how) -> dict:
+        [run] = asking.ask(settings.RUN_SERVERS["localhost"], document, package="", version="", **how)["runs"]
+        return run
+
+    try:
+        started = _post(client, "run-server", {})
+        here = settings.RUN_SERVERS
+        asked(asker={"name": "rita", "dataflow": "0" * 16, "node": "0" * 16})
+        goes = _post(client, "run-server", {"start": True, "hours": 1})
+        one_hour = asked()
+        refused = _post(client, "run-server", {"hours": "2"})
+        _post(client, "run-server", {"silent": True})
+        with pytest.raises(asking.NoAnswer):
+            asked(within=1.0)
+        _post(client, "run-server", {"silent": False})
+        assert asked() == one_hour
+        taken_back = client.delete("/api/testing/run-server")
+        back = settings.RUN_SERVERS
+    finally:
+        client.delete("/api/testing/run-server")
+        asking._silent.clear()
+        settings.RUN_SERVERS = launch
+
+    assert [answer.status_code for answer in (started, goes, refused, taken_back)] == [200, 200, 400, 200]
+    assert started.get_json() == {"address": "localhost", "asked": []} and list(here) == ["localhost"]
+    assert [ask["send"] for ask in goes.get_json()["asked"]] == [True]
+    assert (one_hour["state"], one_hour["done"], len(one_hour["files"])) == ("running", 1, 1)
+    assert back is launch, "the launch's servers did not come back here"
+    (step, sent), last, *_more = start.other.steps()
+    assert step == "run-servers" and run_servers.parse_servers(sent["file"], "what the other got") == here
+    assert last == ("run-servers", {})
+    _signed(start.other)
+    with pytest.raises(asking.NoAnswer):
+        asking.ask(here["localhost"], document, package="", version="", within=5.0)
+
+
 def test_the_scripted_endpoint_takes_a_model_name_of_a_tests_own(app, start):
     """A test that reads the monitor names the scripted model, so no other
     test's requests count on it; a name that is not a model id is refused

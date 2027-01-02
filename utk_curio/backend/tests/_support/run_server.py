@@ -12,7 +12,8 @@ on hold that no asker names any more. :class:`RunServer` can be derived from, to
 read another document or to write other files.
 
 ``instead`` has it do something else than answer: :func:`silent`,
-:func:`dripping` or :func:`saying`.
+:func:`dripping` or :func:`saying`. :func:`asked_by_this_curio` has this process
+know it, and no other.
 """
 
 from __future__ import annotations
@@ -36,6 +37,20 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from utk_curio.common import run_servers, server_runs
+
+
+@contextlib.contextmanager
+def asked_by_this_curio(monkeypatch, server: "RunServer | None" = None):
+    """A server that listens, *server* or a new one, as the one this process may
+    ask, with nothing known of any from before."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.execution import run_servers as asking
+
+    with server or RunServer() as listens:
+        monkeypatch.setattr(config, "RUN_SERVERS", listens.servers())
+        asking._silent.clear()
+        yield listens
+        asking._silent.clear()
 
 
 @dataclass

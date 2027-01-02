@@ -9,7 +9,7 @@ downloaded (:func:`bring`), and the run's request hands all of it to the
 sandbox. Whoever runs Curio says which servers it may ask
 (``common/run_servers.py``): an address that none of them has is never looked up.
 
-A run that may send (``node_exec.sending``) has the server take the runs it does
+A run that may send (``node_exec.sends_runs``) has the server take the runs it does
 not have. Every other run, and every lookup, only asks what there is.
 
 A result made from an answer is kept under what the answer said
@@ -201,7 +201,9 @@ def bring(
                     f"This Curio may ask no server named {server_runs.words(address, 100)}. Check the address in the "
                     "node above, or ask who runs this Curio to add the server."
                 ))
-            answer = ask(server, document, package=package, version=version, asker=asker and asker(circle))
+            answer = ask(
+                server, document, package=package, version=version, asker=asker and asker(circle), within=ASK_S,
+            )
             _bring_files(server, answer, until, stopped)
             stamps[f"runs:{digest}"] = stamp(answer)
             handed[digest] = {

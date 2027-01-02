@@ -461,8 +461,8 @@ def in_process(workspace):
 
     _worker_init()
 
-    def run(code, **options):
-        return execute_code(textwrap.indent(code, "    "), "", NODE, "", save_dataset=False, **options)
+    def run(code, file_path="", data_type="", **options):
+        return execute_code(textwrap.indent(code, "    "), file_path, NODE, data_type, save_dataset=False, **options)
 
     return run
 
@@ -483,8 +483,10 @@ def isolated(workspace, monkeypatch):
         "ok": False, "stdout": _Zygote.result["stdout"], "stderr": _Zygote.result["stderr"],
     })
 
-    def run(code, **options):
-        return runner.execute_isolated(textwrap.indent(code, "    "), "", NODE, "", config=config, **options)
+    def run(code, file_path="", data_type="", **options):
+        return runner.execute_isolated(
+            textwrap.indent(code, "    "), file_path, NODE, data_type, config=config, **options,
+        )
 
     return run
 

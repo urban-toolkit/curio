@@ -458,7 +458,7 @@ def start_run(
     nothing changed of uses its kept
     result; with *fresh*, those the run is asked for compute it again, every
     node when it names none. With *may_send*, as a person's own start says, its
-    steps may have a server take new runs (``node_exec.sending``). Refused for a guest, for anyone else, while
+    steps may have a server take new runs (``node_exec.sends_runs``). Refused for a guest, for anyone else, while
     *user* runs the dataflow already, and past *user*'s cap, and first of all
     in a process that does not own the dataflow
     (``collaboration/owner_guard.py``): nothing of the run is kept there."""
@@ -639,7 +639,7 @@ def _run_thread(
                 call, packages=packages, node_type=step.node_type,
                 datasets=kept.datasets_read(call.code, project_id, user, runs=run_servers.seen(
                     call.code, call.input, call.slots, {},
-                    sends=node_exec.sending(user, node_run)[0], within=run_servers.ASK_S,
+                    sends=node_exec.sends_runs(user, node_run)[0], within=run_servers.ASK_S,
                 )),
             )
             reply = kept.kept_reply(project_id, key, maker, node_id=step.node_id)
