@@ -1452,7 +1452,6 @@ class VerifiedRounds:
         if self.verdict_result.get("verdict") != "pass" or self.result_summary_fn is None:
             return None
         summary = self._summary_of((self.verdict_result.get("evidence") or {}).get("output"))
-        upstream_rows = (self.extra_inputs or {}).get("upstreamOutputs")
         # dev/137 (dev/133's own F1): a result can be non-empty and still
         # contain nothing. A `how="left"` join on keys that cannot match
         # keeps its rows and fills the other side with nulls — the row
@@ -1460,13 +1459,16 @@ class VerifiedRounds:
         # every plot below is empty. An all-null column this node CREATED
         # is the same verdict as no rows at all.
         null_created = self._columns_emptied(summary)
+        if not null_created and not result_shape.is_empty(summary):
+            return None
+        upstream_rows = self._inputs_read()
         if null_created and result_shape.inputs_had_rows(upstream_rows) is not False:
             refusal = result_shape.null_refusal_text(
                 columns=null_created,
                 summary=summary,
                 upstream_outputs=upstream_rows,
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._quotes_inputs())
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=bool(upstream_rows))
             self._carry()
             return CONTINUE
         if result_shape.is_empty(summary) and (
@@ -1479,7 +1481,7 @@ class VerifiedRounds:
                     (self.verdict_result.get("evidence") or {}).get("outputDataType") or ""
                 ),
             )
-            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=self._quotes_inputs())
+            yield from self._record_failed_round("empty-result", refusal, keys=self.secrets, anew=bool(upstream_rows))
             self._carry()
             return CONTINUE
         return None
@@ -1524,8 +1526,8 @@ class VerifiedRounds:
 
     def _datasets_read(self) -> list[dict]:
         """What each dataset the round's own code reads holds in its first
-        rows (``DatasetPreviewService.first_rows``), as many as an input's
-        summary samples, summarized as an input is
+        rows (``DatasetPreviewService.first_rows``), as many as a preview of
+        an input reads, summarized as an input is
         (``upstream_schema.table_of_rows``), without the saved keys of
         whoever asked, as its result is read: read by the paths the round
         looked up, a layer group's by its layers', for the account the
@@ -1539,7 +1541,7 @@ class VerifiedRounds:
         from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
         from utk_curio.backend.app.datasets.domain.layer_group import ids_read
         from utk_curio.backend.app.datasets.service import DatasetPreviewService
-        from utk_curio.backend.app.execution.runner import run_account
+        from utk_curio.backend.app.execution.runner import ARTIFACT_PREVIEW_MAX_ROWS, run_account
         from utk_curio.sandbox.reads import ReadRefused
 
         paths = self.dataset_paths or {}
@@ -1561,7 +1563,7 @@ class VerifiedRounds:
             fmt = entry.get("format") if isinstance(entry, dict) else None
             try:
                 rows = reader.first_rows(
-                    paths[dataset_id], fmt, limit=upstream_schema.MAX_SAMPLE_ROWS, account=account, owners=owners,
+                    paths[dataset_id], fmt, limit=ARTIFACT_PREVIEW_MAX_ROWS, account=account, owners=owners,
                 )
             except ReadRefused as refused:
                 log.warning("The first rows of %s were not read (%s): %s", dataset_id, refused.status, refused)
