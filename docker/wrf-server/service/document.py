@@ -22,8 +22,9 @@ from pathlib import Path
 PACKAGE = Path("/package")
 #: WRF's version, with the number of its build in the Dockerfile.
 MODEL = "4.8.1-1"
-#: The most of one document: its runs, the settings of WRF that it changes, and the values of these, each this long at most.
-MOST_RUNS, MOST_SETTINGS, MOST_VALUES, LONGEST_VALUE = 40, 200, 2000, 32
+#: The most of one document: its runs, the settings of WRF that it changes, the values of these, each this long at most, and
+#: all the values that it holds anywhere.
+MOST_RUNS, MOST_SETTINGS, MOST_VALUES, LONGEST_VALUE, MOST_PARTS = 40, 200, 2000, 32, 10_000
 #: The most points times levels over the domains of a run, which keeps the model within the memory of its container.
 MOST_CELLS = 3_000_000
 #: The most that the small files of a document come to, before they are compressed: how many, and how many bytes.
@@ -31,7 +32,7 @@ MOST_FILES, MOST_BYTES = 20_000, 2 * 2 ** 30
 #: What a cell of a small file weighs, 12 bands of 4 bytes, and what the file says beside its cells.
 CELL_BYTES, FILE_BYTES = 48, 16_384
 #: The seconds, the memory and the length of the answer of the process that checks a document.
-SECONDS, MEMORY, LONGEST_ANSWER = 10, 10 ** 9, 1_000_000
+SECONDS, MEMORY, LONGEST_ANSWER = 10, 10 ** 9, 500_000
 KEPT = 200
 
 
@@ -67,6 +68,18 @@ def refuse_early(document, known):
             values += _values_of(name, value)
     if values > MOST_VALUES:
         raise Refused(f"The settings of WRF in the document have {values:,} values, and this server takes {MOST_VALUES:,} at most.")
+    if _parts_of(document) > MOST_PARTS:
+        raise Refused(f"The document holds more than {MOST_PARTS:,} values, the most that this server takes.")
+
+
+def _parts_of(document):
+    """How many values a document holds at any depth, counted to one more than the most."""
+    count, left = 0, [document]
+    while left and count <= MOST_PARTS:
+        one = left.pop()
+        count += 1
+        left += one.values() if isinstance(one, dict) else one if isinstance(one, list) else ()
+    return count
 
 
 def _refuse_setting(section, name, known):
@@ -259,6 +272,7 @@ def _refuse_large(lines, runs):
 
 def main():
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    Path("/proc/self/oom_score_adj").write_text("1000")  # when the container's memory runs out, this process goes, and not the server
     sys.path.insert(0, str(PACKAGE / "sources"))
     from wrf_settings.ensemble import EnsembleRefused
 

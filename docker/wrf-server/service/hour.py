@@ -8,6 +8,7 @@ cell. A level of pressure that lies below the ground has no value there.
 import resource
 import sys
 import warnings
+from pathlib import Path
 
 #: The most memory that this process may ask for, in bytes.
 MEMORY = 1_200_000_000
@@ -93,6 +94,7 @@ def write(path, fields, time, transform):
 
 def main():
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    Path("/proc/self/oom_score_adj").write_text("1000")  # when the container's memory runs out, this process goes, and not the server
     warnings.filterwarnings("ignore")
     now, before, out = sys.argv[1:]
     fields, time, lon, lat = fields_of(now, None if before == "-" else before)

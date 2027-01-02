@@ -106,6 +106,20 @@ def test_eleven_thousand_invented_names_are_refused_at_once_and_so_is_the_next_d
     assert time.monotonic() - began < 2
 
 
+def test_a_document_of_fifty_thousand_boxes_is_refused_at_once(checks):
+    began = time.monotonic()
+    for top in ({"domains": {"boxes": [[1, 2, 3, 4]] * 50_000, "cellSize": 18000}}, {"period": {"start": [[[number]] for number in range(50_000)]}}):
+        assert refusal(checks, **top) == "The document holds more than 10,000 values, the most that this server takes."
+    assert time.monotonic() - began < 1
+
+
+def test_the_largest_document_is_checked_well_within_its_time(checks):
+    levels = [round(1 - number / 44, 4) for number in range(45)]
+    began = time.monotonic()
+    ids, _made = runs_of(checks, *[other(f"r{number}", number) for number in range(40)], namelist={"domains": {"eta_levels": levels}})
+    assert len(set(ids.values())) == 40 and time.monotonic() - began < document.SECONDS / 2
+
+
 def test_a_check_that_does_not_end_is_ended_and_the_same_document_costs_nothing_again():
     checks = document.Checks(command=(sys.executable, "-c", "import time; time.sleep(60)"), seconds=1)
     began = time.monotonic()
