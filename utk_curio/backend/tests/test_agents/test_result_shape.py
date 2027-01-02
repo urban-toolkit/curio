@@ -251,6 +251,8 @@ class TestNullColumnsAreEmptinessToo:
         ('return curio_load_data("data.a").assign(median_income=None)', ["median_income"]),
         ('import pandas as pd\nreturn pd.DataFrame([{"community": "Loop", "population": None}])', ["population"]),
         ('import pandas as pd\nreturn pd.DataFrame(rows, columns=["community", "median_income"])', ["median_income"]),
+        ('import pandas as pd\nreturn pd.read_csv("a.csv", names=["community", "population"])', ["population"]),
+        ('df = curio_load_data("data.a")\ndf.loc[df["median_income"] == "x", "population"] = None\nreturn df', ["population"]),
     ])
     def test_a_null_column_a_loaders_code_writes_is_its_doing(self, code, its_doing):
         assert rs.created_null_columns(self.JOINED, None, code=code) == its_doing
@@ -262,6 +264,12 @@ class TestNullColumnsAreEmptinessToo:
         'import pandas as pd\ndf = curio_load_data("data.a")\nreturn df.apply(pd.to_numeric, errors="coerce")',
         'df = curio_load_data("data.a")\nfor name in df.columns:\n    df[name] = None\nreturn df',
         'import pandas as pd\nreturn pd.DataFrame([{name: row.get(name) for name in wanted} for row in rows])',
+        'df = curio_load_data("data.a")\nfor name in wanted:\n    df[f"{name}_rate"] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf[name + "_rate"] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf.loc[df["community"] == "Loop", name] = None\nreturn df',
+        'df = curio_load_data("data.a")\ndf.insert(0, name, None)\nreturn df',
+        'return curio_load_data("data.a").assign(**blank)',
+        'import duckdb\nreturn duckdb.sql(f"SELECT {wanted} FROM a LEFT JOIN b USING (tract)").df()',
         'const rows = [];\nreturn rows;',
     ])
     def test_a_loaders_code_that_may_have_emptied_any_column_answers_for_each(self, code):
@@ -287,6 +295,22 @@ class TestNullColumnsAreEmptinessToo:
         code = "return segment_images(input_0, model, curio_derived_file)"
         photos = {"path": "a.jpg", "audio_url": None}
         assert rs.created_null_columns(_three({**photos, **made}), [{"schema": _three(photos)}], code=code) == its_doing
+
+    def test_a_function_answers_by_its_own_columns_not_by_those_the_code_adds(self):
+        """Zones no raster reached, which the code ranks and names beside."""
+        tracts = {"tract": 1, "population": 10}
+        code = 'zones = zonal_mean(input_0, input_1)\nzones["rank"] = 1\nzones["band"] = "low"\nreturn zones'
+        zones = _three({**tracts, "mean": None, "rank": 1, "band": "low"})
+        inputs = [{"schema": _three(tracts)}, {"schema": {"kind": "raster"}}]
+        assert rs.created_null_columns(zones, inputs, code=code) == ["mean"]
+
+    @pytest.mark.parametrize("above, its_doing", [(41.9, ["gps_lat"]), (None, [])], ids=["filled-above", "blank-above"])
+    def test_rows_that_are_null_in_every_column_hold_nothing_below_a_table_too(self, above, its_doing):
+        """A filter may keep rows that are blank in the one column it returns.
+        The node is not blamed for what was so above it."""
+        code = 'return input_0[input_0["kind"] == "video"][["gps_lat"]]'
+        survey = [{"schema": _three({"kind": "image", "gps_lat": above})}]
+        assert rs.created_null_columns(_three({"gps_lat": None}), survey, code=code) == its_doing
 
     @pytest.mark.parametrize("code, tables, its_doing", [
         ("return sample_video_frames(input_0, curio_derived_file)", 1, []),

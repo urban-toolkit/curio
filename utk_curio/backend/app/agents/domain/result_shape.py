@@ -178,22 +178,26 @@ _REWRITES = frozenset({"apply", "applymap", "map", "mask", "where"})
 #: The calls whose keywords name the columns they make, and those that make a
 #: table of the columns they list.
 _NAMES_COLUMNS = frozenset({"assign", "agg", "aggregate", "dict"})
-_MAKES_TABLE = frozenset({"DataFrame", "GeoDataFrame", "from_records", "from_features"})
+_MAKES_TABLE = frozenset({"DataFrame", "GeoDataFrame", "from_dict", "from_records", "from_features"})
 
 
-def _texts_in(*nodes: ast.AST) -> set[str]:
-    """The texts written out in *nodes*."""
-    return {
-        part.value for node in nodes for part in ast.walk(node)
-        if isinstance(part, ast.Constant) and isinstance(part.value, str)
-    }
+def _names_in(index: ast.AST | None) -> set[str] | None:
+    """The columns *index* spells out: a text or a list of them, alone or last
+    of several, as in ``df.loc[rows, "x"]``. None when it computes one."""
+    if isinstance(index, ast.Tuple) and index.elts:
+        index = index.elts[-1]
+    parts = index.elts if isinstance(index, ast.List) else [index]
+    if all(isinstance(part, ast.Constant) and isinstance(part.value, str) for part in parts):
+        return {part.value for part in parts}
+    return None
 
 
 def _is_such_a_query(node: ast.AST) -> bool:
     """Whether *node* is the text of a query that joins tables, or names what
     it computes."""
-    text = " ".join(str(node.value).lower().split()) if isinstance(node, ast.Constant) else ""
-    query = text.partition("select ")[2]
+    parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+    text = " ".join(str(part.value) for part in parts if isinstance(part, ast.Constant))
+    query = " ".join(text.lower().split()).partition("select ")[2]
     return " join " in query or " as " in query
 
 
@@ -210,12 +214,16 @@ def _written_by_call(call: ast.Call, *, in_a_column: bool) -> set[str] | None:
         return None
     if called in _REWRITES and isinstance(owner, ast.Name) and not in_a_column:
         return None
-    if called == "insert":
-        return _texts_in(*call.args)
+    given = {keyword.arg: keyword.value for keyword in call.keywords}
+    if called == "insert" and len(call.args) + len(given) > 2:  # a list's takes two
+        return _names_in(given.get("column", call.args[1] if len(call.args) > 1 else None))
     if called in _NAMES_COLUMNS:
-        return {keyword.arg for keyword in call.keywords if keyword.arg}
-    listed = [keyword.value for keyword in call.keywords if called in _MAKES_TABLE and keyword.arg == "columns"]
-    return _texts_in(*listed) or (None if listed else set())
+        unnamed = [keyword.value for keyword in call.keywords if keyword.arg is None]
+        if called != "dict" and not all(isinstance(held, ast.Dict) for held in unnamed):
+            return None
+        return {name for name in given if name}
+    listed = given.get("names", given.get("columns") if called in _MAKES_TABLE else None)
+    return set() if listed is None else _names_in(listed)
 
 
 def columns_written(code: object) -> set[str] | None:
@@ -242,12 +250,13 @@ def columns_written(code: object) -> set[str] | None:
     names: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-            written = _texts_in(node.slice) or None
+            written = _names_in(node.slice)
         elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
             written = {node.attr}
         elif isinstance(node, ast.Dict):
             keys = [key for key in node.keys if key is not None]
-            written = _texts_in(*keys) if all(isinstance(key, ast.Constant) for key in keys) else None
+            written = ({key.value for key in keys if isinstance(key.value, str)}
+                       if all(isinstance(key, ast.Constant) for key in keys) else None)
         elif isinstance(node, ast.Call):
             written = _written_by_call(node, in_a_column=id(node) in in_columns)
         elif isinstance(node, ast.DictComp) or _is_such_a_query(node):
@@ -288,8 +297,7 @@ def created_null_columns(
       data or an input does not say its columns (:func:`says_its_columns`):
       one file of a bundle, such as the Chicago Loop's trees with no species,
       a collection's photos with no sound, a path, a URL or a layer of streets
-      few of which have a name. Its rows that are null in every column hold
-      nothing, whatever it read.
+      few of which have a name.
     - with the rows it kept of its one table, as the frames of a video hold no
       ``gps_lat`` beside photos that do. Of several, a function it calls may
       have joined two that do not match.
@@ -297,14 +305,17 @@ def created_null_columns(
       as beside the ``segment_error`` of photos none of which failed. Photos
       none of which could be read have that one alone, and zones a raster does
       not reach have no mean.
+
+    Rows that are null in every column hold nothing, and the node answers for
+    each, but for those its inputs say arrived so.
     """
     nulls = null_columns(summary)
     if not nulls:
         return []
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     told = bool(inputs) and all(says_its_columns(schema) for schema in inputs)
-    if code is not None and not told and all(
-            value is None for row in _sampled_rows(summary) for value in row.values()):
+    blank = all(value is None for row in _sampled_rows(summary) for value in row.values())
+    if blank and code is not None and not told:
         return nulls
     arrived_empty: set = set()
     described = {name for schema in inputs for name in column_names(schema)}
@@ -315,10 +326,10 @@ def created_null_columns(
             if name in present and name in upstream_nulls:
                 arrived_empty.add(name)
     emptied = [name for name in nulls if name not in arrived_empty]
-    answers = None if code is None else columns_written(code)
+    answers = None if code is None or blank else columns_written(code)
     if answers is None:
         return emptied
-    made = set(column_names(summary)) - described
+    made = set(column_names(summary)) - described - answers
     if told and 2 * len(made.intersection(nulls)) >= len(made):
         answers = answers | made
     if not told or len(inputs) > 1 or inputs[0].get("kind") == "parts":
