@@ -668,6 +668,7 @@ def _run_thread(
             started_by=started_by,
             # A node no installed package provides runs nothing, so sends nothing.
             may_send=may_send and step.role != "missing",
+            cancelled=cancelled,
         )
 
     def stored(step, code, input_ref):
@@ -863,7 +864,8 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
 def cancel_run(user, run_id: str) -> DataflowRun:
     """Stop *run_id* before its next node starts: a run *user* started, or
     any run of a dataflow *user* owns. The node already running finishes, and
-    its output is kept for the next run (``runs/kept.py``)."""
+    its output is kept for the next run (``runs/kept.py``), but one that still
+    gets the files of a server's runs ends (``NodeRun.cancelled``)."""
     run = get_run(user, run_id)
     flag = jobs.existing_cancel_flag(run_id)
     if run.status not in ACTIVE_RUN_STATUSES or flag is None:

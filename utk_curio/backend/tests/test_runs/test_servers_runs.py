@@ -827,6 +827,49 @@ def test_a_visitors_result_is_stored_by_the_answer_brought_ahead_of_its_turn(
         assert computed_for_a_visitor() == 1
 
 
+class _GivesOneByOne(RunServer):
+    """Gives a file each time the test lets it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.begun, self.may = threading.Event(), threading.Semaphore(0)
+
+    def file(self, sha256):
+        self.begun.set()
+        while not self.may.acquire(timeout=0.05) and not self.over.is_set():
+            pass
+        return super().file(sha256)
+
+
+def test_a_stop_ends_a_run_while_the_files_of_its_server_come(client, people, computed, monkeypatch):  # noqa: F811
+    """Its node does not start, and the dataflow can run again at once."""
+    from utk_curio.backend.app.runs import jobs
+
+    alice = people.tokens["alice"]
+    with asked_by_this_curio(monkeypatch, _GivesOneByOne()) as server:
+        project_id, _made = _ran(client, people, _chain())
+        server.start()
+        server.compute(3)
+        started = client.post(f"/api/projects/{project_id}/runs", data="{}", headers=auth_headers(alice))
+        assert started.status_code == 202, started.get_data(as_text=True)
+        run_id, before = started.get_json()["id"], len(computed())
+        job = jobs.REGISTRY.get_job(run_id)
+        assert server.begun.wait(timeout=60), "no file was asked for"
+
+        assert client.post(f"/api/runs/{run_id}/cancel", headers=auth_headers(alice)).status_code == 202
+        server.may.release()
+        job.thread.join(timeout=20)
+
+        assert not job.thread.is_alive(), "the run goes on with its downloads"
+        ended = client.get(f"/api/runs/{run_id}", headers=auth_headers(alice)).get_json()
+        assert ended["status"] == "cancelled" and _steps(ended)["loads"]["status"] == "cancelled", ended
+        assert len(computed()) == before, "the code of the node started"
+
+        for _file in range(20):
+            server.may.release()
+        assert _loaded(client, alice, project_id, _outputs(_run(client, alice, project_id))) == _told("done", 3)
+
+
 # ---------------------------------------------------------------------------
 # What is kept, and what is told to nobody
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 import time
 from dataclasses import dataclass, field, replace
 
@@ -98,6 +99,11 @@ class NodeRun:
     # is not sent, and the sandbox ends one it has (``run_stop.py``). None for
     # any other run.
     stop: RunStop | None = field(default=None, repr=False, compare=False)
+    # The flag that cancels the run on the server that this is a step of
+    # (runs/service.py). A step whose code runs goes on to its end; one that
+    # still gets the files of a server's runs ends between two of them, and its
+    # code never starts. None for any other run.
+    cancelled: threading.Event | None = field(default=None, repr=False, compare=False)
     # Who started the run, whose turn and whose day it takes at a service every
     # account shares (``run_starter.py``): set by the place that makes the run,
     # never read from a request's body. None when nobody is known.
@@ -1649,7 +1655,7 @@ def bring_its_runs(
         return name, read_setup(name, **_read_as(user, session_token, run, reads, name))
 
     return run_servers.bring(
-        run.code, read, unsent=unsent, stopped=lambda: _stopped(run),
+        run.code, read, unsent=unsent, stopped=lambda: _stopped(run) or _cancelled(run),
         asker=run_servers.asked_by(user, run.dataflow_id, run.node_id) if run.may_send else None,
         **package_of_node(
             exec_user_key(user), run.node_type, run.dataflow_id, owners=owners_packages_for(user, run.dataflow_id),
@@ -1913,6 +1919,12 @@ def _stopped(run: NodeRun) -> bool:
     return run.stop is not None and run.stop.is_set()
 
 
+def _cancelled(run: NodeRun) -> bool:
+    """Whether the run on the server that *run* is a step of was cancelled
+    (``NodeRun.cancelled``)."""
+    return run.cancelled is not None and run.cancelled.is_set()
+
+
 def _stopped_answer(
     run: NodeRun, input_ref: dict, *, kept_run: _KeptRun | None = None,
     user_key: str | None = None, media_dir: str | None = None,
@@ -2101,6 +2113,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
                     its_runs = bring_its_runs(user, session_token, run, access, unsent=unsent)
             no_tiles = map_tiles.refused is not None
             seen = {} if no_tiles or unavailable else named_paths.look(named_paths.in_code(run.code))
+        if _cancelled(run) and server_runs.FUNCTION in run.code:
+            return _stopped_answer(run, input_ref, kept_run=kept_run)
         words = [*unavailable.values(), *named_paths.problems(seen)]
         if no_tiles:
             words.append(str(map_tiles.refused))
