@@ -61,6 +61,20 @@ def input_name(slot: int) -> str:
     return f"input_{slot}"
 
 
+def name_on_circle(name: str, position: int, circles: int) -> str:
+    """What an Autark node of *circles* wired circles calls a table that came on
+    the one at *position* under the name *name*: that name, but for the number
+    of another circle, ``input_0``, which is what that one brings. A node above
+    hands a table that it changed in place on so, by the circle it had there.
+    Here it is ``input_1_input_0``. The twin of ``nameOnCircle`` in
+    ``contracts/autkGrammar.ts``, held to it by the cases in
+    ``autkGrammar.cases.json``."""
+    number = re.fullmatch(r"input_(0|[1-9][0-9]*)", name)
+    if number is None or int(number[1]) == position or int(number[1]) >= circles:
+        return name
+    return f"{input_name(position)}_{name}"
+
+
 def _parse(code: str):
     """*code* as the body of a function, or None if it does not parse."""
     try:

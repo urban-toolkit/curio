@@ -1,7 +1,8 @@
 // The page's own code that the server runs in Node, bundled by
 // webpack.autk-data.config.js into dist/autk-data-compile.cjs, which
 // utk_curio/common/autk_data_compiler.py runs: the Autark data compiler
-// (autkDataCompile.ts) a run on the server uses; called with `names`, what a
+// (autkDataCompile.ts) a run on the server uses, called with `data` and how many
+// circles the node has wired when they are several; called with `names`, what a
 // dataflow's texts call tables by once an agent or a program changed its
 // connections (utils/references/followedNames.ts); and, called with `tables`,
 // what a map can call the tables of the stored outputs that feed it
@@ -48,5 +49,6 @@ if (process.argv[2] === 'names') {
     }
     const sources: any[] = loadedSources(asked);
     const resolved = resolveDataSourceUrls({ data: sources }, SANDBOX_BACKEND_URL_TOKEN).data;
-    process.stdout.write(compileDataSpecToAutkDbJs(resolved, { workspaces: asked?.workspaces }));
+    const circles = process.argv[2] === 'data' ? Number(process.argv[3]) : 1;
+    process.stdout.write(compileDataSpecToAutkDbJs(resolved, { workspaces: asked?.workspaces, circles }));
 }

@@ -338,6 +338,25 @@ def test_a_javascript_node_on_a_thread_runs_as_play_does(app, client, user_and_t
     assert after["javascript"] - before["javascript"] == 1
 
 
+@pytest.mark.parametrize("said, circles", [
+    (2, 2), (12, 12), (1, 1), (0, 1), (-3, 1), ("2", 1), (True, 1), (2.5, 1), ([2], 1), (None, 1),
+], ids=["two", "twelve", "one", "none", "below-none", "a-text", "a-truth", "a-fraction", "a-list", "nothing"])
+def test_an_autark_load_is_compiled_for_the_circles_its_request_says(monkeypatch, said, circles):
+    """A page names the document of an Autark loader, for the server to compile
+    itself, and how many circles the node has, when they are several. What is
+    no such number says one."""
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.common import autk_data_compiler
+
+    monkeypatch.setattr(autk_data_compiler, "compile_data_spec", lambda document, circles: f"{document} on {circles}")
+    sent = {"code": "the page's", "nodeType": "AUTK_GRAMMAR", "loads": "a document", "circles": said}
+
+    assert node_exec.as_compiled_here(node_exec.NodeRun.from_request_json(sent)).code == f"a document on {circles}"
+    # A request that names no document keeps the code it sent.
+    del sent["loads"]
+    assert node_exec.as_compiled_here(node_exec.NodeRun.from_request_json(sent)).code == "the page's"
+
+
 def test_the_wired_circles_ride_to_the_sandbox_as_input_slots(app, client, user_and_token, monkeypatch):
     """A node reads the edge on circle k as ``input_k``: Play names the wired
     circles, ``inputSlots``, and both routes hand them to the sandbox."""

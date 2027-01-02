@@ -114,7 +114,7 @@ def _ran(template_id: str, *given: str, **values) -> dict:
     from utk_curio.sandbox.app.worker import execute_js_code
 
     (path, kind) = (given[0], "") if len(given) == 1 else (repr([{"path": one} for one in given]), "outputs")
-    return execute_js_code(compile_data_spec(_document(template_id, **values)), path, "AUTK_GRAMMAR", kind, launch_dir=str(REPO), input_slots=list(range(len(given))))
+    return execute_js_code(compile_data_spec(_document(template_id, **values), len(given)), path, "AUTK_GRAMMAR", kind, launch_dir=str(REPO), input_slots=list(range(len(given))))
 
 
 def _handed(template_id: str, *given: str, **values) -> tuple[str, str, object]:
@@ -258,6 +258,16 @@ def test_it_takes_the_nearest_points_and_measures_from_halfway_along(town):
     for shape, least in zip(near.geometry, near["noise"]):
         three = reports.distance(shape.interpolate(0.5, normalized=True)).nsmallest(3).index
         assert least == reports.loc[three, "noise"].min()
+
+
+def test_it_takes_from_the_points_another_add_nearby_handed_on(town):
+    """Each hands on the table it added to as ``input_0``, which on the second
+    circle of the next one is the number of the first."""
+    path, name, corners = _handed(NEAR, _handed(CORNERS, town["blocks"][0])[0], town["reports"], amount=REACH, sum=["reports"])
+    assert name == "input_0" and set(corners.geom_type) == {"Point"}
+    _path, name, near = _handed(NEAR, town["blocks"][0], path, amount=REACH, max=["reports"])
+    assert name == "input_0" and list(near["piece_id"]) == list(town["blocks"][2]["piece_id"])
+    assert list(near["reports"]) == [corners[corners.distance(block) <= REACH]["reports"].max() for block in near.geometry]
 
 
 # ---------------------------------------------------------------------------

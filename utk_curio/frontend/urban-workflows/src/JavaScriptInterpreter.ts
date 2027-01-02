@@ -32,6 +32,8 @@ export class JavaScriptInterpreter {
         /** The document of an Autark loader that the page compiled to *userCode*,
          *  for the server to compile itself (`NodeRun.loads`). */
         loads?: string,
+        /** How many circles that loader has wired (`NodeRun.circles`), told when they are several. */
+        circles = 1,
     ) {
         const callbackError = (message: string) => {
             callback({
@@ -57,7 +59,7 @@ export class JavaScriptInterpreter {
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
                 ...(resultOf ? { resultOf } : {}),
                 ...(tellsRunsAbove ? { ranHere: runsAbove(executionInputRef(input)) } : {}),
-                ...(loads ? { loads } : {}),
+                ...(loads ? { loads, ...(circles > 1 ? { circles } : {}) } : {}),
                 saveOutputDataset,
             },
             nodeId,

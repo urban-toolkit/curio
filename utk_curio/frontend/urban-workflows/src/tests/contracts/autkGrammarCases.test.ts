@@ -1,10 +1,11 @@
 /**
  * The cases in contracts/autkGrammar.cases.json, run through the node's own
- * inputTableName and autkViewProblem (contracts/autkGrammar.ts).
+ * inputTableName, nameOnCircle and autkViewProblem (contracts/autkGrammar.ts).
  * backend/tests/test_agents/test_autk_grammar_cases.py runs the same file
- * through contracts.input_table_name and autk_view_problem, so a grammar
- * node and the agents' document check name its inputs alike, and refuse the
- * same documents with the same sentence, one of those autkGrammar.json holds.
+ * through contracts.input_table_name and autk_view_problem, and the sandbox's
+ * name_on_circle, so a grammar node and the agents' document check name its
+ * inputs and their tables alike, and refuse the same documents with the same
+ * sentence, one of those autkGrammar.json holds.
  */
 import fs from "fs";
 import path from "path";
@@ -16,6 +17,13 @@ interface NameCase {
   name: string;
 }
 
+interface CircleCase {
+  name: string;
+  position: number;
+  circles: number;
+  called: string;
+}
+
 interface ViewCase {
   name: string;
   spec: unknown;
@@ -23,7 +31,7 @@ interface ViewCase {
   says: string | null;
 }
 
-const CASES: { inputTableNames: NameCase[]; views: ViewCase[] } = JSON.parse(
+const CASES: { inputTableNames: NameCase[]; namesOnCircles: CircleCase[]; views: ViewCase[] } = JSON.parse(
   fs.readFileSync(path.join(CONTRACTS, "autkGrammar.cases.json"), "utf8"),
 );
 
@@ -35,6 +43,7 @@ const shared = (): Record<string, unknown> =>
 const autkGrammar = () =>
   require("../../contracts/autkGrammar") as {
     inputTableName: (position: number) => string;
+    nameOnCircle: (name: string, position: number, circles: number) => string;
     autkViewProblem: (spec: unknown) => string | null;
   };
 
@@ -61,6 +70,18 @@ describe("inputTableName", () => {
     (_position, c) => {
       expect(c.name).toBe(`${shared().inputTablePrefix}${c.position}`);
       expect(autkGrammar().inputTableName(c.position)).toBe(c.name);
+    },
+  );
+});
+
+describe("nameOnCircle", () => {
+  test.each(CASES.namesOnCircles.map((c) => [`${c.name} on circle ${c.position} of ${c.circles}`, c] as const))(
+    "%s",
+    (_name, c) => {
+      const called = autkGrammar().nameOnCircle(c.name, c.position, c.circles);
+      expect(called).toBe(c.called);
+      // A table that is called so already keeps the name on that circle.
+      expect(autkGrammar().nameOnCircle(called, c.position, c.circles)).toBe(called);
     },
   );
 });

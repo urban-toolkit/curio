@@ -61,6 +61,9 @@ class _Drawn:
     its features by (*key*) and how it knows the layer (*held*)."""
 
     held: Optional[_InEditor] = None
+    #: The names it came with, where they say another of the map's circles
+    #: (:func:`_by_their_circles`).
+    came: tuple = ()
 
     def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None, own=None, note=None):
         self.name = name
@@ -150,8 +153,9 @@ class MapLayers:
     ``oneTable``, for each of those circles, whether its input is stored as
     one table; ``editor``, the ``settings`` a Map Editor's code holds and the
     ``circles`` it reads, for its input, with the ``place`` of the map's circle
-    it feeds and whether the map has ``several``; and ``layers``, those of the
-    map's document (:meth:`table_of`), None for a Map Editor no map shows."""
+    it feeds, whether the map has ``several`` and how many (``among``); and
+    ``layers``, those of the map's document (:meth:`table_of`), None for a Map
+    Editor no map shows."""
 
     def __init__(self, value, options):
         from utk_curio.sandbox.util import input_names
@@ -177,7 +181,8 @@ class MapLayers:
                 for layer in _brought(inputs.get(input_names.input_name(slot)), bool(one_table.get(slot)), len(slots) > 1):
                     layers.append(layer.on_circle(place if len(slots) > 1 else None))
         self._documents = options.get("layers")
-        self._tables, self._own = _by_table(layers)
+        among = int(options.get("among") or 1) if options.get("editor") else len(slots)
+        self._tables, self._own = _by_table(_by_their_circles(layers, among))
 
     def _edited(self, inputs, one_table, editor) -> list:
         """The layers a Map Editor hands on once its edits are applied, by the
@@ -290,6 +295,23 @@ class MapLayers:
         return list(found.values())
 
 
+def _by_their_circles(layers, circles: int) -> list:
+    """*layers*, those of a map of *circles* wired circles, with each number left
+    to its circle (``byTheirCircles`` in ``utils/autkInput.ts``): one that came
+    called by another circle's goes by its own one's, as a layer with no name
+    does, or, among several of its circle, by both
+    (``input_names.name_on_circle``)."""
+    from utk_curio.sandbox.util import feature_edits, input_names
+
+    called = [layer.name and circles > 1 and input_names.name_on_circle(layer.name, layer.circle, circles) for layer in layers]
+    alone = [feature_edits.all_it_brings([other for other in layers if other.circle == layer.circle]) is layer for layer in layers]
+    for layer, name, is_alone in zip(layers, called, alone):
+        if name and name != layer.name:
+            layer.came = (name, layer.name) if is_alone else (layer.name,)
+            layer.name = None if is_alone else name
+    return layers
+
+
 def _by_table(layers):
     """``(tables, own)``: the layers a map reads by ``(workspace, table)``, and
     each with its first name, in order. A layer is a table of its own name,
@@ -297,7 +319,8 @@ def _by_table(layers):
     whose name an earlier layer took is none. ``input_<k>`` also names the one
     named layer an input brings (``autkSourcesFrom`` in ``utils/autkInput.ts``),
     and a table answers to the name a Map Editor's map shows it by, then to the
-    one it gives itself, when no other the map draws has it."""
+    one it gives itself, when no other the map draws has it, and last to those
+    it came with (:func:`_by_their_circles`), when no other has them."""
     from utk_curio.sandbox.util import feature_edits, input_names
 
     def is_drawn(layer):
@@ -329,6 +352,9 @@ def _by_table(layers):
     for name, layer in [*((one.note.get("name"), one) for one in layers), *((one.own, one) for one in layers)]:
         if name:
             answers(layer, name)
+    for layer in layers:
+        for name in layer.came:
+            tables.setdefault((layer.workspace, name), layer)
     return tables, own
 
 

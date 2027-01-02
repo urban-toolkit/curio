@@ -702,6 +702,27 @@ def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_rea
     assert (answer["view"], answer["editor"], card["lines"]) == ("right", editor, 3)
 
 
+def test_a_chip_of_a_layer_called_by_another_circles_number_is_that_layer(app, client, flow):
+    """A Map Editor of two circles hands both on, as its ``input_0`` and
+    ``input_1``, to the second circle of a map whose first has lines of its
+    own: each chip of the map names one of the three."""
+    layers = {"Alone": "[!! input_0 !!]", "Edited walks": "[!! input_1:input_0 !!]", "Edited lanes": "[!! input_1:input_1 !!]"}
+    document = {"map": {"layerRefs": [
+        {"dataRef": chip, "title": title, "selectFields": ["segment_id"]} for title, chip in layers.items()]}}
+    _join(
+        flow, {"id": "alone", "type": CODE, "content": _content("alone")}, {"id": "lanes", "type": CODE, "content": _content("lanes")},
+        {"id": "two-edits", "type": EDITOR, "content": 'return curio_edit_features([input_0, input_1], [], key="segment_id")\n'},
+        {"id": "three", "type": AUTARK, "content": json.dumps(document)},
+        edges=[("walks", "two-edits"), ("lanes", "two-edits", "in_1"), ("alone", "three"), ("two-edits", "three", "in_1")])
+    for node, lines in (("walks", STREETS), ("lanes", STREETS[:3]), ("alone", STREETS[:2])):
+        _played(client, flow, _walks(lines), node=node)
+
+    checked = {title: _checked(app, flow, {"nodeId": "three", "layer": title}) for title in layers}
+
+    assert {title: (answer["layer"], card["lines"]) for title, (answer, card) in checked.items()} == {
+        "Alone": ("input_0", 2), "Edited walks": ("input_1_input_0", 4), "Edited lanes": ("input_1", 3)}
+
+
 def test_below_a_data_pool_the_check_reads_the_layers_the_map_draws_by_the_names_it_gives_them(app, client, flow):
     """The table with no rows that the pool gathers first keeps its number, so
     the map calls the two after it input_1 and input_2, whether a Map Editor

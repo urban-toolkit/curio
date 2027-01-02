@@ -249,7 +249,7 @@ export function EditFeaturesBody({
     return linked.map((id) => {
       const wired = wiredInputSlots(edges, id);
       const into = edges.find((edge) => edge.source === nodeId && edge.target === id && isDataEdge(edge));
-      return { mapId: id, position: Math.max(0, wired.indexOf(inputSlotOf(into?.targetHandle))), several: wired.length > 1 };
+      return { mapId: id, position: Math.max(0, wired.indexOf(inputSlotOf(into?.targetHandle))), several: wired.length > 1, among: wired.length };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedKey, flow?.edges, nodeId]);

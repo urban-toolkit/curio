@@ -57,13 +57,15 @@ def is_here() -> bool:
     return compiler_path().is_file() and shutil.which("node") is not None
 
 
-def compile_data_spec(spec_text: str) -> str:
+def compile_data_spec(spec_text: str, circles: int = 1) -> str:
     """The autk-db JavaScript the browser posts for the Autark document
     *spec_text*, whose references are already resolved: its data section's
     relative file URLs resolved against the sandbox's backend token, then
-    compiled. Raises :class:`AutkCompileError`."""
+    compiled. Of a node of several wired *circles*, ``input_<k>`` is the table of
+    circle k, whatever the others call theirs (``inputTablesFrom``). Raises
+    :class:`AutkCompileError`."""
     return _in_node(
-        [], spec_text, needs="an Autark data node needs it to run on the server",
+        ["data", str(circles)] if circles > 1 else [], spec_text, needs="an Autark data node needs it to run on the server",
         slow="Compiling the Autark data section", failed="The Autark data section could not be compiled",
     )
 

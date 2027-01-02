@@ -13,19 +13,25 @@ import {
   autkNeedsInput,
   autkReadsInput,
   autkSourcesFrom,
+  byTheirCircles,
   documentTableRefs,
   drawnFeatures,
   drawnRows,
+  layersOfInput,
   loadableSource,
   ownTableNames,
   inputRow,
   prepareAutkInput,
+  readAutkCircles,
   tablePositions,
   tablesToLoad,
+  withInputNames,
   type PreparedAutkInput,
 } from "../../utils/autkInput";
 import * as autkInput from "../../utils/autkInput";
+import { withLayersFound } from "../../contracts/autkGrammar";
 import type { GrammarFrame, GrammarInput } from "../../utils/grammarInput";
+import { nodeInputFromSlots } from "../../utils/inputSlots";
 import { resolveReferences } from "../../utils/references/codeReferences";
 import { inputScopeFor } from "../../utils/references/inputScope";
 import { LOAD_ORDER, MAP_ORDER, UNIT_ROW, drawnAt, unitsCollection } from "../_support/keyedSelections";
@@ -195,6 +201,32 @@ describe("autkSourcesFrom", () => {
       // Drawn layers with nothing beside them read as any others: one alone is its input's.
       expect(tablesOf(findings)).toEqual(["input_1", "input_0", "findings"]);
       expect(tablesOf(findings, on(1, { name: "notes", mapEditor: { made: true } }))).toEqual(["input_0", "findings", "notes"]);
+    });
+
+    test("a layer that came called by another circle's number goes by its own circle's, and each number is that circle's table", () => {
+      // A node above changed its `input_0` in place, and hands it on under that name.
+      const [pieces, near] = [fc([point(1, 1)]), fc([point(2, 2), point(3, 3)])];
+      const held = byTheirCircles(read(on(0, { name: "pieces", payload: pieces }), on(1, { name: "input_0", payload: near })), 2);
+      const prepared = autkSourcesFrom(held, MAP_ON("input_0", "input_1"));
+      expect(Object.fromEntries(prepared.sources.map((s) => [s.outputTableName, s.geojsonObject]))).toEqual({ pieces, input_0: pieces, input_1: near });
+      expect(prepared.inputProblem).toBeUndefined();
+
+      // A compute step loads each once, under the name it hands it on by, and its passes read the other names as those.
+      const computed = autkSourcesFrom(held, { compute: [{ dataRef: "input_1_input_0" }] }, { alias: false });
+      expect(computed.tables).toEqual(["pieces", "input_1"]);
+      expect(withInputNames({ compute: ["input_0", "input_1", "input_1_input_0"].map((dataRef) => ({ dataRef })) }, computed.names).compute)
+        .toEqual([{ dataRef: "pieces" }, { dataRef: "input_1" }, { dataRef: "input_1" }]);
+    });
+
+    test("such a layer keeps the name it came with while no other table has it, and goes by both numbers among several", () => {
+      const tablesOf = (...frames: GrammarFrame[]) => (...refs: string[]) => autkSourcesFrom(byTheirCircles(read(...frames), 2), MAP_ON(...refs)).tables;
+      const beside = tablesOf(on(0, { name: "roads" }), on(0, { name: "parks" }), on(1, { name: "input_0" }));
+      expect(beside("input_0", "input_1_input_0")).toEqual(["roads", "parks", "input_1", "input_1_input_0", "input_0"]);
+      const among = tablesOf(on(0), on(1, { name: "input_0" }), on(1, { name: "input_1" }));
+      expect(among("input_0", "input_1")).toEqual(["input_0", "input_1_input_0", "input_1"]);
+      // On the only circle there is, each keeps its name: a Data Pool's tabs are numbered by the pool.
+      const alone = byTheirCircles(read(frame({ fromBundle: true, name: "pieces" }), on(1, { name: "input_0" })), 1);
+      expect(alone.frames.map(({ name }) => name)).toEqual(["pieces", "input_0"]);
     });
 
     test("a layer name two inputs bring is drawn from the first, and the problem names both", () => {
@@ -773,6 +805,38 @@ describe("a layer chip in the document reads the frame its input carries (#662)"
     expect(Object.keys(loaded)).toEqual(expect.arrayContaining([first, second]));
     expect(loaded[first]).toEqual(roads);
     expect(loaded[second]).toEqual(parks);
+  });
+
+  test("layers a Map Editor of two circles hands on by its numbers, beside two other inputs: each chip draws its own", async () => {
+    // As the map of example 42: the edited lines and tiles, a photo on circle 1 and a table on circle 2.
+    const [lines, tiles, findings, photo, areas] = [1, 2, 3, 4, 5].map((at) => fc([point(at, at)]));
+    const layer = (layerName: string, data: any) => ({ dataType: "geodataframe", data, layerName });
+    const stored: Record<string, any> = {
+      "art-edited": { dataType: "outputs", data: [layer("input_0", lines), layer("input_1", tiles), layer("findings", findings)] },
+      "art-photo": { dataType: "geodataframe", data: photo },
+      "art-areas": { dataType: "geodataframe", data: areas },
+    };
+    mockFetchData.mockImplementation(async (path: string) => stored[path]);
+    const slots = Object.keys(stored).map((path) => ({ path, dataType: stored[path].dataType }));
+    const drawn = { "[!! input_0:input_0 !!]": lines, "[!! input_0:input_1 !!]": tiles, "[!! input_0:findings !!]": findings, "[!! input_1 !!]": photo, "[!! input_2 !!]": areas };
+    const spec = resolvedSpec(JSON.stringify(MAP_ON(...Object.keys(drawn))), slots);
+    const loaded = tables(await prepareAutkInput(nodeInputFromSlots(slots, [0, 1, 2]), spec));
+    expect(spec.map.layerRefs.map(({ dataRef }: any) => loaded[dataRef])).toEqual(Object.values(drawn));
+  });
+
+  test("a layer named by another circle's number, asked of a circle that may stay empty, is drawn as the one that came", async () => {
+    const [pieces, near] = [fc([point(1, 1)]), fc([point(2, 2)])];
+    mockFetchData.mockResolvedValue({ dataType: "geodataframe", data: pieces });
+    const slots = [{ path: "art-pieces", dataType: "geodataframe" }, { dataType: "geodataframe", data: near, layerName: "input_0" }];
+    const text = JSON.stringify(MAP_ON("[!! input_0 !!]", "[!! input_1:input_0 !!]"));
+    const { code, problems } = resolveReferences(text, { ...scopeOf(slots), mayStayEmpty: [1] }, "json");
+    expect(problems).toEqual([]);
+
+    const held = await readAutkCircles(nodeInputFromSlots(slots, [0, 1]));
+    const { spec, unread } = withLayersFound(JSON.parse(code), (input, workspace) => layersOfInput(held.frames, input, workspace));
+    expect(unread).toEqual([]);
+    const loaded = tables(autkSourcesFrom(held, spec));
+    expect(spec.map.layerRefs.map(({ dataRef }: any) => loaded[dataRef])).toEqual([pieces, near]);
   });
 
   test("one frame whose value names its layer is read through that name, and another name is refused as in code", async () => {

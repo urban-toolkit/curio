@@ -6,7 +6,8 @@
  * things are Autark's own. A document reads tables by name, so each input is
  * the table `input_0`, `input_1`, ... in circle order, the names Vega-Lite's
  * datasets have too (#662), while the layers an input carries keep their own
- * names. A layer chip on an input of one frame names its `input_<k>` table
+ * names, but one that is another circle's number (`byTheirCircles`). A layer
+ * chip on an input of one frame names its `input_<k>` table
  * (utils/references/codeReferences). And a table needs geometry to be drawn at
  * all, so a DataFrame becomes a FeatureCollection from its geometry column, or
  * is refused the way Vega refuses a geoshape over data with no geometry. The
@@ -27,7 +28,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces, sunTable, writesRaster, type InputLayer } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName, listOf as asList, nameOnCircle, seesFromPlaces, sunTable, writesRaster, type InputLayer } from "../contracts/autkGrammar";
 import {
   AUTK_DEFAULT_WORKSPACE,
   autkTableKey,
@@ -50,6 +51,7 @@ import {
 import { systemOfLayer } from "./geoCrs";
 import { resolveGeometryField } from "./geometryField";
 import { readGrammarInput, withNoRows, type GrammarFrame, type GrammarInput, type RasterPayload } from "./grammarInput";
+import { circlesIn } from "./inputSlots";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { lazyRows, toRows, type Row } from "./rowSource";
 import type { PointValue } from "./selectionMatch";
@@ -797,27 +799,63 @@ export function isAllItsInputBrings(frame: GrammarFrame, frames: readonly Gramma
 }
 
 /**
- * The names a document can read *frame* by among *frames*: its table's, *name*,
- * its input's when it is a named layer that is all the input brings, and the
- * one a Map Editor's map showed it by.
+ * *read*, what the *circles* circles of a node bring, with each number left to
+ * its circle: `input_0` is what circle 0 brings. A node above hands a table on
+ * as `input_0` when it changed it in place, or drew beside it in a Map Editor,
+ * by the circle it had there. On another circle here that is no name of it: it
+ * goes by its own circle's number, as a table with no name does, or, among
+ * several of its circle, by both (contracts/autkGrammar `nameOnCircle`). What
+ * comes on a node's only circle, a Data Pool's tabs among it, keeps its names.
+ */
+export function byTheirCircles(read: GrammarInput, circles: number): GrammarInput {
+  if (circles < 2) return read;
+  let some = false;
+  const frames = read.frames.map((frame): GrammarFrame => {
+    const name = frame.name && nameOnCircle(frame.name, frame.circle, circles);
+    if (!name || name === frame.name) return frame;
+    some = true;
+    const alone = isAllItsInputBrings(frame, read.frames);
+    return { ...frame, name: alone ? null : name, came: alone ? [name, frame.name!] : [frame.name!] };
+  });
+  return some ? { ...read, frames } : read;
+}
+
+/** Those of the names *frame* came with (`byTheirCircles`) that no other of *frames* is called by, in its workspace. */
+function namesKept(frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] {
+  const others = frame.came ? frames.filter((other) => other !== frame && other.workspace === frame.workspace) : [];
+  return (frame.came ?? []).filter((name) => !others.some((other) => autkTableName(other) === name
+    || (inputTableName(other.circle) === name && isAllItsInputBrings(other, frames))));
+}
+
+/**
+ * The names a document can read *frame* by among *frames*: its table's, *name*;
+ * its input's when it is a named layer that is all the input brings, unless
+ * that is another table's own; the one a Map Editor's map showed it by; and
+ * those it came with that no other table has (`byTheirCircles`).
  */
 export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], name: string = autkTableName(frame)): string[] {
-  const also = frame.name && isAllItsInputBrings(frame, frames) ? [inputTableName(frame.circle)] : [];
-  return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
+  const input = inputTableName(frame.circle);
+  const also = frame.name && isAllItsInputBrings(frame, frames)
+    && !frames.some((other) => other !== frame && other.workspace === frame.workspace && other.name === input) ? [input] : [];
+  return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : []), ...namesKept(frame, frames)];
 }
 
 /**
  * The named layers that input *circle* brings among *frames* in *workspace*,
  * the default one when none is given, each with whether it has a row: what a
  * map that asks the input for a layer is given (contracts/autkGrammar
- * `withLayersFound`).
+ * `withLayersFound`). One that the node calls by its own circle's number
+ * (`byTheirCircles`) is asked for by the name it came with.
  */
 export function layersOfInput(frames: readonly GrammarFrame[], circle: number, workspace?: string): InputLayer[] {
   const hasRows = ({ dataType, payload }: GrammarFrame): boolean => (dataType === "geodataframe"
     ? asList((payload as any)?.features).length > 0
     : dataType === "raster" || toRows({ data: payload }).length > 0);
-  return frames.filter((frame) => frame.circle === circle && autkWorkspaceOf(frame) === workspace && frame.name)
-    .map((frame) => ({ name: frame.name!, rows: hasRows(frame) }));
+  return frames.filter((frame) => frame.circle === circle && autkWorkspaceOf(frame) === workspace && (frame.name || frame.came))
+    .map((frame) => ({
+      rows: hasRows(frame),
+      ...(frame.came ? { name: frame.came[frame.came.length - 1], table: autkTableName(frame) } : { name: frame.name! }),
+    }));
 }
 
 /**
@@ -1291,6 +1329,13 @@ export function readAutkInput(input: any, opts: { preview?: boolean } = {}): Pro
   return readGrammarInput(input, { label: AUTK_INPUT_LABEL, bundles: true, rasters: true, preview: opts.preview });
 }
 
+/** Read what an Autark node's document reads of its circles: its input (`readAutkInput`), each table called as `byTheirCircles` says. */
+export function readAutkCircles(input: any, opts: { preview?: boolean } = {}): Promise<GrammarInput> {
+  const circles = circlesIn(input);
+  const read = readAutkInput(input, opts);
+  return circles > 1 ? read.then((all) => byTheirCircles(all, circles)) : read;
+}
+
 /**
  * *pass*, or a source that runs after the passes, with each table it reads by
  * an input's name (`input_<k>`) named as the layer that name stands for in
@@ -1452,10 +1497,11 @@ export function autkSourcesFrom(
     ...sectionInputRefs(spec),
   ]);
   // What the document can read a frame by: its name, when it is all its input
-  // holds its input's, and the one a Map Editor's map shows it by.
+  // holds its input's, the one a Map Editor's map shows it by, and those it came with.
   const keysOf = (frame: GrammarFrame, name: string): string[] => {
     const names = isAllItsInputBrings(frame, read.frames) ? [name, inputTableName(frame.circle)] : [name];
-    return [...names, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])].map((each) => autkTableKey(frame.workspace, each));
+    return [...names, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : []), ...namesKept(frame, read.frames)]
+      .map((each) => autkTableKey(frame.workspace, each));
   };
   // The rows of a frame that a shade pass reads its sun from, and nothing else reads, as a table with no shapes.
   const suns = sunsAlone(spec);
@@ -1532,6 +1578,11 @@ export function autkSourcesFrom(
   if (opts.alias === false) {
     const own = new Set(ownTableNames(spec));
     for (const [frame, { taken, table }] of became) {
+      const held = !taken && ("source" in table ? table.source : "raster" in table ? table.raster : null);
+      for (const name of held ? namesKept(frame, read.frames) : []) {
+        const key = autkTableKey(frame.workspace, name);
+        if (held && !own.has(key)) names.set(key, held.outputTableName);
+      }
       const input = autkTableKey(frame.workspace, inputTableName(frame.circle));
       if (own.has(input)) continue;
       const free = !isTable(input);
@@ -1539,7 +1590,6 @@ export function autkSourcesFrom(
       // Of a tuple's tables, `input_1` is one alone. The table a Map Editor's drawn layers come with is all its input brings else.
       const brought = read.frames.filter(({ circle }) => circle === frame.circle);
       if (brought.length < 2 || !(free || brought.some((each) => isAllItsInputBrings(each, read.frames)))) continue;
-      const held = !taken && ("source" in table ? table.source : "raster" in table ? table.raster : null);
       brings.set(input, [...(brings.get(input) ?? []), ...(held ? [held.outputTableName] : [])]);
     }
   }
@@ -1568,12 +1618,14 @@ export function autkSourcesFrom(
   // place it had with none drawn, and any in a compute step, which loads none
   // of them. A table under the name a Map Editor's map shows it by goes where
   // it does on that map, and an OSM load's surface, which is known by its name,
-  // goes there whether the document reads it or not.
+  // goes there whether the document reads it or not. One under a name it came
+  // with goes where it does by its own.
   const goesFirst = (frame: GrammarFrame) => opts.alias !== false
     && (!frame.mapEditor?.single || read.frames.every((other) => other === frame || other.circle !== frame.circle));
-  for (const { frame, also, shown } of [
-    ...read.frames.map((frame) => ({ frame, also: inputOf(frame), shown: false })),
-    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, shown: true })),
+  for (const { frame, also, first, shown } of [
+    ...read.frames.map((frame) => ({ frame, also: inputOf(frame), first: goesFirst(frame), shown: false })),
+    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, first: false, shown: true })),
+    ...read.frames.flatMap((frame) => namesKept(frame, read.frames).map((also) => ({ frame, also, first: false, shown: false }))),
   ]) {
     const alias = aliasOf(frame, also);
     const key = alias === null ? null : autkTableKey(frame.workspace, alias);
@@ -1583,7 +1635,7 @@ export function autkSourcesFrom(
     if ("source" in table) {
       const source = { ...table.source, outputTableName: alias };
       sources.push(source);
-      places.set(source, !shown && goesFirst(frame) ? -1 - frame.circle : read.frames.indexOf(frame));
+      places.set(source, first ? -1 - frame.circle : read.frames.indexOf(frame));
       if (taken) rowsIn += table.rows;
     } else if ("raster" in table) {
       rasters.unshift({ ...table.raster, outputTableName: alias });
@@ -1621,5 +1673,5 @@ export async function prepareAutkInput(
   spec: any,
   opts: { preview?: boolean; alias?: boolean } = {},
 ): Promise<PreparedAutkInput> {
-  return autkSourcesFrom(await readAutkInput(input, opts), spec, opts);
+  return autkSourcesFrom(await readAutkCircles(input, opts), spec, opts);
 }

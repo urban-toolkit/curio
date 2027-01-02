@@ -418,11 +418,18 @@ def tables_by_place(tables, room: int) -> str:
 def _layers_arriving(arriving: autk_spec_kind.Arriving | None):
     """What ``contracts.with_layers_found`` finds a map's layers among: the
     tables *arriving*, whichever input brings them, or nothing where they are
-    not known."""
-    def layers_of(_input: int, workspace: str | None) -> list | None:
+    not known. A table that came called by the number of another circle is there
+    by both, ``input_1_input_0`` (``input_names.name_on_circle``), and asked of
+    its input by the name it came with, ``input_0``."""
+    def layers_of(position: int, workspace: str | None) -> list | None:
         if arriving is None or not arriving.tables:
             return None
-        return [{"name": name, "rows": True} for place, name in arriving.tables if place == workspace]
+        both = re.compile(rf"input_{position}_(input_\d+)")
+        came = {name: found[1] for place, name in autk_spec_kind.in_order(arriving.names)
+                if place == workspace and (found := both.fullmatch(name))}
+        there = [name for place, name in arriving.tables if place == workspace and name not in came]
+        return [{"name": name, "rows": True} for name in there] + [
+            {"name": name, "rows": True, "table": table} for table, name in came.items()]
     return layers_of
 
 

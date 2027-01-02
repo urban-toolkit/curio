@@ -353,14 +353,16 @@ def _editor(*edits, circles=1, **settings):
     return {"settings": {"key": "segment_id", "edits": list(edits), **settings}, "circles": circles}
 
 
-def _ask(folder, value, network, *, slots=(0,), one_table=(True,), layers=(CHIP,), editor=None, place=0, several=False):
+def _ask(
+    folder, value, network, *, slots=(0,), one_table=(True,), layers=(CHIP,), editor=None, place=0, several=False, among=1,
+):
     """What the read answers of a node's input *value*."""
     from utk_curio.sandbox.reads import networks
 
     return networks.answered(value, {
         "slots": list(slots), "dataType": "outputs" if len(slots) > 1 else "", "oneTable": list(one_table),
-        "editor": editor, "place": place, "several": several, "layers": None if layers is None else list(layers),
-        **network,
+        "editor": editor, "place": place, "several": several, "among": among,
+        "layers": None if layers is None else list(layers), **network,
     }, str(folder))
 
 
@@ -1798,6 +1800,45 @@ def test_a_map_after_a_run_reads_a_layer_by_the_name_the_nodes_map_showed_it_by(
     lanes = [{"name": "lanes", "type": "polylines", "geojson": _features(_table(_streets()[:2]))}]
     both = {"slots": (0, 1), "one_table": (False, False), "layers": [{"table": "lanes", "selects": "segment_id"}]}
     assert _checked(tmp_path, [out, lanes], **both)["lines"] == 2
+
+
+def test_each_number_is_the_lines_of_that_circle_whatever_a_node_above_called_them(tmp_path):
+    """A node that changed its ``input_0`` in place hands it on so. On the
+    second circle of a map that is the first one's number, so its lines go by
+    ``input_1`` and by both, and by the name they came with where no other
+    table of the map has it."""
+    def handed_on(**lines):
+        return [{"name": name, "type": "polylines", "geojson": _features(_table(_streets()[:count]))} for name, count in lines.items()]
+
+    def found(value, table, **how):
+        answer = _checked(tmp_path, value, layers=[{"table": table, "selects": "segment_id"}], **how)
+        return answer["layer"], answer["lines"]
+
+    both = {"slots": (0, 1), "one_table": (False, False)}
+    value = [handed_on(pieces=2), handed_on(input_0=4)]
+    assert [found(value, table, **both) for table in ("input_0", "input_1", "input_1_input_0", "pieces")] == [
+        ("input_0", 2), ("input_1", 4), ("input_1_input_0", 4), ("pieces", 2)]
+    value = [handed_on(pieces=2), handed_on(input_0=4, input_1=3, paths=2)]
+    assert [found(value, table, **both) for table in ("input_0", "input_1_input_0", "input_1")] == [
+        ("input_0", 2), ("input_1_input_0", 4), ("input_1", 3)]
+    value = [handed_on(pieces=2, paths=3), handed_on(input_0=4)]
+    assert [found(value, table, **both) for table in ("input_0", "input_1")] == [("input_0", 4), ("input_1", 4)]
+    # On a node's only circle, all it brings keeps its names.
+    assert found(handed_on(input_1=4, paths=2), "input_1", one_table=(False,)) == ("input_1", 4)
+
+
+def test_a_map_editors_layers_on_a_maps_circle_leave_the_others_their_numbers(tmp_path):
+    """A Map Editor of two circles calls their tables ``input_0`` and
+    ``input_1``. Which of those is another circle's on the map it feeds goes by
+    how many circles that has (``among``)."""
+    def found(table, **how):
+        answer = _checked(tmp_path, [_table(), _table(_streets()[:3])], slots=(0, 1), one_table=(True, True), several=True,
+                          editor=_editor(circles=2), layers=[{"table": table, "selects": "segment_id"}], **how)
+        return answer["layer"], answer["lines"]
+
+    second, first = {"place": 1, "among": 2}, {"place": 0, "among": 2}
+    assert [found(table, **second) for table in ("input_1_input_0", "input_1")] == [("input_1_input_0", 4), ("input_1", 3)]
+    assert [found(table, **first) for table in ("input_0", "input_0_input_1")] == [("input_0", 4), ("input_0_input_1", 3)]
 
 
 def test_a_layer_is_read_by_the_name_a_map_showed_it_by_though_rows_go_on_under_it(tmp_path, workspace):

@@ -408,7 +408,7 @@ def step_call(plan, step, code: str, input_ref) -> StepCall:
     if step.autk_data:
         from utk_curio.common.autk_data_compiler import compile_data_spec
 
-        return StepCall(compile_data_spec(code), "javascript", input_ref if step.autk_input else None, None)
+        return StepCall(compile_data_spec(code, len(set(slots or ()))), "javascript", input_ref if step.autk_input else None, None)
     if step.role == "browser":
         return browser_call(code, input_ref, slots)
     return StepCall(code, step.engine, input_ref, slots)

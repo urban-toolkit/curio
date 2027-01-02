@@ -711,7 +711,7 @@ def run_through_node(
                     spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
             if is_load:
-                resolved = autk_data_compiler.compile_data_spec(resolved)
+                resolved = autk_data_compiler.compile_data_spec(resolved, len(set(spec.input_slots(node.id))))
         except CodeReferenceError as exc:
             resolved, code_problem = content_text, str(exc)
         except autk_data_compiler.AutkCompileError as exc:

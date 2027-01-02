@@ -330,7 +330,7 @@ def layers_of(workflow, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.
                 "selects": table.fields[0] if table.fields else None, "names": sorted(table.names)}
         return {key: value for key, value in told.items() if value is not None}
 
-    return {"oneTable": ones, "editor": editor, "place": feed.place or 0, "several": drawn.inputs > 1,
+    return {"oneTable": ones, "editor": editor, "place": feed.place or 0, "several": drawn.inputs > 1, "among": drawn.inputs,
             "layers": None if tables is None else [layer(table) for table in tables]}
 
 

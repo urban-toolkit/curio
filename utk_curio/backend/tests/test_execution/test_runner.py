@@ -689,6 +689,22 @@ class TestAnAutarkNodeThatLoadsData:
         load = rec.calls[1][1]
         assert (load["file_path"], load["dataType"]) == ("art-1", "dataframe") and "input_slots" not in load, load
 
+    def test_one_of_two_circles_is_compiled_for_two(self, tmp_curio):
+        """Its code finds the table of each circle, whatever a node above called it."""
+        from utk_curio.common.autk_data_compiler import compile_data_spec
+
+        near = json.dumps({"data": [
+            {"type": "nearby", "dataRef": "input_0", "joinDataRef": "input_1", "distance": 50, "sum": ["calls"]}]})
+        edges = [("blocks", "near", "in"), ("calls", "near", "in_1"), ("near", "count", "in")]
+        flow = _spec([_node("blocks"), _node("calls"), _node("near", AUTK, near), _node("count")], [
+            {"id": f"e{n}", "source": a, "target": b, "targetHandle": circle} for n, (a, b, circle) in enumerate(edges)])
+        rec = _RecordingExec()
+        report = runner.run_through_node(KEY, PID, flow, "count", exec_fn=rec)
+        assert report["ok"] is True, report
+        (load,) = [payload for endpoint, payload in rec.calls if endpoint == "/execJs"]
+        assert load["code"] == compile_data_spec(near, 2) != compile_data_spec(near)
+        assert "input_slots" not in load, load
+
     @pytest.mark.parametrize("held, named", [("dataframe", "input_0"), ("dict", "labels")], ids=["one-table", "layers"])
     def test_a_layer_chip_of_it_names_the_table_its_page_names(self, tmp_curio, held, named):
         """On a circle that holds one table the page reads the chip as that
@@ -740,7 +756,7 @@ class TestAnAutarkNodeThatLoadsData:
         compiler's words. No Node here, or none in time, is the server's."""
         from utk_curio.common import autk_data_compiler
 
-        def _compile(_text):
+        def _compile(_text, _circles=1):
             raise autk_data_compiler.AutkCompileError("map[0].layerRefs is now layers", refused=refused)
 
         monkeypatch.setattr(autk_data_compiler, "compile_data_spec", _compile)

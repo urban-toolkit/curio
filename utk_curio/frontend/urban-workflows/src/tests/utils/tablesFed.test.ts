@@ -23,7 +23,7 @@ const mockFetchData = jest.fn();
 jest.mock("../../services/api", () => ({ fetchData: (...asked: unknown[]) => mockFetchData(...asked) }));
 
 import useTableData from "../../hook/useTableData";
-import { autkSourcesFrom, readAutkInput } from "../../utils/autkInput";
+import { autkSourcesFrom, readAutkCircles } from "../../utils/autkInput";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { nodeInputFromSlots } from "../../utils/inputSlots";
 import { tablesFed, type Feed } from "../../utils/tablesFed";
@@ -68,13 +68,13 @@ async function onCanvas(feed: Feed): Promise<unknown> {
 /** Every name a case gives a table, and others a document may try. */
 const NAMES = [...new Set([
   ...CASES.flatMap(([, { tables }]) => tables.flat()),
-  ...[0, 1, 2, 3, 4].flatMap((n) => [`input_${n}`, `input_${n}_1`, `input_${n}_2`, `east/input_${n}`]),
+  ...[0, 1, 2, 3, 4].flatMap((n) => [`input_${n}`, `input_${n}_1`, `input_${n}_2`, `east/input_${n}`, `input_${n}_input_0`, `input_${n}_input_1`]),
   "poly_4326", "roads", "east/parks", "table_osm",
 ])];
 
 /** Those of them by which a map finds a table of what *circles* hold. */
 async function found(circles: unknown[]): Promise<string[]> {
-  const read = await readAutkInput(inputOf(circles));
+  const read = await readAutkCircles(inputOf(circles));
   return NAMES.filter((key) => {
     const [dataRef, workspace] = key.split("/").reverse();
     const map = { ...(workspace ? { workspace } : {}), layerRefs: [{ dataRef }] };

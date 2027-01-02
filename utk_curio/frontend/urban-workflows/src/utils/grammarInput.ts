@@ -64,6 +64,10 @@ export type GrammarFrame = {
    * the table by, which a document can read the table by too, and whether it
    * is a layer drawn there, or the single table the node had, beside one. */
   mapEditor?: { name?: string; made?: boolean; single?: boolean };
+  /** The names it came with, where they say another of the node's circles
+   * (utils/autkInput `byTheirCircles`): a document can read it by each while no
+   * other table is called so. */
+  came?: string[];
   /** Came out of a bundle, so it is named by position when it has no name. */
   fromBundle: boolean;
   /** Its position in the bundle. */

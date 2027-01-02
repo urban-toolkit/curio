@@ -873,6 +873,43 @@
       "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_1?:*water\"}, {\"dataRef\": \"input_1?:town_parks\"}, {\"dataRef\": \"input_0\"}]}, \"plot\": {\"dataRef\": \"input_2\"}}"
     },
     {
+      "name": "a layer named by the number of another wired circle goes by both, one named by its own circle's by that, and its column is its name",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_0 !!]\"}, {\"dataRef\": \"[!! input_2:input_0 !!]\", \"getFnv\": \"[!! input_2:input_0.calls !!]\"}, {\"dataRef\": [!! input_2:input_1 !!]}, {\"dataRef\": [!! input_2:input_2 !!]}]}}",
+      "widgets": [],
+      "inputs": [
+        {"slot": 0, "dataType": "geodataframe"},
+        {"slot": 2, "dataType": "list", "layers": [{"name": "input_0", "columns": ["calls"]}, {"name": "input_1"}, {"name": "input_2"}]}
+      ],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_0\"}, {\"dataRef\": \"input_1_input_0\", \"getFnv\": \"calls\"}, {\"dataRef\": \"input_1\"}, {\"dataRef\": \"input_2\"}]}}"
+    },
+    {
+      "name": "a layer named by a number on the node's only circle keeps its name, whatever the number",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_0:input_1 !!]\"}, {\"dataRef\": \"[!! input_0:input_0 !!]\"}]}}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "outputs", "layers": [{"name": "input_0"}, {"name": "input_1"}]}],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_1\"}, {\"dataRef\": \"input_0\"}]}}"
+    },
+    {
+      "name": "a layer named by the number of another circle, on a circle that may stay empty, is asked of that circle by its own name",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_1:input_0 !!]\"}]}}",
+      "widgets": [],
+      "mayStayEmpty": [1],
+      "inputs": [{"slot": 0, "dataType": "geodataframe"}, {"slot": 1, "dataType": "list", "layers": [{"name": "input_0"}]}],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_1?:input_0\"}]}}"
+    },
+    {
+      "name": "a layer named by the number of another circle keeps its name in a Vega-Lite spec, which calls each input by its circle alone",
+      "language": "json",
+      "grammar": "vega-lite",
+      "code": "{\"title\": \"[!! input_1:input_0 !!] on [!! input_0 !!]\", \"mark\": \"bar\"}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "dataframe"}, {"slot": 1, "dataType": "list", "layers": [{"name": "input_0"}]}],
+      "expected": "{\"title\": \"input_0 on input_0\", \"mark\": \"bar\"}"
+    },
+    {
       "name": "what an Autark document asks of a circle that may stay empty with nothing on it is no mistake, and a column of it is its name",
       "language": "json",
       "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_1:*roads !!]\"}, {\"dataRef\": [!! input_1 !!], \"getFnv\": \"[!! input_1.height !!]\"}, {\"dataRef\": \"[!! input_2:*parks !!]\"}]}}",

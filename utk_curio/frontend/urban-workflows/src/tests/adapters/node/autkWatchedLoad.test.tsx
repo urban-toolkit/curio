@@ -28,6 +28,7 @@ import { JavaScriptInterpreter } from '../../../JavaScriptInterpreter';
 import type { AutkBehaviorOptions } from '../../../adapters/node/autkGrammarBehavior';
 import cases from '../../../hook/dataPoolHandOn.cases.json';
 import { clearCurrentProject, setCurrentProject } from '../../../registry/projectPackagesStore';
+import { nodeInputFromSlots } from '../../../utils/inputSlots';
 import { runsAbove } from '../../../utils/nodeRunRequest';
 import { resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
@@ -96,6 +97,16 @@ test('so does one wired to rows that no stored output holds, none of which it re
   await node.run(WRITTEN);
 
   expect(sent).toEqual([{ ...AS_EVER, dataflowId: FLOW, nodeType: LOADER, loads: WRITTEN }]);
+});
+
+test('one of two circles says how many there are, by which its code finds the table of each and the server compiles it too', async () => {
+  const circles = ['art-blocks', 'art-calls'].map((path) => ({ path, dataType: 'geodataframe' }));
+  const near = JSON.stringify({ data: [{ type: 'nearby', dataRef: 'input_0', joinDataRef: 'input_1', distance: 20, sum: ['value'] }] });
+  const asked = { ...AS_EVER, input: { dataType: 'outputs', data: circles } };
+  for (const options of [WATCHED, { dataflowId: FLOW }]) await mount(options, nodeInputFromSlots(circles, [0, 1])).run(near);
+
+  expect(sent).toEqual([{ ...asked, dataflowId: FLOW, nodeType: LOADER, loads: near, circles: 2 }, asked]);
+  for (const { code } of sent) expect(code).toContain('__inputs, __inputTables, true)');
 });
 
 test.each<[string, AutkBehaviorOptions]>([

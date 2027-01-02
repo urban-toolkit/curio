@@ -7,11 +7,11 @@
  *
  * No rule of its own: what feeds the node goes through the Data Pools and the
  * views between as on the canvas (utils/inputTabs), is read as a map reads its
- * input (`readAutkInput`), and each table is called what a map calls it
+ * input (`readAutkCircles`), and each table is called what a map calls it
  * (`namedFrames`, `namesOf`). tablesFed.cases.json holds the cases the page,
  * this and the server run.
  */
-import { namedFrames, namesOf, readAutkInput } from "./autkInput";
+import { namedFrames, namesOf, readAutkCircles } from "./autkInput";
 import { normalizeFlowInput, rowsAlone } from "./flowOutputRef";
 import { withNoRows } from "./grammarInput";
 import { nodeInputFromSlots } from "./inputSlots";
@@ -66,7 +66,7 @@ function handedOn(feeds: readonly Feed[]): Promise<unknown[]> {
  */
 export async function tablesFed(feeds: readonly Feed[]): Promise<{ tables: FedTable[]; kinds: Array<string | null> }> {
   const held = await handedOn(feeds);
-  const { frames } = withNoRows(await readAutkInput(inputOf(held)));
+  const { frames } = withNoRows(await readAutkCircles(inputOf(held)));
   return {
     // The name a table shares with an earlier input's of its workspace is that one's.
     tables: namedFrames(frames).map(({ frame, name, earlier }) => ({

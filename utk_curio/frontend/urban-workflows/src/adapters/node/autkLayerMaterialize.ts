@@ -121,7 +121,7 @@ function runDataInBackendOnce(
             nodeId,
             '',              // workflow_name (best-effort)
             () => {},        // nodeExecProv: a part of the node's run, which applyGrammar lists once
-            told?.dataflowId, false, undefined, undefined, undefined, false, told?.document,
+            told?.dataflowId, false, undefined, undefined, undefined, false, told?.document, told?.circles,
         );
     });
 }
@@ -129,10 +129,11 @@ function runDataInBackendOnce(
 /**
  * What a loader's request says on a canvas someone only watches, or a hosted
  * guest's of one of Curio's dataflows: the dataflow, the node's own type, and
- * its document as it ran, which the server compiles itself. It answers with the
- * node's stored result while nothing changed.
+ * its document as it ran, which the server compiles itself, for as many circles
+ * as the node has. It answers with the node's stored result while nothing
+ * changed.
  */
-export type LoadTold = { dataflowId: string; nodeType: string; document: string };
+export type LoadTold = { dataflowId: string; nodeType: string; document: string; circles?: number };
 
 // The authored OSM/PBF (and other file) sources are local and deterministic, so
 // a failed attempt is a transient hiccup — sandbox cold-start, a dropped /file/

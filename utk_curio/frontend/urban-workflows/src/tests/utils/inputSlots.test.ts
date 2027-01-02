@@ -1,4 +1,6 @@
+import { normalizeFlowInput } from '../../utils/flowOutputRef';
 import {
+  circlesIn,
   circlesThatMayStayEmpty,
   circleValue,
   compactedHandles,
@@ -11,6 +13,7 @@ import {
   isDataEdge,
   nodeInputFromPorts,
   nodeInputFromSlots,
+  ofAsManyCircles,
   slotHandleId,
   slotsFedBy,
   wiredInputSlots,
@@ -129,6 +132,27 @@ describe('the value a growing node reads', () => {
     expect(nodeInputFromSlots([a, ''], [0, 1])).toBe('');
     expect(nodeInputFromSlots([], [])).toBe('');
     expect(emptyWiredSlots([a, undefined, b], [0, 1, 2])).toEqual([1]);
+  });
+
+  test('a node knows how many circles its input holds, and a bundle on its only circle is one', () => {
+    const both = nodeInputFromSlots([a, b], [0, 1]);
+    expect(circlesIn(both)).toBe(2);
+    expect(circlesIn(nodeInputFromSlots([a, b, a], [0, 1, 4]))).toBe(3);
+    expect(circlesIn(nodeInputFromSlots([a], [0]))).toBe(1);
+
+    // What a view gathers on its circles, or a Data Pool's tabs, as the next node gets it on one.
+    const handedOn = normalizeFlowInput(both);
+    expect(handedOn).toEqual({ dataType: 'outputs', data: [a, b] });
+    expect(circlesIn(nodeInputFromSlots([handedOn], [0]))).toBe(1);
+    expect(circlesIn(nodeInputFromSlots([handedOn, b], [0, 1]))).toBe(2);
+    for (const held of ['', null, undefined, 'text', a]) expect(circlesIn(held)).toBe(1);
+  });
+
+  test('a copy of an input, as one without what a map draws as tiles, holds as many circles', () => {
+    const both = nodeInputFromSlots([a, b], [0, 1]);
+    const copy = { dataType: 'outputs', data: [a, null] };
+    expect(circlesIn(ofAsManyCircles(copy, both))).toBe(2);
+    expect(circlesIn(ofAsManyCircles({ ...copy }, { ...copy }))).toBe(1);
   });
 });
 

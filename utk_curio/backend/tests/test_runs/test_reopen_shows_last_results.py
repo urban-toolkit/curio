@@ -857,23 +857,28 @@ def test_a_gpu_step_whose_document_has_a_layer_chip_shows_what_its_page_made(cli
     assert _opens(client, token, project_id) == (made, [])
 
 
+@pytest.mark.parametrize("above", [["a"], ["a", "b"]], ids=["on-its-one-circle", "on-one-of-two"])
 def test_a_load_whose_document_has_a_layer_chip_reopens_with_its_run_on_the_server(
-    client, user_and_token, sandbox, monkeypatch,
+    client, user_and_token, sandbox, monkeypatch, above,
 ):
+    """Its result is found by the code its document compiles to, which goes by
+    how many circles the node has."""
     from utk_curio.common import autk_data_compiler
 
-    monkeypatch.setattr(autk_data_compiler, "compile_data_spec", lambda text: f"// # node bins\n{text}")
+    monkeypatch.setattr(
+        autk_data_compiler, "compile_data_spec", lambda text, circles=1: f"// # node bins on {circles} circles\n{text}")
     user, token = user_and_token
     bins = {"data": [{"type": "heatmap", "outputTableName": "bins", "joinDataRef": "[!! input_0:labels !!]"}]}
-    project_id = _create(client, token, [
-        _node("a"), {"id": "bins", "type": GRAMMAR, "content": json.dumps(bins)}], [_edge("a", "bins")])
+    project_id = _create(
+        client, token, [*map(_node, above), {"id": "bins", "type": GRAMMAR, "content": json.dumps(bins)}],
+        [_edge(node, "bins", handle) for node, handle in zip(above, ("in", "in_1"))])
 
     _run_on_the_server(client, token, project_id)
 
     opened, out_of_date = _opens(client, token, project_id)
-    assert (sorted(opened), out_of_date) == (["a", "bins"], [])
+    assert (sorted(opened), out_of_date) == ([*above, "bins"], [])
     [load] = [body["code"] for body in sandbox["sent"] if "# node bins" in body["code"]]
-    assert '"joinDataRef": "input_0"' in load, load
+    assert '"joinDataRef": "input_0"' in load and f"on {len(above)} circles" in load, load
 
 
 def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_and_token, sandbox):

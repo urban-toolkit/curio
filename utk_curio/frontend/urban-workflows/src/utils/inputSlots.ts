@@ -195,6 +195,26 @@ export function inputCircleCount(wired: number[], max: number): number {
     return Math.max(1, Math.min(next, max));
 }
 
+/** The inputs made here of what several circles hold (`circlesIn`). */
+const ofSeveralCircles = new WeakSet<object>();
+
+/**
+ * How many of a node's circles *input* holds, one beside the other: all that
+ * are wired, for an input made here of several (`nodeInputFromSlots`), else 1.
+ * A bundle that came on a node's only circle, as a Data Pool's tabs and what a
+ * view gathers do, is one circle's: it reaches the node as a copy
+ * (utils/flowOutputRef `normalizeFlowInput`).
+ */
+export function circlesIn(input: unknown): number {
+    return ofSeveralCircles.has(input as object) ? (input as { data: unknown[] }).data.length : 1;
+}
+
+/** *copy*, made of *input*, as holding as many circles as that does (`circlesIn`). */
+export function ofAsManyCircles<T extends object>(copy: T, input: unknown): T {
+    if (ofSeveralCircles.has(input as object)) ofSeveralCircles.add(copy);
+    return copy;
+}
+
 /**
  * The one value a growing node's code reads, from its slots: a single wired
  * input's value; several as an `outputs` bundle in circle order, the shape the
@@ -207,7 +227,9 @@ export function nodeInputFromSlots(inputSlots: unknown, wired: number[]): unknow
     const values = wired.map((s) => list[s]);
     if (!values.every(isFilledSlot)) return "";
     if (values.length === 1) return values[0];
-    return { dataType: "outputs", data: values };
+    const input = { dataType: "outputs", data: values };
+    ofSeveralCircles.add(input);
+    return input;
 }
 
 /** Whether *portInputs* is what a node with several input ports holds: a

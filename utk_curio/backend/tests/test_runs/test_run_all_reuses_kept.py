@@ -1133,12 +1133,13 @@ def test_a_run_by_the_link_computes_what_changed_since_the_dataflow_last_ran(cli
 PAGES_CODE = "const a=[];return a"
 
 
-def _load(client, token, project_id, document, node_type=AUTARK):
+def _load(client, token, project_id, document, node_type=AUTARK, **sent):
     """A run of the Autark loader ``a`` in the page, on the canvas of someone
-    who only has the dataflow's link (``runDataInBackend``)."""
+    who only has the dataflow's link (``runDataInBackend``). *sent* is the rest
+    of the request, over what the canvas sends of one that reads no input."""
     resp = client.post("/processJavaScriptCode", data=json.dumps({
         "code": PAGES_CODE, "loads": document, "nodeType": node_type, "nodeId": "a", "dataflowId": project_id,
-        "input": "", "inputTypes": [], "saveOutputDataset": False, "reuseKept": True,
+        "input": "", "inputTypes": [], "saveOutputDataset": False, "reuseKept": True, **sent,
     }), headers=auth_headers(token))
     assert resp.status_code == 200, resp.get_data(as_text=True)
     return resp.get_json()
@@ -1159,6 +1160,25 @@ def test_a_run_by_the_link_shows_the_result_of_an_autark_loader_nothing_changed_
         shown = _load(client, people.tokens["dave"], project_id, text, node_type)
         assert len(sandbox.sent()) == 1, "a run by its link loaded a document nothing changed in"
         assert shown["output"]["path"] == made and (shown.get("reused") or {}).get("madeAt"), shown
+
+
+def test_a_run_by_the_link_shows_the_result_of_an_autark_loader_of_two_circles(client, people, sandbox):
+    """The request says how many circles the node has, which the code its
+    document compiles to goes by."""
+    document = json.dumps({"data": [
+        {"type": "nearby", "dataRef": "input_0", "joinDataRef": "input_1", "distance": 50, "sum": ["calls"]}]})
+    project_id = _alices(
+        client, people, [_node("blocks", "return 1"), _node("calls", "return 2"), {"id": "a", "type": AUTARK, "content": document}],
+        [_edge("blocks", "a"), _edge("calls", "a", "in_1")])
+    steps = _steps(_run(client, people.tokens["alice"], project_id))
+    read = {"dataType": "outputs", "data": [
+        {"path": steps[node]["outputPath"], "dataType": steps[node]["outputType"]} for node in ("blocks", "calls")]}
+    assert len(sandbox.sent()) == 3, sandbox.sent()
+
+    shown = _load(client, people.tokens["dave"], project_id, document, input=read, circles=2)
+
+    assert len(sandbox.sent()) == 3, "a run by its link loaded a document nothing changed in"
+    assert shown["output"]["path"] == steps["a"]["outputPath"] and (shown.get("reused") or {}).get("madeAt"), shown
 
 
 @pytest.mark.parametrize("document", [

@@ -2007,6 +2007,11 @@ interaction dot of its own, which links that view alone (see
   `DataFrame` with a geometry column. An input chip, `[!! input_1 !!]`, writes
   the name for you. A frame that arrives under its own name (a Data Pool tab, a
   compute step's layer) keeps that name, and `input_<k>` also names it.
+- With several inputs, each number names what that circle brings, whatever the
+  node above called it. A node that writes onto its own `input_0`, such as one
+  with a `join` or a `nearby` source, hands the table on under that name: on
+  circle 1 it is `input_1` here. When circle 1 brings other layers beside it, it
+  is `input_1_input_0`, which its tag, `[!! input_1:input_0 !!]`, writes.
 - Several layers keep their own names: a Python tuple, a Python dict of frames
   or rasters (each named after its key), a Data Pool with tabs, or the tables of an
   upstream Autark node. A layer without a name is named after its position,

@@ -338,8 +338,21 @@ def tables_arriving(graph, node_id: str, is_autark) -> Arriving | None:
     dataflow, ``workflow_spec.WorkflowSpec``) gives it by their names, read in
     the documents above it (:func:`tables_handed_on`); None when those do not
     say."""
-    known = _all_of([tables_handed_on(graph, source, is_autark, (node_id,)) for source in graph.upstream_nodes(node_id)])
+    known = _all_of(_by_their_circles(
+        [tables_handed_on(graph, source, is_autark, (node_id,)) for source in graph.upstream_nodes(node_id)]))
     return None if known is None else Arriving(in_order(known), known)
+
+
+def _by_their_circles(given: list) -> list:
+    """*given*, what each circle of an Autark node brings, with each number left
+    to its circle (``byTheirCircles`` of ``autkInput.ts``): a table called by
+    another circle's is ``input_1_input_0``. That it goes by ``input_1`` when it
+    is all its circle brings is for a document to say, as of any number
+    (:class:`Arriving`)."""
+    from utk_curio.sandbox.util.input_names import name_on_circle
+
+    return [tables and {(workspace, name_on_circle(name, position, len(given))) for workspace, name in tables}
+            for position, tables in enumerate(given)]
 
 
 def in_order(tables) -> list[Table]:
@@ -374,8 +387,11 @@ def tables_handed_on(graph, source: str, is_autark, below: tuple = ()) -> set[Ta
             return None
     elif not upstream:
         return set() if autark else None
-    above = _all_of([tables_handed_on(graph, each, is_autark, (*below, source)) for each in upstream])
-    return above if spec is None or above is None else above | tables_made(spec, above)
+    given = [tables_handed_on(graph, each, is_autark, (*below, source)) for each in upstream]
+    if spec is None or only_draws_its_input(spec):
+        return _all_of(given)
+    above = _all_of(_by_their_circles(given))
+    return None if above is None else above | tables_made(spec, above)
 
 
 def _all_of(given: list) -> set[Table] | None:

@@ -110,6 +110,7 @@ import { useAutkGrammarBehavior, type AutkBehaviorOptions } from '../../../adapt
 import { rasterEnvelope } from '../../../adapters/node/autkDataCompile';
 import { askPage, forgetPageSteps } from '../../../services/runs/dashboardRunSteps';
 import { autkSourcesFrom, readAutkInput } from '../../../utils/autkInput';
+import { nodeInputFromSlots } from '../../../utils/inputSlots';
 import { runsAbove } from '../../../utils/nodeRunRequest';
 import { markSelectionEcho } from '../../../utils/selectionEcho';
 import {
@@ -336,6 +337,30 @@ describe('a node that draws hands on what it loads and computes, by the compute 
     // What Curio marked the rows its map draws with stays in the node.
     expect(written.every((f: any) => !('__curio_row' in f.properties))).toBe(true);
     expect(computeRuns.gpgpu).toHaveBeenCalledTimes(1);
+  });
+
+  test.each<[string, object]>([
+    ['computes', {}],
+    ['draws and computes', { map: { layerRefs: [{ dataRef: 'first_twice' }, { dataRef: 'input_1' }] } }],
+  ])('one of two circles that %s reads the table of each by its number, one a node above called input_0 among them', async (_what, drawn) => {
+    // That node changed its own input_0 in place, and hands it on so.
+    inputsByPath.current['art-changed'] = { dataType: 'geodataframe', data: streets(), layerName: 'input_0', layerType: 'roads' };
+    const input = nodeInputFromSlots([ONE_LAYER, { path: 'art-changed', dataType: 'geodataframe' }], [0, 1]);
+    const node = mountNode('two-circles', { input });
+
+    await node.run({
+      compute: [
+        pass('input_0', 'twice', { outputTableName: 'first_twice', layerType: 'roads' }),
+        pass('input_1', 'twice', { outputTableName: 'second_twice', layerType: 'roads' }),
+      ],
+      ...drawn,
+    });
+
+    expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
+    const [handed] = node.handedOn();
+    expect(namesAndTypes(handed)).toEqual(['lanes', 'input_1', 'first_twice', 'second_twice'].map((name) => [name, 'roads']));
+    expect(valuesOf(tableNamed(handed, 'first_twice').data, 'twice')).toEqual([2, 4, 6]);
+    expect(valuesOf(tableNamed(handed, 'second_twice').data, 'twice')).toEqual([8, 10]);
   });
 
   test('one that draws and loads, whose map names a table of its input, hands on that input table first', async () => {

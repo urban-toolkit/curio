@@ -6,7 +6,7 @@
  * every other circle draws as it came. A map fed by two Map Editor nodes
  * takes each one's edits on the circle it feeds.
  */
-import { autkSourcesFrom } from "../../utils/autkInput";
+import { autkSourcesFrom, byTheirCircles } from "../../utils/autkInput";
 import type { GrammarFrame, GrammarInput } from "../../utils/grammarInput";
 import { editFeaturesCode } from "../../utils/editFeatures/editFeatures";
 import { drawnInput, editedMapView, editedOutput, editFeedsOf, fedByInteraction, feedsVersion, mapTableName, newLayerTables, type EditFeed } from "../../utils/editFeatures/mapEditsPreview";
@@ -53,7 +53,7 @@ test("the circles Map Editor nodes feed, each with the edits its code holds; a n
   expect(fedByInteraction("map", nodes, edges)).toBe(true);
   expect(fedByInteraction("loader", nodes, edges)).toBe(false);
   const feeds = editFeedsOf("map", nodes, edges);
-  expect(feeds.map((feed) => [feed.nodeId, feed.position, feed.several, feed.circles])).toEqual([["a", 0, true, 1], ["b", 2, true, 1]]);
+  expect(feeds.map((feed) => [feed.nodeId, feed.position, feed.several, feed.among, feed.circles])).toEqual([["a", 0, true, 3, 1], ["b", 2, true, 3, 1]]);
   expect(feeds[0].settings?.edits).toEqual([{ op: "remove", ids: [1] }]);
   // Code of another shape: still fed by a Map Editor node, but drawn as fed.
   const hand = canvas("return input_0\n", REMOVE_7);
@@ -132,6 +132,29 @@ test.each(TOOLS.map((one) => [one.what, one] as const))("the tools find what the
   const draws = (table: string) => refs.includes(table);
   const named = (table: string) => mapTableName(table, frames.some(({ name }) => name === table), feed, frames, draws);
   expect(Object.fromEntries(Object.keys(found).map((table) => [table, named(table)]))).toEqual(found);
+});
+
+test.each<[string, number, number, string[]]>([
+  ["the first of two", 0, 2, ["input_0", "input_0_input_1", "roads"]],
+  ["the second of two", 1, 2, ["input_1_input_0", "input_1", "roads"]],
+  ["the third of three", 2, 3, ["input_2_input_0", "input_2_input_1", "roads"]],
+])("the tools find the layers a Map Editor of two circles hands on by its own numbers, on %s circles of a map", async (_where, position, among, names) => {
+  const own = [
+    frame(fc([1]), { fromBundle: true }), frame(fc([2]), { fromBundle: true, index: 1, circle: 1 }),
+    frame(fc([3]), { name: "roads", fromBundle: true, index: 1, circle: 1 }),
+  ];
+  const feed: EditFeed = { nodeId: "a", position, several: true, among, input: BUILDINGS_IN, settings: undefined, circles: 2 };
+  const others = [0, 1, 2].slice(0, among).filter((circle) => circle !== position);
+  const beside = { frames: others.map((circle) => frame(fc([10 + circle]), { fromBundle: true, index: circle, circle })) };
+  const drawn = byTheirCircles(await drawnInput(beside, [feed], async () => ({ frames: own })), among);
+  const numbers = others.map((circle) => `input_${circle}`);
+  const { sources } = autkSourcesFrom(drawn, { map: { layerRefs: [...names, ...numbers].map((dataRef) => ({ dataRef })) } });
+  const draws = (table: string) => sources.find((source) => source.outputTableName === table)?.geojsonObject.features[0].properties?.building_id;
+
+  expect(["input_0", "input_1", "roads"].map((table) => mapTableName(table, table === "roads", feed, own))).toEqual(names);
+  expect(names.map(draws)).toEqual([1, 2, 3]);
+  // The number of each other circle is its own table all the same.
+  expect(numbers.map(draws)).toEqual(others.map((circle) => 10 + circle));
 });
 
 test("the one layer an input brings keeps its input's name through a second Map Editor, beside what was drawn in the first", async () => {

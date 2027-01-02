@@ -230,6 +230,22 @@ export function withoutEmptyIds(spec: any): any {
   return compute.every((pass: any, at: number) => pass === spec.compute[at]) ? spec : { ...spec, compute };
 }
 
+/** The name of an input, as inputTableName writes it. */
+const INPUT_NAME = new RegExp(`^${autkGrammar.inputTablePrefix}(?:0|[1-9][0-9]*)$`);
+
+/**
+ * What a node of *circles* wired circles calls a table that came on the one at
+ * *position* under the name *name*: that name, but for the number of another
+ * circle, `input_0`, which is what that one brings. A node above hands a table
+ * that it changed in place on so, by the circle it had there. Here it is
+ * `input_1_input_0`. The twin of `name_on_circle` in
+ * `utk_curio/sandbox/util/input_names.py`.
+ */
+export function nameOnCircle(name: string, position: number, circles: number): string {
+  const number = INPUT_NAME.test(name) ? Number(name.slice(autkGrammar.inputTablePrefix.length)) : position;
+  return number === position || number >= circles ? name : `${inputTableName(position)}_${name}`;
+}
+
 /** What stands before the kind of a layer that a chip asks for, `[!! input_1:*roads !!]`, in place of its name. */
 const ANY = "*";
 
@@ -269,12 +285,12 @@ function askedOf(ref: unknown): { input: number | null; mayLack: boolean; layer:
   return { input: input === undefined ? null : Number(input), mayLack: input === undefined || lacks !== "", layer };
 }
 
-/** A layer that an input carries: its name, and whether it has a row. */
-export type InputLayer = { name: string; rows: boolean };
+/** A layer that an input carries: its name there, whether it has a row, and the *table* the node calls it, where that is another name (`nameOnCircle`). */
+export type InputLayer = { name: string; rows: boolean; table?: string };
 
 /**
  * *spec* with each layer its maps ask an input for (`askedText`) under the
- * name that the input has it by. *layersOf* gives the layers of the input at a
+ * name that the node calls it. *layersOf* gives the layers of the input at a
  * position in a workspace, or null where they are not known, which leaves what
  * is asked of it as it is. Of an input whose circle may stay empty, a map
  * layer it does not have, or has no row of, is left out without a word: so is
@@ -302,7 +318,7 @@ export function withLayersFound(
       const name = layerAskedFor(layer, names);
       if (name !== undefined && (!mayLack || layers.some((each) => each.name === name && each.rows))) {
         found.add(input);
-        return [{ ...ref, dataRef: name }];
+        return [{ ...ref, dataRef: layers.find((each) => each.name === name)?.table ?? name }];
       }
       if (!mayLack) {
         missing ??= { input, layer, layers: names };
@@ -631,9 +647,6 @@ export function autkKeyProblem(spec: unknown): string | null {
 
 /** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */
 const WHOLE_CHIP = /^\[!!\s*(.*?)\s*!!\]$/;
-
-/** The name of an input, as inputTableName writes it. */
-const INPUT_NAME = new RegExp(`^${autkGrammar.inputTablePrefix}(?:0|[1-9][0-9]*)$`);
 
 /**
  * The input *map* draws as map tiles, or null. A map names it as the

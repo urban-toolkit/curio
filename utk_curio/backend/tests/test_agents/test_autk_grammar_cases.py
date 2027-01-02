@@ -1,10 +1,12 @@
-"""A grammar node and the backend name a node's inputs alike, and refuse the
-same Autark documents with the same sentence.
+"""A grammar node and the backend name a node's inputs and the tables they
+bring alike, and refuse the same Autark documents with the same sentence.
 
-``contracts.input_table_name`` and ``autk_view_problem`` run the cases in
+``contracts.input_table_name`` and ``autk_view_problem``, and the sandbox's
+``input_names.name_on_circle``, run the cases in
 ``contracts/autkGrammar.cases.json``, which
 ``src/tests/contracts/autkGrammarCases.test.ts`` runs through the node's own
-``inputTableName`` and ``autkViewProblem`` (``contracts/autkGrammar.ts``).
+``inputTableName``, ``autkViewProblem`` and ``nameOnCircle``
+(``contracts/autkGrammar.ts``).
 A case holds the sentence a document is told, one of the ``viewRules`` of
 ``autkGrammar.json``, the file both sides read them from, filled. The files
 are read inside each test, so a checkout without them fails each test on its
@@ -30,6 +32,8 @@ def _cases(kind: str):
     if not CASES_FILE.is_file():
         return [pytest.param(None, id="cases-file-missing")]
     cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))[kind]
+    if kind == "namesOnCircles":
+        return [pytest.param(case, id="{name}-on-{position}-of-{circles}".format(**case)) for case in cases]
     return [pytest.param(case, id=str(case.get("name", case.get("position")))) for case in cases]
 
 
@@ -60,6 +64,18 @@ def test_an_input_is_read_by_the_name_the_node_gives_it(case):
 
     assert case["name"] == f"{_shared()['inputTablePrefix']}{case['position']}"
     assert contracts.input_table_name(case["position"]) == case["name"]
+
+
+@pytest.mark.parametrize("case", _cases("namesOnCircles"))
+def test_a_table_that_came_called_by_another_circles_number_goes_by_both(case):
+    """What a chip writes of a layer, and a map on the server draws it by."""
+    assert case is not None, f"{CASES_FILE} is missing"
+    from utk_curio.sandbox.util.input_names import name_on_circle
+
+    called = name_on_circle(case["name"], case["position"], case["circles"])
+    assert called == case["called"]
+    # A table that is called so already keeps the name on that circle.
+    assert name_on_circle(called, case["position"], case["circles"]) == called
 
 
 @pytest.mark.parametrize("case", _cases("views"))

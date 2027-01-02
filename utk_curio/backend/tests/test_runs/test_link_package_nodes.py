@@ -625,7 +625,7 @@ def test_a_loader_above_that_ran_again_is_told_by_the_document_it_loaded(client,
     compiled: list[str] = []
     compiles = autk_data_compiler.compile_data_spec
     monkeypatch.setattr(autk_data_compiler, "compile_data_spec",
-                        lambda document: compiled.append(document) or compiles(document))
+                        lambda document, circles=1: compiled.append(document) or compiles(document, circles))
     _shows(tab.run("depth", [loaded.output]), hers)
     assert compiled == [json.dumps(WELLS)], "one request compiled the document more than once"
 

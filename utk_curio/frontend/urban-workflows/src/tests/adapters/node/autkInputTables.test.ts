@@ -135,8 +135,11 @@ import {
   sectionTableProblem,
 } from "../../../adapters/node/autkDataCompile";
 import { loadSpecLayers, toPoolOutput } from "../../../adapters/node/autkLayerMaterialize";
-import { autkSourcesFrom, readAutkInput, tableKeyOf } from "../../../utils/autkInput";
+import { autkSourcesFrom, readAutkCircles, readAutkInput, tableKeyOf } from "../../../utils/autkInput";
+import { normalizeFlowInput } from "../../../utils/flowOutputRef";
 import { detectCoordinateFormat } from "../../../utils/geoCrs";
+import type { GrammarInput } from "../../../utils/grammarInput";
+import { nodeInputFromSlots } from "../../../utils/inputSlots";
 import CASES from "../../../adapters/node/autkSectionInputs.cases.json";
 import SYSTEMS from "../../../utils/geoCrs.cases.json";
 
@@ -173,9 +176,9 @@ const inputTable = (name: string, collection: any, workspace?: string) => ({
   ...(workspace ? { workspace } : {}),
 });
 
-/** What the sandbox's code returns, run as the sandbox runs it, with *inputs* as the run's. */
-async function sandboxLoad(sources: any[], inputs: Record<string, unknown> = {}): Promise<any[]> {
-  const body = compileDataSpecToAutkDbJs(sources).replace(/^import [^\n]*\n/gm, "");
+/** What the sandbox's code returns, run as the sandbox runs it, with *inputs* as the run's, those of a node of *circles* wired circles. */
+async function sandboxLoad(sources: any[], inputs: Record<string, unknown> = {}, circles = 1): Promise<any[]> {
+  const body = compileDataSpecToAutkDbJs(sources, { circles }).replace(/^import [^\n]*\n/gm, "");
   // The engine's own AsyncFunction: babel compiles an `async function` written
   // in this file to a generator, whose constructor is plain Function.
   const AsyncFunction = new Function("return (async () => {}).constructor")();
@@ -322,6 +325,33 @@ test("an input table a nearby source writes its columns onto is what it made, an
   expect(fromBrowser[0].geojson.features.map((f: any) => f.properties.joined)).toEqual([5, 5]);
 });
 
+test("a nearby source reads the table of each circle, the second's among them that a source above it changed and called input_0", async () => {
+  const section = [{ type: "nearby", dataRef: "input_0", joinDataRef: "input_1", distance: 20, sum: ["i"] }];
+  const layer = (name: string, count: number) => ({ name, type: "points", geojson: points(name, count) });
+  const held = { pieces: [layer("pieces", 2)], near: [layer("input_0", 5)] };
+
+  const fromSandbox = await sandboxLoad(section, { input_0: held.pieces, input_1: held.near }, 2);
+  expect(names(fromSandbox)).toEqual(["input_0"]);
+  expect(fromSandbox[0].geojson.features.map((f: any) => [f.properties.marker, f.properties.joined])).toEqual([["pieces", 5], ["pieces", 5]]);
+
+  mockFetchData.mockImplementation(async (path: "pieces" | "near") => ({
+    dataType: "list", data: held[path].map((data) => ({ dataType: "dict", data })),
+  }));
+  const input = nodeInputFromSlots([{ path: "pieces", dataType: "list" }, { path: "near", dataType: "list" }], [0, 1]);
+  const { sources } = autkSourcesFrom(await readAutkCircles(input), { data: section });
+  const fromBrowser = await loadSpecLayers({ data: section }, sources as any);
+  expect(fromBrowser.map((table) => table.name)).toEqual(["input_0"]);
+  expect(fromBrowser[0].geojson.features.map((f: any) => [f.properties.marker, f.properties.joined])).toEqual([["pieces", 5], ["pieces", 5]]);
+});
+
+test("the sandbox's code says that its inputs are several circles', and is the same text for one circle as for none", () => {
+  const section = [heatmapOf("input_0")];
+  const told = (circles?: number) => compileDataSpecToAutkDbJs(section, { circles });
+  expect(told(1)).toBe(told());
+  expect(told(2)).not.toBe(told());
+  expect(told(3)).toBe(told(2));
+});
+
 describe("a table neither the data section loads nor the input carries", () => {
   const SAID = 'The heatmap "density" bins "roads", a table its data section does not load '
     + "and the node's input does not carry.";
@@ -437,21 +467,84 @@ describe("the sandbox's loader names the input's tables as the node does", () =>
     },
   ];
 
-  test.each(CASES_BY_INPUT.map((c) => [c.name, c] as const))("%s", async (_name, c) => {
-    mockFetchData.mockImplementation(async (path: string) => c.fetched[path]);
-    const read = await readAutkInput(c.input);
+  /** Holds both loaders, of a node of *several* circles or of one, to what *c* says of each table. */
+  const agree = (read: GrammarInput, c: Pick<(typeof CASES_BY_INPUT)[number], "given" | "found" | "absent">, several: boolean) => {
     for (const [table, marker] of Object.entries(c.found)) {
       const spec = { data: [heatmapOf(table)] };
       const fromBrowser = autkSourcesFrom(read, spec).sources.find((source) => tableKeyOf(source) === table);
       expect([table, (fromBrowser?.geojsonObject as any)?.features?.[0]?.properties?.marker]).toEqual([table, marker]);
-      const [fromSandbox] = inputTablesFrom(c.given, sectionInputTables(spec.data));
+      const [fromSandbox] = inputTablesFrom(c.given, sectionInputTables(spec.data), several);
       expect([table, fromSandbox.rows.features[0].properties.marker]).toEqual([table, marker]);
     }
     for (const table of c.absent) {
       const spec = { data: [heatmapOf(table)] };
       expect(autkSourcesFrom(read, spec).sources.some((source) => tableKeyOf(source) === table)).toBe(false);
-      expect(() => inputTablesFrom(c.given, sectionInputTables(spec.data))).toThrow("does not carry");
+      expect(() => inputTablesFrom(c.given, sectionInputTables(spec.data), several)).toThrow("does not carry");
     }
+  };
+
+  test.each(CASES_BY_INPUT.map((c) => [c.name, c] as const))("%s", async (_name, c) => {
+    mockFetchData.mockImplementation(async (path: string) => c.fetched[path]);
+    agree(await readAutkInput(c.input), c, false);
+  });
+
+  // What a node above changed in place comes called by the number it had there.
+  const called = (name: string, marker: string) => ({ name, type: "points", geojson: points(marker) });
+  const ON_CIRCLES: Array<{ name: string; circles: any[][]; found: Record<string, string>; absent: string[] }> = [
+    {
+      name: "one called by the number of the circle before it",
+      circles: [[roadsRecord], [called("input_0", "changed")]],
+      found: { loop_roads: "loop_roads", input_0: "loop_roads", input_1: "changed", input_1_input_0: "changed" },
+      absent: ["input_1_1", "input_0_input_0"],
+    },
+    {
+      name: "one called by the number of the circle after it",
+      circles: [[called("input_1", "changed")], [roadsRecord]],
+      found: { input_0: "changed", input_0_input_1: "changed", loop_roads: "loop_roads", input_1: "loop_roads" },
+      absent: ["input_1_1"],
+    },
+    {
+      name: "two called alike, each by its own circle",
+      circles: [[called("input_0", "first")], [called("input_0", "second")]],
+      found: { input_0: "first", input_1: "second", input_1_input_0: "second" },
+      absent: ["input_0_input_0"],
+    },
+    {
+      name: "one of several on its circle",
+      circles: [[roadsRecord], [called("input_0", "first"), called("input_1", "second"), called("corners", "corners")]],
+      found: { input_0: "loop_roads", input_1_input_0: "first", input_1: "second", corners: "corners" },
+      absent: ["input_1_input_1"],
+    },
+    {
+      name: "one that keeps the name it came with, which no other table has",
+      circles: [[roadsRecord, parksRecord], [called("input_0", "changed")]],
+      found: { loop_roads: "loop_roads", loop_parks: "loop_parks", input_1: "changed", input_0: "changed", input_1_input_0: "changed" },
+      absent: [],
+    },
+    {
+      name: "one called by the number of no circle there is",
+      circles: [[roadsRecord], [called("input_7", "changed")]],
+      found: { input_0: "loop_roads", input_7: "changed", input_1: "changed" },
+      absent: ["input_1_input_7"],
+    },
+  ];
+
+  test.each(ON_CIRCLES.map((c) => [c.name, c] as const))("of several circles: %s", async (_name, c) => {
+    mockFetchData.mockImplementation(async (path: string) => asListEnvelope(...c.circles[Number(path)]));
+    const input = nodeInputFromSlots(c.circles.map((_held, circle) => ({ path: String(circle), dataType: "list" })), c.circles.map((_held, circle) => circle));
+    const given = Object.fromEntries(c.circles.map((held, circle) => [`input_${circle}`, held]));
+    agree(await readAutkCircles(input), { ...c, given }, true);
+  });
+
+  test("a bundle on a node's only circle, as a Data Pool's tabs, keeps the names it came with", async () => {
+    const tabs = [[roadsRecord], [called("input_0", "changed")]];
+    mockFetchData.mockImplementation(async (path: string) => asListEnvelope(...tabs[Number(path)]));
+    const pool = normalizeFlowInput(nodeInputFromSlots(tabs.map((_held, tab) => ({ path: String(tab), dataType: "list" })), [0, 1]));
+    const read = await readAutkCircles(nodeInputFromSlots([pool], [0]));
+    const found = { loop_roads: "loop_roads", input_0: "changed", input_1: "changed" };
+    // The sandbox gives node code each tab as its rows, with the name it has.
+    const given = { input_0: tabs.map(([tab]) => ({ ...tab.geojson, name: tab.name })) };
+    agree(read, { found, absent: ["input_1_input_0"], given }, false);
   });
 });
 

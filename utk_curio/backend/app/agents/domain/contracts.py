@@ -401,9 +401,10 @@ def _asked_of(ref: object) -> tuple[int | None, bool, str] | None:
 
 def with_layers_found(document: object, layers_of: Callable[[int, str | None], list | None]) -> dict:
     """*document* with each layer its maps ask an input for
-    (``code_references.asked_text``) under the name that the input has it by.
+    (``code_references.asked_text``) under the name that the node calls it.
     *layers_of* gives the layers of the input at a position in a workspace,
-    ``{"name", "rows"}`` each, or None where they are not known, which leaves
+    ``{"name", "rows"}`` each, with the ``table`` the node calls it where that
+    is another name, or None where they are not known, which leaves
     what is asked of it as it is. Of an input whose circle may stay empty, a
     map layer it does not have, or has no row of, is left out without a word:
     so is one of an input that is not there.
@@ -439,7 +440,7 @@ def with_layers_found(document: object, layers_of: Callable[[int, str | None], l
             name = layer_asked_for(layer, names)
             if name is not None and (not may_lack or any(each["name"] == name and each["rows"] for each in layers)):
                 found.add(position)
-                refs.append({**ref, "dataRef": name})
+                refs.append({**ref, "dataRef": next(each for each in layers if each["name"] == name).get("table", name)})
             elif not may_lack:
                 missing.append({"input": position, "layer": layer, "layers": names})
                 refs.append(ref)

@@ -94,6 +94,8 @@ export interface EditSurface {
   position: number;
   /** Whether the map has more than one wired circle. */
   several: boolean;
+  /** How many wired circles it has. */
+  among?: number;
 }
 
 

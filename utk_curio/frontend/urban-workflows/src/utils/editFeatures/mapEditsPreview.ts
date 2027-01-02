@@ -13,9 +13,9 @@
  * as the map reads the output the run stores, so the map's tables keep their
  * names whether it draws the edits made now or those the last run made.
  */
-import { inputTableName } from "../../contracts/autkGrammar";
+import { inputTableName, nameOnCircle } from "../../contracts/autkGrammar";
 import { interactionHandleView } from "../../contracts/interactionEdges";
-import { autkSourcesFrom, namedFrames, namesOf } from "../autkInput";
+import { autkSourcesFrom, byTheirCircles, namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
 import { framesFromPayload, rasterAsItCame, withNoRows, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { inputSlotOf, wiredInputSlots } from "../inputSlots";
@@ -40,6 +40,8 @@ export interface EditFeed {
   position: number;
   /** Whether the map has more than one wired circle, so its input is their bundle. */
   several: boolean;
+  /** How many wired circles the map has, when that is known. */
+  among?: number;
   /** What the node is fed. */
   input: unknown;
   /** The edits its code holds. */
@@ -90,6 +92,7 @@ export function editFeedsOf(mapId: string, nodes: readonly any[], edges: readonl
       nodeId: node.id,
       position,
       several: wired.length > 1,
+      among: wired.length,
       input,
       settings: read.settings,
       circles: read.circles ?? circlesInto(node.id, edges),
@@ -119,12 +122,13 @@ function namesEach(circles: number, frames: readonly GrammarFrame[]): boolean {
  * the map's circle *feed*: the name the map gives it there (`namedFrames`),
  * where a node that hands the step several circles names every layer and hands
  * each on in a place of its own. Of the other names a document can read it by
- * (`namesOf`), the one the map *draws*.
+ * (`namesOf`), the one the map *draws*, but none that is another circle's number
+ * (`byTheirCircles`).
  */
 export function mapTableName(
   table: string,
   ownName: boolean,
-  feed: Pick<EditFeed, "position" | "several" | "circles">,
+  feed: Pick<EditFeed, "position" | "several" | "among" | "circles">,
   frames: readonly GrammarFrame[] = [{ name: ownName ? table : null, fromBundle: false, index: 0, circle: 0 } as GrammarFrame],
   draws: (name: string) => boolean = () => false,
 ): string {
@@ -133,8 +137,10 @@ export function mapTableName(
   if (at < 0) return table;
   const each = namesEach(feed.circles, frames);
   const handed = own.map(({ frame, name }, i) => (each ? { ...frame, name, index: i, circle: i } : frame));
-  const there = circleFrames(null, { frames: handed }, feed);
-  const names = namesOf(there[at], there, namedFrames(there)[at].name);
+  const among = feed.among ?? 1;
+  const there = byTheirCircles({ frames: circleFrames(null, { frames: handed }, feed) }, among).frames;
+  const names = namesOf(there[at], there, namedFrames(there)[at].name)
+    .filter((name) => among < 2 || nameOnCircle(name, feed.position, among) === name);
   return names.find(draws) ?? names[0];
 }
 

@@ -62,6 +62,8 @@
  * value too. An input of one frame with no layer name is that layer, whatever
  * the reference names, in a spec as in code: there its layer reference is
  * `input_<i>` too. One frame whose value names its layer is found by that name.
+ * A layer named by the number of another circle goes by both there, `input_1_input_0`,
+ * since `input_0` is what circle 0 brings (`nameOnCircle` in contracts/autkGrammar).
  * An Autark document asks for a layer by its kind, or any layer of an input
  * whose circle may stay empty, in a text that the run finds the layer by
  * (`askedText`, `withLayersFound` in contracts/autkGrammar): the page can write
@@ -91,7 +93,7 @@ import {
   type WidgetDef,
   type WidgetValue,
 } from "../widgets/widgetModel";
-import { askedText, asksByKind, inputTableName, layerAskedFor } from "../../contracts/autkGrammar";
+import { askedText, asksByKind, inputTableName, layerAskedFor, nameOnCircle } from "../../contracts/autkGrammar";
 import { vegaFieldName } from "../vegaFieldNames";
 import { isOverCap, overCapText, selectionSize, type SelectionTag } from "./selectionTags";
 import {
@@ -1311,13 +1313,14 @@ export function referenceProblem(
 }
 
 /** What a reference without a problem writes, standing in *context*, and at
- * *place* in a Vega-Lite spec. */
+ * *place* in a Vega-Lite spec (*vega*). */
 function resolvedText(
   inner: string,
   scope: ReferenceScope,
   context: ReferenceContext,
   language: CodeLanguage,
   place?: FieldPlace,
+  vega = false,
 ): string {
   const named = (name: string) => (place?.text ? vegaFieldName(name) : name);
   const parsed = parseReference(inner);
@@ -1336,7 +1339,8 @@ function resolvedText(
         return writeText(askedText(position, mayLack, parsed.layer), context, language);
       }
       const layer = isOneFrame ? undefined : parsed.layer;
-      return writeText(named(layer ?? inputTableName(position)), context, language);
+      const table = layer === undefined || vega ? layer : nameOnCircle(layer, position, scope.inputs.length);
+      return writeText(named(table ?? inputTableName(position)), context, language);
     }
     if (parsed.layer !== undefined) return layerCall(parsed.slot, parsed.layer, language);
     return inputName(parsed.slot);
@@ -1392,7 +1396,7 @@ export function resolveReferences(
       }
       out += written;
     } else {
-      out += resolvedText(ref.inner, ordered, contexts[index], language, places?.[index]);
+      out += resolvedText(ref.inner, ordered, contexts[index], language, places?.[index], places !== null);
     }
     last = ref.end;
   });

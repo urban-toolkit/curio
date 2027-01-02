@@ -51,7 +51,9 @@ an input reference is the name the input is read by, ``input_<i>``, and a layer
 reference the layer's name, written like a text value. An input of one frame
 with no layer name is that layer, whatever the reference names, in a spec as in
 code: there its layer reference is ``input_<i>`` too. One frame whose value
-names its layer is found by that name. An Autark document asks for a layer by
+names its layer is found by that name. A layer named by the number of another
+circle goes by both there, ``input_1_input_0``, since ``input_0`` is what circle 0
+brings (``input_names.name_on_circle``). An Autark document asks for a layer by
 its kind, or any layer of an input whose circle may stay empty, in a text that
 the run finds the layer by (:func:`asked_text`).
 Numbers are written the way JavaScript's ``String()`` writes them, so a value
@@ -1716,7 +1718,10 @@ def _resolved_text(
     selections_by_name: dict,
     place: dict | None = None,
     may_stay_empty: Iterable = (),
+    vega: bool = False,
 ) -> str:
+    from utk_curio.sandbox.util.input_names import name_on_circle
+
     def named(name: str) -> str:
         return vega_field_name(name) if place and place["text"] else name
 
@@ -1749,6 +1754,8 @@ def _resolved_text(
                     asks_by_kind(layer) or (may_lack and (not one_frame or inputs[index].get("layerName"))))):
                 return _write_text(asked_text(index, may_lack, layer), context, language)
             layer = None if one_frame else layer
+            if layer is not None and not vega:
+                layer = name_on_circle(layer, index, len(inputs))
             return _write_text(
                 named(layer if layer is not None else f"{INPUT_TABLE_PREFIX}{index}"), context, language
             )
@@ -1896,7 +1903,7 @@ def resolve_references(
         else:
             out.append(_resolved_text(
                 ref.group(1), by_name, inputs, context, language, selections_by_name,
-                places[index] if places is not None else None, may_stay_empty,
+                places[index] if places is not None else None, may_stay_empty, places is not None,
             ))
         last = ref.end()
     out.append(code[last:])

@@ -136,6 +136,38 @@ def test_a_load_hands_on_what_it_makes_and_the_tables_of_its_input_it_changes():
     assert arriving.names == {(None, "pieces"), (None, "corners"), (None, "input_1")}
 
 
+@pytest.mark.parametrize("between, names", [
+    pytest.param(None, {"input_0", "input_1_input_0"}, id="straight"),
+    pytest.param({"map": {"layerRefs": [{"dataRef": "input_0"}]}}, {"input_0"}, id="below-a-map-that-only-draws-them"),
+    pytest.param({"compute": [{"dataRef": "input_1", "outputTableName": "sums"}]}, {"input_0", "input_1_input_0", "sums"},
+                 id="below-a-step-that-computes-on-them"),
+])
+def test_two_tables_called_by_one_number_are_two_on_a_node_of_two_circles(between, names):
+    """Two loads that each change their own ``input_0`` in place hand it on so.
+    On the second circle that is the first one's number, so it goes by both
+    (``input_names.name_on_circle``), and a step that computes hands it on by
+    that name. A map that only draws hands each on as it came."""
+    from utk_curio.backend.app.execution import autk_spec_kind
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+
+    def autark(node_id, document):
+        return {"id": node_id, "type": "curio.builtin/autk-grammar", "content": json.dumps(document)}
+
+    def into(target):
+        return [{"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": handle}
+                for source, handle in (("blocks", "in"), ("corners", "in_1"))]
+
+    near = {"data": [{"type": "nearby", "dataRef": "input_0", "joinDataRef": "input_1", "distance": 20, "sum": ["calls"]}]}
+    nodes = [autark("blocks", near), autark("corners", near), autark("reader", {"map": {"layerRefs": []}})]
+    edges = into("reader") if between is None else [
+        *into("between"), {"id": "alone", "source": "between", "target": "reader", "targetHandle": "in"}]
+    graph = parse_workflow_dict({"dataflow": {"nodes": nodes + ([autark("between", between)] if between else []), "edges": edges}})
+
+    arriving = autk_spec_kind.tables_arriving(graph, "reader", lambda node: True)
+
+    assert arriving is not None and arriving.names == {(None, name) for name in names}
+
+
 def test_a_chip_that_stands_for_a_table_names_one_of_the_input():
     """A chip standing on its own in a document names what the input carries,
     read before it is resolved: a node whose heatmap bins one runs on its input."""

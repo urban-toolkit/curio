@@ -6,7 +6,8 @@
 const mockFetchData = jest.fn();
 jest.mock("../../services/api", () => ({ fetchData: (path: string) => mockFetchData(path), fetchPreviewData: jest.fn() }));
 
-import { autkSourcesFrom, readAutkInput } from "../../utils/autkInput";
+import { autkSourcesFrom, readAutkCircles, readAutkInput } from "../../utils/autkInput";
+import { circlesIn, nodeInputFromSlots } from "../../utils/inputSlots";
 import {
   mapTiledFrames,
   mapTiledOutputs,
@@ -190,6 +191,15 @@ describe("the stored output an input names", () => {
     expect(await outputsOf(input, { map: map("input_1") })).toEqual({ input_1: { fileName: "photo", part: null } });
   });
 
+  it("is the one on the circle its number names, on a node of several, whatever name a raster on another came with", async () => {
+    // A raster an Autark node handed on as its input_1, now on circle 0, and a photo on circle 1.
+    const held = [pooled(1), { path: "photo", dataType: "raster" }];
+    const ofEach = { input_0: { fileName: "tuple", part: 1, namedBy: "handedOn" }, input_1: { fileName: "photo", part: null } };
+    expect(await outputsOf(nodeInputFromSlots(held, [0, 1]), { map: [map("input_0"), map("input_1")] })).toEqual(ofEach);
+    // As the tabs of one Data Pool, each goes by the name it has.
+    expect(await outputsOf({ dataType: "outputs", data: held }, { map: map("input_1") })).toEqual({ input_1: ofEach.input_0 });
+  });
+
   it("is that of the one row of an image a tile service holds, as it is of a raster collection's rows", async () => {
     expect(await outputsOf({ path: "county", dataType: "geodataframe" }, { map: map("input_0") }))
       .toEqual({ input_0: { fileName: "county", part: null } });
@@ -331,6 +341,17 @@ describe("what a draw loads", () => {
     const { sources, inputProblem } = autkSourcesFrom(read, spec);
     expect(sources.map((source) => source.outputTableName)).toEqual(["input_1"]);
     expect(inputProblem).toBeUndefined();
+  });
+
+  it("leaves the tables on the other circles the numbers they have beside it", async () => {
+    // A node above changed its input_0 in place: here it is the table of circle 1.
+    stored = { files: files(), near: { ...geo("walk"), layerName: "input_0" } };
+    const held = nodeInputFromSlots([two.data[0], { path: "near", dataType: "geodataframe" }], [0, 1]);
+    const spec = { map: map("input_0", "input_1") };
+    expect(circlesIn(withoutMapTiled(held, spec))).toBe(2);
+    const read = await readerForDraws(readAutkCircles)(held, spec);
+    expect(mockFetchData.mock.calls).toEqual([["near"]]);
+    expect(autkSourcesFrom(read, spec).sources.map((source) => source.outputTableName)).toEqual(["input_1"]);
   });
 
   it("leaves out the one row of an image a tile service holds, which is no table of the map's", async () => {

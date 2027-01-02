@@ -125,13 +125,15 @@ class NodeRun:
     # dataflow's results are told (:func:`as_compiled_here`). None for any
     # other run.
     loads: str | None = field(default=None, repr=False)
+    # How many circles that node has wired, which its compiled code goes by.
+    circles: int = 1
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
-        loads = body.get('loads')
+        loads, circles = body.get('loads'), body.get('circles')
         run = cls(
             code=body['code'],
             node_type=body['nodeType'],
@@ -145,6 +147,7 @@ class NodeRun:
             started_by=started_by,
             ran_here=parse_ran_here(body.get('ranHere')),
             loads=loads if isinstance(loads, str) else None,
+            circles=circles if type(circles) is int and circles > 1 else 1,
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -1133,7 +1136,7 @@ def as_compiled_here(run: NodeRun) -> NodeRun:
     posted. Raises ``AutkCompileError``."""
     from utk_curio.common.autk_data_compiler import compile_data_spec
 
-    return run if run.loads is None else replace(run, code=compile_data_spec(run.loads))
+    return run if run.loads is None else replace(run, code=compile_data_spec(run.loads, run.circles))
 
 
 def _step_key_of(

@@ -32,8 +32,8 @@ import {
     autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem, withLayersFound, withoutEmptyIds,
 } from '../../contracts/autkGrammar';
 import {
-    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inItsTablesWorkspace, inputRow, keyValues,
-    layersOfInput, loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
+    autkReadsInput, autkSourcesFrom, byTheirCircles, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inItsTablesWorkspace, inputRow, keyValues,
+    layersOfInput, loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkCircles, readAutkInput, rowsAsGiven,
     selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
     withoutInputRow, withReadableHeights, writtenTables,
     type LoadOrder,
@@ -87,7 +87,7 @@ import {
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
 import { executionInputRef, storedInputRef, tabsAlone } from '../../utils/flowOutputRef';
-import { wiredInputSlots } from '../../utils/inputSlots';
+import { circlesIn, wiredInputSlots } from '../../utils/inputSlots';
 import { restoredLine } from '../../utils/restoredOutputs';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
@@ -748,7 +748,7 @@ export const useAutkGrammarBehavior = (
     const inputReadRef = useRef<{ input: unknown; read: Promise<GrammarInput> } | null>(null);
     const readInput = (input: unknown): Promise<GrammarInput> => {
         if (inputReadRef.current?.input !== input) {
-            const read = readAutkInput(input);
+            const read = readAutkCircles(input);
             inputReadRef.current = { input, read };
             // A failed read is not kept: the next run tries again.
             read.catch(() => {
@@ -1317,8 +1317,10 @@ export const useAutkGrammarBehavior = (
         if (last === null || last.input !== input || last.version !== version || last.tiled !== tiled) {
             const kept = new Set(current.map((feed) => feed.input));
             for (const fed of [...fedReadsRef.current.keys()]) if (!kept.has(fed)) fedReadsRef.current.delete(fed);
+            // A Map Editor's tables come in by the names its run hands them on under, as its output does.
             const read = (tiled === null ? readInput(input) : readForDraw(input, tiled))
-                .then((own) => drawnInput(own, current, readFed));
+                .then((own) => drawnInput(own, current, readFed))
+                .then((drawn) => byTheirCircles(drawn, circlesIn(input)));
             drawnReadRef.current = { input, version, tiled, read };
             read.catch(() => {
                 if (drawnReadRef.current?.read === read) drawnReadRef.current = null;
@@ -1985,7 +1987,7 @@ export const useAutkGrammarBehavior = (
             // The section as either loads it: as it is written, but for one
             // that sees from places, whose tables load whole (autkPlaces).
             const section = loadedAlone(asSeen(spec), specDataSources, loadOptions.workspaces);
-            const sectionOptions = { ...loadOptions, workspaces: section.workspaces };
+            const sectionOptions = { ...loadOptions, workspaces: section.workspaces, circles: circlesIn(data.input) };
             if (opensWith && specDataSources.length > 0 && !spec.compute?.length) {
                 // Its stored result holds the section's tables, and with an
                 // input wired in the input's too, which come from the input.
@@ -2011,7 +2013,7 @@ export const useAutkGrammarBehavior = (
                 // (`namesItsLoad`). One made before the room named the tab a
                 // watcher told nothing, so it is asked for again.
                 const told = namesItsLoad && dataflowId && classifyAutkSpec(spec) === 'data'
-                    ? { dataflowId, nodeType: data.nodeType, document: specString }
+                    ? { dataflowId, nodeType: data.nodeType, document: specString, circles: circlesIn(data.input) }
                     : undefined;
 
                 if (dataCacheRef.current && dataCacheRef.current.key === cacheKey && (!told || dataCacheRef.current.told)) {

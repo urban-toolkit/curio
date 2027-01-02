@@ -13,12 +13,13 @@
  * `readerForDraws` reads anything itself: what is left of an input.
  */
 import { autkTableKey } from "../adapters/node/autkDataCompile";
-import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName } from "../contracts/autkGrammar";
+import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName, nameOnCircle } from "../contracts/autkGrammar";
 import {
-  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkInput, sectionInputRefs,
+  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkCircles, sectionInputRefs,
 } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { namedByAnother, storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { circlesIn, ofAsManyCircles } from "./inputSlots";
 import { withEveryTab } from "./poolNumbers";
 
 /**
@@ -40,14 +41,18 @@ function circlesOf(input: any): any[] {
 }
 
 /**
- * The place in *circles* of the one *name* names, as `frameNamed` finds it
- * among what they hold: the layer or raster of that name, as a Data Pool hands
- * on an Autark node's, else what the circle of that number brings. An item
- * that names its own output is known by its circle alone. -1 for none.
+ * The place in *circles*, what each circle of *input* brings, of the one *name*
+ * names, as `frameNamed` finds it among what they hold: the layer or raster of
+ * that name, as a Data Pool hands on an Autark node's, else what the circle of
+ * that number brings. An item that names its own output is known by its circle
+ * alone, and of a node's several circles so is one named by another's number
+ * (utils/autkInput `byTheirCircles`). -1 for none.
  */
-function circleNamed(circles: readonly any[], name: string): number {
+function circleNamed(input: any, circles: readonly any[], name: string): number {
+  const several = circlesIn(input);
   const inputs = circles.map((_, circle) => inputTableName(circle));
-  const tables = circles.map((item, circle) => (sandboxArtifactId(item) === null && item?.layerName) || inputs[circle]);
+  const called = (item: any, circle: number) => item?.layerName && (several > 1 ? nameOnCircle(item.layerName, circle, several) : item.layerName);
+  const tables = circles.map((item, circle) => (sandboxArtifactId(item) === null && called(item, circle)) || inputs[circle]);
   return tables.includes(name) ? tables.indexOf(name) : inputs.indexOf(name);
 }
 
@@ -77,7 +82,8 @@ const keysOf = (frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] 
 function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame | undefined {
   return frames.find((frame) => autkTableName(frame) === name)
     ?? frames.find((frame) => frame.name && isAllItsInputBrings(frame, frames) && inputTableName(frame.circle) === name)
-    ?? frames.find((frame) => frame.mapEditor?.name === name);
+    ?? frames.find((frame) => frame.mapEditor?.name === name)
+    ?? frames.find((frame) => frame.came?.includes(name));
 }
 
 /**
@@ -127,7 +133,7 @@ export async function mapTiledOutputs(
   let frames: GrammarFrame[] | null = holdsThem ? (await read(input)).frames : null;
   for (const name of names) {
     if (!holdsThem) {
-      const circle = circleNamed(circles, name);
+      const circle = circleNamed(input, circles, name);
       if (circle < 0) return { outputs, problem: autkMapTilesProblem(spec, circles.map((_, at) => inputTableName(at))) };
       const named = outputNamedBy(circles[circle]);
       if (named) {
@@ -174,11 +180,11 @@ export function withoutMapTiled(input: any, spec: any): any {
   const only = autkMapTilesOnly(spec);
   if (only.length === 0 || input === null || typeof input !== "object") return input;
   const circles = circlesOf(input);
-  const tiled = new Set(only.map((name) => circleNamed(circles, name)));
+  const tiled = new Set(only.map((name) => circleNamed(input, circles, name)));
   const kept = circles.map((item, circle) => (tiled.has(circle) && isOneOutput(item) ? null : item));
   if (kept.every((item, circle) => item === circles[circle])) return input;
   if (kept.every((item) => item === null)) return null;
-  return { ...withEveryTab(input), data: kept };
+  return ofAsManyCircles({ ...withEveryTab(input), data: kept }, input);
 }
 
 /**
@@ -213,7 +219,7 @@ export function readerForDraws(
     if (some === input) return readAll(input);
     const circles = JSON.stringify(circlesOf(some).map((item) => item !== null));
     if (kept !== null && kept.input === input && kept.circles === circles) return kept.read;
-    const made = { input, circles, read: readAutkInput(some) };
+    const made = { input, circles, read: readAutkCircles(some) };
     kept = made;
     // A failed read is not kept: the next draw tries again.
     made.read.catch(() => {

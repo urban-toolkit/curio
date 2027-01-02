@@ -679,7 +679,7 @@ def _run_thread(
             # with no circles named (autkLayerMaterialize.ts runDataInBackend):
             # its output is saved as the canvas saves it, the layer list as it is.
             node_run = node_exec.NodeRun(
-                code=compile_data_spec(code),
+                code=compile_data_spec(code, len(set(plan.spec.input_slots(step.node_id)))),
                 node_type=step.node_type,
                 node_id=step.node_id,
                 input=input_ref if step.autk_input else None,

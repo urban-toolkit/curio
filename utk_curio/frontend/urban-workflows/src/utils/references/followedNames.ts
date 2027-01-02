@@ -22,11 +22,11 @@
  * agent or a program takes out, in Node (adapters/node/autkDataCompileServer,
  * which utk_curio/common/autk_data_compiler.py runs).
  */
-import { inputTableName } from "../../contracts/autkGrammar";
+import { inputTableName, nameOnCircle } from "../../contracts/autkGrammar";
 import { autkOnlyDrawsItsInputString } from "../autkSpecKind";
 import { editsOnRenamedLayers, readEditFeaturesCode } from "../editFeatures/editFeatures";
 import { VEGA_LITE, inputName } from "./codeReferences";
-import { AUTK_GRAMMAR, TYPED_RE, renameTypedInputs } from "./typedInputs";
+import { AUTK_GRAMMAR, BY_NUMBER_RE, TYPED_RE, renameTypedInputs } from "./typedInputs";
 
 /** What a node makes of its input, as far as names go: a Data Pool numbers its
  * tables; a view (a Simple View) and a chart hand it on as it came, and so
@@ -77,6 +77,8 @@ interface Row {
   index: number;
   /** Its own name. */
   name: string | null;
+  /** The names it came with, the one its source gave it last, where that is another circle's number (`byTheirCircles` in utils/autkInput). */
+  came?: string[];
   /** It takes a number and no name: a value, or, until it is a pool's tab, a plain table in a list. */
   nameless?: "value" | "listed";
   /** It stands for all the tables of an output nobody has read. */
@@ -116,11 +118,34 @@ function numbered(rows: readonly Row[]): Row[] {
   });
 }
 
+/** Whether *row* is all that its number brings among *rows*, but for what a Map Editor made there. */
+function isAlone(row: Row, rows: readonly Row[]): boolean {
+  const brought = rows.filter(({ index, nameless }) => index === row.index && !nameless);
+  const came = brought.length === 1 ? brought : brought.filter(({ made }) => !made);
+  return came.length === 1 && came[0] === row;
+}
+
+/** *rows*, what each of a node's *circles* circles brings a map, with each number left to its circle, as the map reads them (`byTheirCircles` in utils/autkInput). */
+function byTheirCircles(rows: readonly Row[], circles: number): Row[] {
+  return rows.map((row) => {
+    const name = row.name && nameOnCircle(row.name, row.index, circles);
+    if (!name || name === row.name) return row;
+    const alone = isAlone(row, rows);
+    return { ...row, name: alone ? null : name, came: alone ? [name, row.name!] : [row.name!] };
+  });
+}
+
+/** *reads*, each table under the name it came with, as a node that hands its input on as it came does. */
+const asItCame = (reads: Reads): Reads => ({
+  ...reads, rows: reads.rows.map(({ came, ...row }) => (came ? { ...row, name: came[came.length - 1] } : row)),
+});
+
 /**
  * The names a node calls *rows* by, each with its table, as a map gives them
  * (`namedFrames` and `namesOf` in utils/autkInput): a table's own name; else
- * its number, `input_1`, and `input_1_1` for the next one of that number; and
- * the number too of a named one that is all its input brings.
+ * its number, `input_1`, and `input_1_1` for the next one of that number; the
+ * number too of a named one that is all its input brings; and those it came
+ * with that no other table has.
  */
 function calledBy(rows: readonly Row[]): Map<string, Row> {
   const names = new Map<string, Row>();
@@ -138,11 +163,10 @@ function calledBy(rows: readonly Row[]): Map<string, Row> {
     }
   }
   for (const row of rows) {
-    const brought = rows.filter(({ index, nameless }) => index === row.index && !nameless);
-    const came = brought.length === 1 ? brought : brought.filter(({ made }) => !made);
     const name = inputTableName(row.index);
-    if (came.length === 1 && came[0] === row && !row.open && row.index < MANY && !names.has(name)) names.set(name, row);
+    if (isAlone(row, rows) && !row.open && row.index < MANY && !names.has(name)) names.set(name, row);
   }
+  for (const row of rows) for (const name of row.came ?? []) if (!names.has(name)) names.set(name, row);
   return names;
 }
 
@@ -150,7 +174,7 @@ function calledBy(rows: readonly Row[]): Map<string, Row> {
 function named(rows: readonly Row[]): Row[] {
   const names = calledBy(rows);
   const nameOf = (row: Row) => row.name ?? [...names].find(([, { from }]) => from === row.from)?.[0] ?? null;
-  return rows.map((row) => (row.open ? row : { ...row, name: nameOf(row) }));
+  return rows.map(({ came: _came, ...row }) => (row.open ? row : { ...row, name: nameOf(row) }));
 }
 
 /** How many inputs *node*, fed by *wired* connections, counts: a Map Editor's call lists each of its circles, one an agent left empty too. */
@@ -181,7 +205,7 @@ function readsOf(before: NamingGraph, after: NamingGraph, tablesOf: (edge: Namin
     const source = sides[side].nodes.get(edge.source);
     const { kind, code = "" } = source ?? {};
     if (kind === "pool" || kind === "view" || kind === "chart" || (kind === "autark" && autkOnlyDrawsItsInputString(code))) {
-      return into(edge.source)[side];
+      return asItCame(into(edge.source)[side]);
     }
     if (kind !== "autark" && kind !== "editor") return made(edge);
     const pair = into(edge.source);
@@ -226,7 +250,9 @@ function readsOf(before: NamingGraph, after: NamingGraph, tablesOf: (edge: Namin
     }
     if (inputsOf(node, circles.length) < 2) return each[0];
     const numberOf = (at: number) => (node?.kind === "editor" ? circles[at].slot : at);
-    return { rows: each.flatMap(({ rows }, at) => rows.map((row) => ({ ...row, index: numberOf(at) }))), runs: false, nested };
+    const rows = each.flatMap((one, at) => one.rows.map((row) => ({ ...row, index: numberOf(at) })));
+    const drawn = node?.kind === "autark" || node?.kind === "chart";
+    return { rows: drawn ? byTheirCircles(rows, circles.length) : rows, runs: false, nested };
   };
 
   /** What the node *id* reads. One left with no input reads nothing yet: the names below it wait for its next one. */
@@ -279,7 +305,7 @@ function follower(pair: Pair, edits = false): (name: string) => string | null {
   const nameNow = (name: string): string | null => {
     const typed = TYPED_RE.exec(name);
     const row = before.get(name);
-    if (row) return [...after].find(([one, { from }]) => from === row.from && TYPED_RE.test(one) === (typed !== null))?.[0] ?? null;
+    if (row) return [...after].find(([one, { from }]) => from === row.from && BY_NUMBER_RE.test(one) === BY_NUMBER_RE.test(name))?.[0] ?? null;
     if (!typed) return name;
     const [at, more] = [Number(typed[1]), Number(typed[2] ?? 0)];
     const open = openAt(was, at);
@@ -307,7 +333,8 @@ function follower(pair: Pair, edits = false): (name: string) => string | null {
     const to = nameNow(name);
     if (to !== null) return to;
     const [, at, more] = TYPED_RE.exec(name) ?? [];
-    if (stay && !(edits && more)) return name;
+    // A table that is left can be called by the number of the circle that went.
+    if (stay && !(edits && more) && !after.has(name)) return name;
     const row = before.get(name) ?? openAt(was, Number(at)) ?? was.rows.find(({ index }) => index >= Number(at));
     const moved = was.rows.slice(was.rows.indexOf(row!) + 1).some((one) => left.includes(one));
     return moved || namesOne(now, name) || (edits && more && left.length > 0) ? null : name;

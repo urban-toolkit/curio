@@ -84,8 +84,10 @@ const KNOWN_BY = new Map([["layer", "title"], ["source", "id"], ["target", "id"]
 
 /** A typed input, `input_1`, or `input_1_1`, the next table with no name that input brings. */
 export const TYPED_RE = /^input_(0|[1-9]\d*)(?:_([1-9]\d*))?$/;
+/** The same, or a table that came called by the number of another circle, by both: `input_1_input_0` (`nameOnCircle` in contracts/autkGrammar). */
+export const BY_NUMBER_RE = /^input_(?:0|[1-9]\d*)(?:_[1-9]\d*|_input_(?:0|[1-9]\d*))?$/;
 /** The same as a SQL query writes it, bare or in quotes. */
-const QUERIED_RE = /^["']?\s*(input_(?:0|[1-9]\d*)(?:_[1-9]\d*)?)["']?$/;
+const QUERIED_RE = /^["']?\s*(input_(?:0|[1-9]\d*)(?:_[1-9]\d*|_input_(?:0|[1-9]\d*))?)["']?$/;
 
 /** What a SQL query is read by: a text, a comment, a chip, a name in quotes, a word or a mark. */
 const SQL_RE = /'(?:''|[^'])*'|--.*|\/\*[^]*?\*\/|\[!!.*?!!\]|"[^"]*"|[\w$]+|\S/g;
@@ -188,7 +190,7 @@ export function renameTypedInputs(
   let out = "";
   let last = 0;
   for (const { text, start } of grammar === VEGA_LITE ? texts.filter(namesADataset) : namingATable(texts)) {
-    const renamed = TYPED_RE.test(text) ? rename(text) ?? referenceText(inputName(null)) : text;
+    const renamed = BY_NUMBER_RE.test(text) ? rename(text) ?? referenceText(inputName(null)) : text;
     if (renamed === text) continue;
     out += document.slice(last, start) + renamed;
     last = start + text.length;

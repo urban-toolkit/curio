@@ -69,6 +69,29 @@ def test_the_document_check_takes_a_map_that_asks_for_layers(document, arriving)
     assert dv.validate(AUTK, json.dumps(document), **known) == {"status": dv.STATUS_VALID}
 
 
+@pytest.mark.parametrize("tables, names", [
+    pytest.param(("pieces", "input_1_input_0"), (), id="by-the-documents-above"),
+    pytest.param(("pieces", "input_1"), ("input_0", "input_1_input_0"), id="by-what-its-page-says"),
+])
+def test_a_layer_asked_for_by_another_circles_number_is_the_one_that_came(tables, names):
+    """A node above changed its ``input_0`` in place, and hands it on so: the
+    check finds it on the circle it is asked of, under the name the map calls
+    it, and on no other."""
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+    from utk_curio.backend.app.execution import autk_spec_kind
+
+    arriving = autk_spec_kind.Arriving([(None, name) for name in tables], {(None, name) for name in (*tables, *names)}, numbered=True)
+
+    def checked(asked):
+        return dv.validate(AUTK, json.dumps({"map": {"layerRefs": [{"dataRef": asked}]}}), arriving=arriving)
+
+    assert checked("input_1?:input_0") == {"status": dv.STATUS_VALID}
+    assert checked("input_2?:input_0")["status"] == checked("input_1?:corners")["status"] == dv.STATUS_INVALID
+    # Of a circle that may not stay empty, a layer that is not there is told beside it.
+    told = checked("input_1:*roads")["detail"]
+    assert "input_1 has no layer *roads. Its layers are " in told and "input_0." in told, told
+
+
 def test_the_document_check_says_which_layers_there_are_when_one_is_missing():
     """Of a circle that may not stay empty, in the words of a missing layer."""
     from utk_curio.backend.app.agents.domain import document_validation as dv

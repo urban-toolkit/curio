@@ -412,14 +412,18 @@ export function sectionChangedTables(dataSources: any[]): string[] {
 // its circle (`input_<k>_1`, ... for the next ones on that circle); and
 // `input_<k>` also names an input of one named layer, unless a table already
 // has that name. One input of frames side by side is read as the node reads it:
-// each frame on a circle of its own, by its place. Tables are told apart by
+// each frame on a circle of its own, by its place. With *several*, the inputs
+// are those of a node of several wired circles, which leaves each number to its
+// circle (utils/autkInput byTheirCircles): a layer named by another circle's
+// goes by its own one's, and by the name it came with when no table has that.
+// Tables are told apart by
 // key, in the workspace each names. A raster is no table a source
 // reads. A table the inputs do not carry fails with its `missing` words,
 // before anything is loaded. Returns each table's name, workspace, layer type,
 // rows and `before`. Both loaders' sandbox code embeds this function's source
 // (compileDataSpecToAutkDbJs), so the body avoids what loadableFeatures and
 // withOsmIds avoid.
-export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[] {
+export function inputTablesFrom(inputs: any, wanted: SectionInputTable[], several = false): any[] {
     const isPlain = function (value: any) { return Object.prototype.toString.call(value) === '[object Object]'; };
     const isCollection = function (value: any) {
         return isPlain(value) && value.type === 'FeatureCollection' && Array.isArray(value.features);
@@ -477,6 +481,19 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[]
         const parts = sideBySide ? held.map(function (item: any) { return layerOf(item, null); }) : keyedLayers(held);
         if (parts !== null) circles = parts.map(function (layer: any, at: number) { return { at: at, layers: [layer] }; });
     }
+    const came: any[] = [];
+    if (several) {
+        circles.forEach(function (circle: any) {
+            const alone = circle.layers.length === 1;
+            circle.layers.forEach(function (layer: any) {
+                const number = /^input_(?:0|[1-9]\d*)$/.test(layer.name || '') ? Number(layer.name.slice(6)) : circle.at;
+                if (number === circle.at || number >= circles.length) return;
+                const name = 'input_' + circle.at + '_' + layer.name;
+                came.push({ name: name, layer: layer }, { name: layer.name, layer: layer });
+                layer.name = alone ? null : name;
+            });
+        });
+    }
     const tables: any = {};
     for (let c = 0; c < circles.length; c++) {
         const circle = circles[c];
@@ -499,6 +516,10 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[]): any[]
         const alias = keyOf(circle.layers[0].workspace, 'input_' + circle.at);
         if (!(alias in tables)) tables[alias] = circle.layers[0];
     }
+    came.forEach(function (other: any) {
+        const key = keyOf(other.layer.workspace, other.name);
+        if (!(key in tables)) tables[key] = other.layer;
+    });
     return wanted.map(function (table) {
         const layer = tables[keyOf(table.workspace, table.name)];
         if (!layer) throw new Error(table.missing);
@@ -1065,7 +1086,9 @@ for (const __plain of __plainTables) __have.add(${key});`,
 // loads each just before the first entry that reads it; one that reads none
 // compiles without them. An OpenStreetMap table a view of the node reads with
 // `osmElements` (*options.elements*, by key) is read as one feature per
-// OpenStreetMap element. The sources load in the order autk-grammar runs them
+// OpenStreetMap element. A node of several wired circles (*options.circles*)
+// finds its input's tables as its own circles' (inputTablesFrom). The sources
+// load in the order autk-grammar runs them
 // (inPhaseOrder): a section with sources after compute, which is a section of
 // no compute pass, loads them after the others, and its code first asks the
 // grammar's own `dataPhases` of the section, which refuses an `after` other
@@ -1076,7 +1099,7 @@ for (const __plain of __plainTables) __have.add(${key});`,
 // DuckDB.
 export function compileDataSpecToAutkDbJs(
     dataSources: any[],
-    options: { workspaces?: unknown; elements?: string[] } = {},
+    options: { workspaces?: unknown; elements?: string[]; circles?: number } = {},
 ): string {
     const sources = inPhaseOrder(dataSources ?? []).map(inItsWorkspace);
     const usesWorkspaces = autkUsesWorkspaces({ data: sources });
@@ -1111,7 +1134,7 @@ const __layerSystem = ${layerSystem.toString()};
 const __withInputTables = ${withInputTables.toString()};
 const __withDistinctIds = ${withDistinctIds.toString()};
 const __inputKeys = ${JSON.stringify(wanted.map((table) => autkTableKey(table.workspace, table.name)))};
-const __carried = __inputTablesFrom(typeof __inputs === 'undefined' ? {} : __inputs, __inputTables).map((table) => {
+const __carried = __inputTablesFrom(typeof __inputs === 'undefined' ? {} : __inputs, __inputTables${(options.circles ?? 1) > 1 ? ', true' : ''}).map((table) => {
   const { format, problem } = __layerSystem(table.rows, table.name, __systemCode, __firstCoordinate);
   if (problem) throw new Error(problem);
   return {

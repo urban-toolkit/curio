@@ -140,7 +140,8 @@ def as_stored(
     sent = sent_code(plan, step, picked_values(plan, step, call.input, read))
     stored = kept.step_call(plan, step, sent, None)
     if step.autk_data and loads is not None:
-        call = replace(call, code=stored.code if loads == sent else compile_data_spec(loads))
+        circles = len(set(plan.spec.input_slots(node_id)))
+        call = replace(call, code=stored.code if loads == sent else compile_data_spec(loads, circles))
     same = canonical_template_id(node_type) == canonical_template_id(step.node_type) and (
         (call.engine, call.code, tuple(call.slots or ())) == (stored.engine, stored.code, tuple(stored.slots or ()))
     )

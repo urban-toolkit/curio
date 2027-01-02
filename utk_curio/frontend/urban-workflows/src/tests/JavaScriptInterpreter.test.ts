@@ -99,6 +99,25 @@ describe('JavaScriptInterpreter', () => {
         expect('resultOf' in bodies[1]).toBe(false);
     });
 
+    test('names the document an Autark loader runs, and how many circles it has when they are several', async () => {
+        const reply = {
+            ok: true,
+            json: async () => ({ stdout: [], stderr: '', output: { path: 'abc', dataType: 'list' } }),
+        };
+        (global.fetch as jest.Mock).mockResolvedValue(reply);
+        const send = interpreter.interpretCode.bind(interpreter) as (...args: unknown[]) => void;
+        const args = ['return [];', 'return [];', '', [], jest.fn(), NodeType.AUTK_GRAMMAR,
+            'node-1', 'workflow-1', mockNodeExecProv, 'flow-1', false, undefined, undefined, undefined, false];
+
+        for (const told of [['{"data": []}', 2], ['{"data": []}', 1], ['{"data": []}'], [undefined, 2], []]) send(...args, ...told);
+        await flushPromises();
+
+        const bodies = (global.fetch as jest.Mock).mock.calls.map(([, options]) => JSON.parse(options.body));
+        expect(bodies.map(({ loads, circles }) => [loads, circles])).toEqual([
+            ['{"data": []}', 2], ['{"data": []}', undefined], ['{"data": []}', undefined], [undefined, undefined], [undefined, undefined],
+        ]);
+    });
+
     test('calls callback with response JSON on success', async () => {
         const fakeResponse = {
             stdout: ['hello'],
