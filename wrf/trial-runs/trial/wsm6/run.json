@@ -1,0 +1,30 @@
+{
+ "run": "wsm6",
+ "from": "kessler",
+ "start": "2022-03-31T00:00Z",
+ "end": "2022-03-31T03:00Z",
+ "hours": 3,
+ "everyHours": 1,
+ "boundaryData": "GFS",
+ "domains": [
+  [
+   67,
+   66
+  ],
+  [
+   112,
+   88
+  ],
+  [
+   154,
+   97
+  ]
+ ],
+ "physics": {
+  "microphysics": "WSM6",
+  "cumulus": "Kain-Fritsch",
+  "boundaryLayer": "MYNN3",
+  "surfaceLayer": "MM5",
+  "landSurface": "Noah-MP"
+ }
+}

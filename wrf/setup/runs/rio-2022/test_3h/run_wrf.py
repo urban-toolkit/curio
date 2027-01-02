@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+#SBATCH --ignore-pbs
 #SBATCH --hold
 #SBATCH --ntasks=8
 #SBATCH --time=24:00:00
