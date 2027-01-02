@@ -367,7 +367,7 @@ The answer has an entry for each run of the document, in its order:
 **`GET /files/<sha256>`** gives a file that an answer named.
 
 - A request has at most 512 KiB, an answer 4 MiB, 40 runs and 20,000 files, a file 32 MiB, and the files of one answer 2 GiB.
-- The node stops with the words of `{"refused": "<words>"}`, which a server sends with 422 for a document it does not take and with 503 when it cannot answer now.
+- The node stops with the words of `{"refused": "<words>"}`, which a server sends with 422 for a document it does not take and with 503 when it cannot answer now. It shows 5,000 characters of them.
 - Asking twice changes nothing.
 
 For a test, [`tests/_support/run_server.py`](../utk_curio/backend/tests/_support/run_server.py) is such a server, with a model that is made up.

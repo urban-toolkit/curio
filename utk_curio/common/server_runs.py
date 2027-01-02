@@ -41,8 +41,10 @@ MOST_FILES = 20_000
 MOST_FILE = 32 * 1024 * 1024
 MOST_BYTES = 2 * 1024 * 1024 * 1024
 
-#: The most characters of what an answer says of a run, and of its shorter words.
+#: The most characters of what an answer says of a run, of why a server refuses
+#: a document, which can be a line for each run, and of an answer's shorter words.
 MOST_SAYS = 2_000
+MOST_REFUSED = 5_000
 _MOST_WORD = 200
 
 #: What a run can be. ``unknown`` is one the server does not have.

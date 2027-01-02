@@ -653,11 +653,17 @@ def test_a_dataflow_of_a_hundred_such_nodes_opens_within_three_seconds_while_the
         assert len(opened) == len(stale) == 200
         return time.monotonic() - started
 
-    answered = took()
+    answered, waits = took(), threading.Event()
     assert len(server.asked) > 10, "the nodes of the dataflow asked nothing"
-    server.instead = silent
 
-    assert took() < answered + 3
+    def says_nothing(talk):
+        waits.set()
+        silent(talk)
+
+    server.instead = says_nothing
+    run_servers._silent.clear()
+
+    assert took() < answered + 3 and waits.is_set(), "the second open never asked the silent server"
 
 
 def test_a_visitor_whose_step_waits_for_a_server_holds_no_place_of_the_other_visitors(

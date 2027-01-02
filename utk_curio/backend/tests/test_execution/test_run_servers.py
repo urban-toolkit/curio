@@ -149,7 +149,7 @@ def test_a_setup_a_server_cannot_take_is_told_in_words(server):
         (401, b"", "localhost does not know this Curio: the key it is shown is not one of its own."),
         (422, {"refused": "These runs would leave\x07 <b>3.1 GB</b>."}, "These runs would leave <b>3.1 GB</b>."),
         (503, {"refused": "Not now."}, "Not now."),
-        (422, {"refused": "x" * 3_000}, "x" * 2_000),
+        (422, {"refused": "x" * 4_500}, "x" * 4_500), (422, {"refused": "x" * 6_000}, "x" * 5_000),
         *((status, {"refused": "Not for people."}, UNREADABLE) for status in (400, 404, 500)),
         *((422, body, UNREADABLE) for body in (b"", b"[]", b"{}", {"refused": 7}, {"refused": "\x07"})),
     ):
@@ -379,7 +379,7 @@ def test_an_answer_of_another_shape_is_none(answer):
 
 
 @pytest.mark.parametrize("body", [
-    b"", b"<html>", b"\xff\xfe", b"[" * 200_000 + b"]" * 200_000, b'{"protocol": 1, "runs": []' + b" " * 4 * 1024 ** 2 + b"}",
+    b"", b"<html>", b"\xff\xfe", b"[" * 200_000 + b"]" * 200_000, b'{"protocol": 1, "runs": []}' + b" " * 4 * 1024 ** 2,
     json.dumps(NO_ANSWERS["a-file-called-'../up.txt'"]).encode(),
 ], ids=["nothing", "a-page", "no-text", "nested-deep", "over-4-MiB", "a-path-that-climbs"])
 def test_what_a_server_sends_in_place_of_an_answer_stops_the_node(server, body):
@@ -665,6 +665,16 @@ def test_a_hundred_lookups_of_a_server_that_says_nothing_take_two_seconds(server
     server.instead = None
     _ask()
     assert _seen(within=run_servers.OPEN_S) == _seen(), "a server that answers again was not asked"
+
+
+def test_an_open_that_ran_out_of_time_says_nothing_of_the_server(server):
+    """Its last lookup had no time for any answer. The next one asks."""
+    _noted()
+    server.instead = silent
+    assert _seen(within=0.05) != _seen(within=0.05) and run_servers._silent == {}
+    server.instead = None
+
+    assert _seen(within=run_servers.OPEN_S) == _seen()
 
 
 def test_a_lookup_that_finds_no_place_goes_without_an_answer(server):

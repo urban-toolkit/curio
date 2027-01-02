@@ -54,8 +54,10 @@ DOWNLOADS_S = 10 * 60.0
 QUIET_S = 30.0
 #: How long all the lookups of a dataflow that opens may take together.
 OPEN_S = 2.0
-#: How long no lookup asks a server that gave no answer.
+#: How long no lookup asks a server that gave no answer, and the least time the
+#: ask must have had: the last lookup of an open may have next to none.
 SILENT_S = 30.0
+FAIR_S = 1.0
 #: How many files of a run are downloaded at once, and the most bytes of an
 #: answer that are read at a time.
 ABREAST = 4
@@ -268,7 +270,7 @@ def ask(
         if status == 200:
             return server_runs.checked(answer)
         refused = answer["refused"] if status in (422, 503) else None
-        words = server_runs.words(refused) if isinstance(refused, str) else None
+        words = server_runs.words(refused, server_runs.MOST_REFUSED) if isinstance(refused, str) else None
     except (ValueError, RecursionError, LookupError, TypeError):
         words = None
     raise NoAnswer(words or _unreadable(server))
@@ -380,7 +382,8 @@ def _told_by(
         log.info("%s gave no answer: %s", server.name, type(problem).__name__)
         if isinstance(problem, http.client.HTTPException) and not isinstance(problem, OSError) and not deadline.passed:
             raise NoAnswer(_unreadable(server)) from None
-        _silent[server.name] = time.monotonic() + SILENT_S
+        if within >= FAIR_S:
+            _silent[server.name] = time.monotonic() + SILENT_S
         raise NoAnswer(f"{server.name} does not answer.") from None
     finally:
         connection.close()
