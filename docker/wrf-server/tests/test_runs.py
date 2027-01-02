@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -153,6 +154,33 @@ def test_a_refusal_names_both_versions_when_they_differ_and_a_run_is_made_all_th
     assert place.ask(wrong).count("version") == 0
     assert place.ask(wrong, version="9.9.9").endswith(f"\n{NAME} has version {ours} of Weather Simulations, and this Curio has 9.9.9. Its owner updates it.")
     assert place.ask(ensemble("root"), version="9.9.9")["root"]["new"]
+
+
+# --- The database ---------------------------------------------------------------------------------
+
+
+def test_a_write_that_another_program_holds_up_costs_no_later_one(place):
+    place.ask(ensemble("root"))
+    place.store.db.execute("PRAGMA busy_timeout = 50")
+    backup = sqlite3.connect(place.path / "state/runs.sqlite", isolation_level=None)
+    backup.execute("BEGIN")
+    backup.execute("SELECT * FROM runs").fetchall()
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        place.ask(ensemble("root", BMJ))
+    backup.close()
+
+    assert place.ask(ensemble("root", BMJ))["bmj"]["new"]
+
+
+def test_a_full_disk_is_told_as_such_and_costs_no_later_write(place):
+    place.ask(ensemble("root"))
+    pages, = place.store.db.execute("PRAGMA page_count").fetchone()
+    place.store.db.execute(f"PRAGMA max_page_count = {pages}")
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        place.ask(ensemble(*many(19)))
+    place.store.db.execute("PRAGMA max_page_count = 100000")
+
+    assert place.ask(ensemble("root", BMJ))["bmj"]["new"]
 
 
 # --- The queue ------------------------------------------------------------------------------------
