@@ -307,6 +307,8 @@ class _Seams:
         #: The delegation an agent runs now, noted as it started
         #: (:meth:`delegated`), which gets its outcome as it ends.
         self.delegating: dict | None = None
+        #: Each reply of an agent the run handed work to, as its model wrote it.
+        self.handed_back: list[dict] = []
         #: What the run's own last model call raised, a delegate's apart, or
         #: None once one answered: a run that failed is tried again only when
         #: its model's server failed it so (:func:`_transient`).
@@ -463,6 +465,10 @@ class _Seams:
                 seams.input_tokens += int(usage.get("inputTokens") or 0)
                 seams.output_tokens += int(usage.get("outputTokens") or 0)
                 seams.model_calls.append(_model_call(usage, providers.ChatTurn.of(turn)))
+                if not own:
+                    seams.handed_back.append({"capability": seams.delegating["capability"],
+                                              "agent": seams.delegating["agent"],
+                                              "reply": providers.ChatTurn.of(turn).text})
                 for message in messages:
                     if message.get("role") == "system":
                         text = str(message.get("content") or "")
@@ -1079,6 +1085,10 @@ class Worker:
                 record["handedOff"] = self.seams.handed_off
             _, session = self._json("GET", f"/api/agents/projects/{project_id}/attachments/{attachment_id}/session")
             _write(folder / "transcript.json", scrub(session.get("turns") or [], values=self.secrets))
+            # For people alone: the chat keeps what came of each agent's reply, never the reply.
+            (folder / "delegates.json").unlink(missing_ok=True)
+            if self.seams.handed_back:
+                _write(folder / "delegates.json", scrub(self.seams.handed_back, values=self.secrets))
         except Exception as exc:  # noqa: BLE001 - a run that cannot start is an error, not a crash
             record["error"] = f"{type(exc).__name__}: {exc}"
         return status, body, project_id, before

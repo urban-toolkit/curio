@@ -15,8 +15,9 @@ writes, under ``--out``, one folder per run of the tool:
   ``outputs/`` (the reply, ``changes.json``: what the run changed in its
   dataflow and the installs it asked for, ``calls.json``: the tools it called,
   and ``candidates.json``: the rows of its candidates card, when it has one),
-  ``transcript.json``,
-  ``timing.json``, ``grading.json`` and ``run.json``, and
+  ``transcript.json``, ``delegates.json``: each reply of an agent it handed
+  work to, when it handed any, ``timing.json``, ``grading.json`` and
+  ``run.json``, and
   ``<skill>/benchmark.json``;
 - ``summary.json`` and ``summary.md``; ``benchmark.json``, the run scored as
   the skills benchmark scores it (``agents/evaluation/benchmark.py``);
