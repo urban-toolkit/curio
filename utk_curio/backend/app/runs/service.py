@@ -639,7 +639,7 @@ def _run_thread(
                 call, packages=packages, node_type=step.node_type,
                 datasets=kept.datasets_read(call.code, project_id, user, runs=run_servers.seen(
                     call.code, call.input, call.slots, {},
-                    sends=node_exec.sends_runs(user, node_run)[0], within=run_servers.ASK_S,
+                    sends=node_exec.sends_runs(user, node_run)[0], within=run_servers.OPEN_S,
                 )),
             )
             reply = kept.kept_reply(project_id, key, maker, node_id=step.node_id)

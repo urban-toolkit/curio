@@ -1176,7 +1176,7 @@ def _step_key_of(
     if datasets is None:
         datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user, runs=run_servers.seen(
             made_by.code, made_by.input, made_by.slots, {} if found is None else found,
-            sends=run.may_send, within=run_servers.ASK_S,
+            sends=run.may_send, within=run_servers.OPEN_S,
         ))
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))

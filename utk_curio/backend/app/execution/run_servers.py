@@ -52,7 +52,8 @@ ASK_S = 20.0
 DOWNLOADS_S = 10 * 60.0
 #: How long it may keep a connection waiting for its next bytes.
 QUIET_S = 30.0
-#: How long all the lookups of a dataflow that opens may take together.
+#: How long all the lookups of a dataflow that opens may take together, and those
+#: of a run before it asks for itself, which it has the whole of :data:`ASK_S` for.
 OPEN_S = 2.0
 #: How long no lookup asks a server that gave no answer, and the least time the
 #: ask must have had: the last lookup of an open may have next to none.

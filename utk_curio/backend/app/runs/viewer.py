@@ -818,7 +818,7 @@ def _run_events(
         whose key holds an output answers with it and runs nothing, as a step
         of the owner's run does (``service._run_thread``)."""
         its_runs = run_servers.seen(
-            call.code, call.input, call.slots, {}, sends=False, within=run_servers.ASK_S,
+            call.code, call.input, call.slots, {}, sends=False, within=run_servers.OPEN_S,
         )
         for place in places:
             key = key_in(place, step, call, its_runs)

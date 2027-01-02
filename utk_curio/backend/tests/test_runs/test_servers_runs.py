@@ -624,6 +624,42 @@ def test_a_dataflow_opens_with_the_node_out_of_date_while_its_server_says_nothin
     assert _opens(client, alice, project_id) == (made, [])
 
 
+def test_a_run_looks_up_no_longer_than_an_open_and_asks_for_as_long_as_ever(
+    client, people, computed, server, monkeypatch,  # noqa: F811
+):
+    """Before a silent server stops a node, in a run on the server, by the node's
+    own button and for a dashboard's visitor."""
+    alice = people.tokens["alice"]
+    project_id, made = _ran(client, people, _chain())
+    dashboard = _create(client, alice, *_drawn())
+    assert _steps(_run(client, alice, dashboard))["loads"]["status"] == "ok"
+    asked, waited = run_servers.ask, []
+
+    def noted(*args, **how):
+        waited.append((how.get("asker") is not None, how["within"]))
+        return asked(*args, **how)
+
+    monkeypatch.setattr(run_servers, "ask", noted)
+    monkeypatch.setattr(run_servers, "OPEN_S", 1.5)
+    monkeypatch.setattr(run_servers, "ASK_S", 2.5)
+    server.instead = silent
+
+    def waits_of(run_it) -> list:
+        waited.clear()
+        run_servers._silent.clear()
+        run_it()
+        return waited[:]
+
+    runs = {
+        "a run on the server": lambda: _run(client, alice, project_id),
+        "its own button": lambda: _plays(client, alice, made["setup"], dataflowId=project_id, reuseKept=True),
+        "a visitor": lambda: _shown(client, dashboard, _open(client, dashboard)),
+    }
+    for who, run_it in runs.items():
+        (_, looked), (sends, asks) = waits_of(run_it)
+        assert 1 < looked <= 1.5 and asks == 2.5 and sends is (who != "a visitor"), (who, looked, asks)
+
+
 def test_a_dataflow_of_a_hundred_such_nodes_opens_within_three_seconds_while_their_server_says_nothing(
     client, people, db, server,  # noqa: F811
 ):
