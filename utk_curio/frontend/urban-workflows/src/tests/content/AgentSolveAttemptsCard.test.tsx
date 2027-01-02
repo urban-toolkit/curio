@@ -109,6 +109,28 @@ describe("AgentSolveAttemptsCard (dev/127)", () => {
     expect(within(card).getByText("The code this attempt ran")).toBeInTheDocument();
   });
 
+  it("says of the code that corrects a run below a browser's work that it was not run, never that it ran", () => {
+    const why = "only a browser makes what it reads, so its code was not run; Run the dataflow to see it";
+    render(
+      <AgentSolveAttemptsCard
+        part={part({
+          label: "Shares",
+          stoppedBy: "browser-input",
+          verdict: "not-executable",
+          rounds: 2,
+          attempts: [
+            { round: 1, verdict: "fail", kind: "execution-error", error: "TypeError: list indices must be integers", code: 'input_0["sky"]' },
+            { round: 2, verdict: "not-executable", kind: "not-executable", error: why, code: 'curio_layer(input_0, "sky")' },
+          ],
+        })}
+      />,
+    );
+    const card = screen.getByRole("group", { name: /Attempts to fix Shares/ });
+    expect(within(card).getByText("2 attempts · only a browser makes what it reads")).toBeInTheDocument();
+    expect(within(card).getByText("What this attempt wrote, not run")).toBeInTheDocument();
+    expect(within(card).getAllByText("The code this attempt ran")).toHaveLength(1);
+  });
+
   it("names how many attempts there were and what stopped the loop", () => {
     render(<AgentSolveAttemptsCard part={part()} />);
     expect(screen.getByText(/3 attempts · the attempt cap was reached/)).toBeInTheDocument();

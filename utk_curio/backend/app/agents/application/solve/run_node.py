@@ -273,6 +273,10 @@ def _run_node_events(
                 if target_record.get("stderrTail"):
                     lines.append("warnings captured: see node.runtime.read")
                 text = f"Ran through {label!r}: ok."
+            elif report.get("browserInput"):
+                # Nothing ran, so nothing failed.
+                lines = [f"{label} · not run", report["error"]]
+                text = f"Did not run {label!r}: {report['error']}."
             else:
                 blocker = report.get("blocker")
                 failed_record = (report.get("nodes") or {}).get(blocker) or {}

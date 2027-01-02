@@ -3738,6 +3738,7 @@ The loop reports why it stopped as `stoppedBy`, and the failure sentences, the a
 | `blocker` | An upstream node has no content, validation refuses the slice (a cycle, or more nodes to run than `--validation-node-limit`), a valid document's last render drew nothing because no rows reached it, or a pinned dashboard tile's spec loads its own data ([Dashboard tiles](#dashboard-tiles)) | something outside its code blocked it |
 | `infrastructure` | The sandbox cannot be reached or refuses the run, or the validation run itself raises an error | the sandbox could not run code |
 | `not-executable` | The sandbox does not run the node's kind, such as a Vega-Lite chart or an Autark grammar, and the document check finds nothing to correct | the sandbox cannot run this kind of node |
+| `browser-input` | The node's code is below an Autark node that computes, or draws and loads, so nothing here can run it | only a browser makes what it reads |
 | `source` | A data-loading node's last attempt failed on its source (refused by the source gate, or declined for a missing one) and discovery has candidates for the user to confirm; the node waits for them, whatever ended the loop | a source you must confirm |
 | `passed` | An attempt runs and passes every check | it passed |
 

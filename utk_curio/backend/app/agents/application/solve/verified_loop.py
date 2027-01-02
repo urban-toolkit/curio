@@ -1610,8 +1610,11 @@ class VerifiedRounds:
         self.attempts.append(attempt)
         if verdict_result["verdict"] != "fail":
             # Any other verdict ends the loop and is why: it passed, the
-            # sandbox could not run code, or the sandbox does not run this kind.
-            self.stopped_by = "passed" if verdict_result["verdict"] == "pass" else verdict_result["verdict"]
+            # sandbox could not run code, the sandbox does not run this kind,
+            # or only a browser makes what this code reads.
+            self.stopped_by = (
+                "passed" if verdict_result["verdict"] == "pass"
+                else "browser-input" if round_evidence.get("browserInput") else verdict_result["verdict"])
             return BREAK
         if (
             round_evidence.get("kind") == "precondition"
