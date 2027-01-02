@@ -1,5 +1,5 @@
 {
-  "description": "Documents that write every key of autk-grammar 5.7.5's maps, plots, compute passes, data sources and workspaces, a family to a document, on the tables an upstream Autark node hands on: `lines`, in the default workspace and in `east`, and `towers`, buildings in `east`. views: a map of every layer key, a map of OpenStreetMap elements in a workspace that `workspaces` sets, a plot of every mark with every plot key, a plot of every mark with every key of its colors, ticks, titles and selection, plots of every mark over one colorMapRange, a map and a plot laid out and linked by every layout and link key, maps of every map, layer and camera key autk-grammar 5.3.0 and 5.4.0 add, a map of the basemap and a layer's own category colors autk-grammar 5.7.0 adds, plots of every mark of the width `'auto'` 5.7.1 adds, maps that hide their legend or their layer menu alone by the `showUi` object 5.7.2 adds, maps of every map, layer and camera key 5.7.4 adds that a node runs (`regions`, `flowData`, `buildingAnalysis` of each kind, a camera that fits the bounds or drives a `route`, terrain tiles, `widthScale`, `pointSizeUnits`), a plot linked to a map by a link that highlights it, plots of every mark 5.7.4 adds with every plot key, plots of every mark with every plot key 5.7.4 adds (`annotations`, `filter`, `scales`, `series`, `topK`, a table's `columnFormats`), and a map whose basemap's tiles people select, by the basemap keys 5.7.5 adds (`isPick`, `pickedComps`, `pickZoom`), each of which an Autark node hands the grammar as written; passes: a compute step's GPGPU, render, impact and shade passes with every pass key, which reach autk-compute, and its windows and clusters passes, which run on autk-core (src/tests/adapters/node/autkEveryKey.test.tsx), those that see from places on tables of their own there; data: CSV, JSON, GeoJSON, OpenStreetMap (an extract, and tag sets from an Overpass API the test answers, its `overpass`), join, GeoTIFF, heatmap, SQL, update and drop sources with every source key, a heatmap smoothed by its `smoothingSigma`, three-band GeoTIFFs of true color and of class colors resampled bilinear and nearest, streets cut into pieces, what is near them and their corners by every key of the sources autk-grammar 5.7.7 adds, every kind of source after compute (`after`) in a document of no compute pass, which loads them after the others, and `workspaces`, which a run on the server loads (utk_curio/sandbox/tests/test_autk_server_data_keys.py); checked: an update of a layer by every GeoJSON geometry, with every box, a map raised on a band of a GeoTIFF (`terrain`), maps of a GeoTIFF in true color and of one of class colors (`rgbBands`), and every kind of compute pass keeping its result in autk-db (`writeBack`), which sources after compute read, which the agents' document check alone runs. autk-db keeps in a workspace only what lies in the box of the first table loaded into it, and reads a GeoJSON source's boundingBox in the workspace's CRS (World Mercator, metres), so each data document loads its widest table first. Every document passes the agents' document check (backend/tests/test_agents/test_autk_every_key_documents.py). utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for each key.",
+  "description": "Documents that write every key of autk-grammar 5.7.5's maps, plots, compute passes, data sources and workspaces, a family to a document, on the tables an upstream Autark node hands on: `lines`, in the default workspace and in `east`, and `towers`, buildings, and `corners`, points, in `east`. views: a map of every layer key, a map of OpenStreetMap elements in a workspace that `workspaces` sets, a plot of every mark with every plot key, a plot of every mark with every key of its colors, ticks, titles and selection, plots of every mark over one colorMapRange, a map and a plot laid out and linked by every layout and link key, maps of every map, layer and camera key autk-grammar 5.3.0 and 5.4.0 add, a map of the basemap and a layer's own category colors autk-grammar 5.7.0 adds, plots of every mark of the width `'auto'` 5.7.1 adds, maps that hide their legend or their layer menu alone by the `showUi` object 5.7.2 adds, maps of every map, layer and camera key 5.7.4 adds that a node runs (`regions`, `flowData`, `buildingAnalysis` of each kind, a camera that fits the bounds or drives a `route`, terrain tiles, `widthScale`, `pointSizeUnits`), a plot linked to a map by a link that highlights it, plots of every mark 5.7.4 adds with every plot key, plots of every mark with every plot key 5.7.4 adds (`annotations`, `filter`, `scales`, `series`, `topK`, a table's `columnFormats`), a map whose basemap's tiles people select, by the basemap keys 5.7.5 adds (`isPick`, `pickedComps`, `pickZoom`), and a map of marks of every kind along streets and at their corners, by every key of the `mark` 5.7.7 adds, each of which an Autark node hands the grammar as written; passes: a compute step's GPGPU, render, impact and shade passes with every pass key, which reach autk-compute, and its windows and clusters passes, which run on autk-core (src/tests/adapters/node/autkEveryKey.test.tsx), those that see from places on tables of their own there; data: CSV, JSON, GeoJSON, OpenStreetMap (an extract, and tag sets from an Overpass API the test answers, its `overpass`), join, GeoTIFF, heatmap, SQL, update and drop sources with every source key, a heatmap smoothed by its `smoothingSigma`, three-band GeoTIFFs of true color and of class colors resampled bilinear and nearest, streets cut into pieces, what is near them and their corners by every key of the sources autk-grammar 5.7.7 adds, every kind of source after compute (`after`) in a document of no compute pass, which loads them after the others, and `workspaces`, which a run on the server loads (utk_curio/sandbox/tests/test_autk_server_data_keys.py); checked: an update of a layer by every GeoJSON geometry, with every box, a map raised on a band of a GeoTIFF (`terrain`), maps of a GeoTIFF in true color and of one of class colors (`rgbBands`), and every kind of compute pass keeping its result in autk-db (`writeBack`), which sources after compute read, which the agents' document check alone runs. autk-db keeps in a workspace only what lies in the box of the first table loaded into it, and reads a GeoJSON source's boundingBox in the workspace's CRS (World Mercator, metres), so each data document loads its widest table first. Every document passes the agents' document check (backend/tests/test_agents/test_autk_every_key_documents.py). utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for each key.",
   "views": [
     {
       "name": "a map of every layer key",
@@ -773,6 +773,44 @@
             "title": "Photo", "isPick": true, "pickedComps": [102162370104, 102162370119], "pickZoom": 19
           },
           "layerRefs": [{ "dataRef": "lines", "title": "Streets" }]
+        }
+      }
+    },
+    {
+      "name": "a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7",
+      "document": {
+        "map": {
+          "id": "marks",
+          "workspace": "east",
+          "basemap": { "source": "osmLight" },
+          "layerRefs": [
+            { "dataRef": "lines", "title": "Streets" },
+            {
+              "dataRef": "lines", "title": "Lines at a side", "color": "#e6550d",
+              "mark": { "method": "line", "orientation": "parallel", "alignment": "left", "offset": 6, "width": { "column": "rank", "domain": [0, 2], "range": [0, 9] } }
+            },
+            {
+              "dataRef": "lines", "title": "Bristles", "color": "kind",
+              "mark": { "orientation": "perpendicular", "alignment": "right", "offset": 8, "width": 1, "height": { "column": "rank", "domain": [0, 2], "range": [0, 15] } }
+            },
+            { "dataRef": "lines", "title": "Bars", "getFnv": "rank", "mark": { "method": "rect", "orientation": "upright", "height": "rank", "width": "2" } },
+            { "dataRef": "lines", "title": "Dashes", "mark": { "dash": { "column": "rank", "domain": [0, 2], "patterns": [[2.2, 1.3], [5.3, 3.6]] }, "width": 1.5 } },
+            { "dataRef": "lines", "title": "Waves", "mark": { "squiggle": { "column": "rank", "domain": [0, 2], "lengths": [17.7, 2.2], "reach": 5.5 } } },
+            { "dataRef": "lines", "title": "Grid", "getFnv": "level", "mark": { "method": "matrix", "cells": ["rank"], "rows": 1, "columns": 1, "height": 11 } },
+            {
+              "dataRef": "lines", "title": "Lines of values", "getFnv": "series",
+              "mark": { "chart": { "type": "lines", "series": { "both": ["x", "rank"] }, "length": 55, "height": 18, "domain": [-90, 2], "width": 0.5 } }
+            },
+            {
+              "dataRef": "lines", "title": "Dots of values", "getFnv": "value",
+              "mark": { "chart": { "type": "dots", "series": { "both": ["rank", "x"] }, "length": 55, "height": 18, "domain": [-90, 2], "width": 1.4 } }
+            },
+            { "dataRef": "corners", "title": "Circles", "mark": { "width": "calls" } },
+            {
+              "dataRef": "corners", "title": "Rings", "isPick": true, "selectFields": ["corner_id"], "getFnv": "column", "colorMapCategoryColors": ["#e6550d", "#3182bd"],
+              "mark": { "chart": { "type": "ring", "columns": ["calls", "labels"], "inner": 4.5, "outer": 9, "scale": "each" } }
+            }
+          ]
         }
       }
     },

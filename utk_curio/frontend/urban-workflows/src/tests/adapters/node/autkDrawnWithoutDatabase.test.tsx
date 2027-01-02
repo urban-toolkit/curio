@@ -297,6 +297,29 @@ describe("a map that draws marks of its streets", () => {
         expect(told(node)).toEqual([["input_0", [{ name: "street 2" }]]]);
     });
 
+    test("draws every kind of mark there is", async () => {
+        // fixtures/autk-every-key.json holds the map, which writes every key of a mark between its layers.
+        const { views } = require("../../fixtures/autk-every-key.json") as { views: Array<{ name: string; document: any }> };
+        const { document } = views.find(({ name }) => name.startsWith("a map of marks along streets"))!;
+        const { workspace: _east, basemap: _tiles, ...map } = document.map;
+        const street = (x: number, rank: number, kind: string) =>
+            ({ type: "Feature", geometry: { type: "LineString", coordinates: [[x, 41.88], [x + 0.001, 41.881]] }, properties: { x, rank, kind } });
+        const corner = (x: number, calls: number, labels: number) =>
+            ({ type: "Feature", geometry: { type: "Point", coordinates: [x, 41.88] }, properties: { corner_id: `c${calls}`, calls, labels } });
+        inputsByPath.current.tables = { dataType: "list", data: [
+            { name: "lines", type: "polylines", geojson: collection(street(-87.5, 0, "a"), street(-87.49, 1, "b"), street(-87.48, 2, "a")) },
+            { name: "corners", type: "points", geojson: collection(corner(-87.5, 3, 1), corner(-87.49, 0, 4)) },
+        ] };
+        const node = mount({ path: "tables", dataType: "list" }, { map });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        // A row whose value is 0 has no line, bristle or bar. A ring has a part for each column above 0, and a dot is drawn for each value.
+        expect(Object.fromEntries(marksDrawn())).toEqual({
+            Streets: 3, "Lines at a side": 2, Bristles: 2, Bars: 2, Dashes: 3, Waves: 3, Grid: 3, "Lines of values": 3, "Dots of values": 6, Circles: 2, Rings: 3,
+        });
+        expect(mockMade).toEqual([]);
+    });
+
     test("lights the marks of a selected row in every layer of them, where the one that takes the clicks has none of it too", async () => {
         const node = mount(FROM_PIECES, { map: { layerRefs: [LOUD, QUIET] } });
         await node.play();
