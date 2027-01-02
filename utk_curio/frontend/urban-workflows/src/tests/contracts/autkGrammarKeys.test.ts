@@ -41,6 +41,8 @@ const shared = (): {
   renamedKey: string;
   notRunYetKey: string;
   tilesOnTerrain: string;
+  askedElsewhere: string;
+  notConnected: string;
 } => JSON.parse(fs.readFileSync(path.join(CONTRACTS, "autkGrammar.json"), "utf8"));
 
 /** Loaded when a test runs, for the same reason. */
@@ -71,8 +73,8 @@ describe("autkKeyProblem", () => {
   });
 
   test("tells a document only the file's sentences", () => {
-    const { renamedKey, notRunYetKey, tilesOnTerrain } = shared();
-    const shapes = [renamedKey, notRunYetKey, tilesOnTerrain].map(
+    const { renamedKey, notRunYetKey, tilesOnTerrain, askedElsewhere, notConnected } = shared();
+    const shapes = [renamedKey, notRunYetKey, tilesOnTerrain, askedElsewhere, notConnected].map(
       (template) => new RegExp(`^${template.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".*")}$`),
     );
     for (const c of CASES.keys) {

@@ -136,6 +136,7 @@ class mockAutkDb {
     const names = this.layers.size ? (this.layers.get(this.workspace) ?? []) : ["readings"];
     return names.map((name) => ({ name, type: "points", source: "geojson", columns: [] }));
   }
+  getTablesMetadata() { return this.getLayersMetadata(); }
   getLayer() { return Promise.resolve(JSON.parse(JSON.stringify(READINGS))); }
   getWorkspaceConfiguration() { return { crs: "EPSG:3395", precisionGrid: 0.01 }; }
   buildHeatmap(params: any) {

@@ -33,6 +33,7 @@ class mockAutkDb {
   setWorkspace() { return Promise.resolve(); }
   loadGeojson(params: any) { mockLoaded.push(params); return Promise.resolve(); }
   getLayersMetadata() { return []; }
+  getTablesMetadata() { return this.getLayersMetadata(); }
   getLayer() { return Promise.resolve({ type: "FeatureCollection", features: [] }); }
 }
 
