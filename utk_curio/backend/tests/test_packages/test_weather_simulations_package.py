@@ -94,7 +94,7 @@ def _with(*lines: dict, **changes) -> dict:
 
 
 #: What the node prints of the runs with MYNN3 that WRF 4.8.1 can crash.
-NO_SNOW = ("WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {}. To fix it, add the line sqs(k) = zero below "
+NO_SNOW = ("WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow of its own: {}. To fix it, add the line sqs(k) = zero below "
            "sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
 
 
@@ -817,7 +817,7 @@ def test_boundary_data_that_no_script_prepares_is_told(node, capsys):
 
 
 def test_the_runs_that_wrf_can_crash_are_told(node, module, capsys):
-    """WRF's registry gives each microphysics its kinds of water (``package ... mp_physics``): three of them have no snow."""
+    """WRF's registry gives each microphysics its kinds of water (``package ... mp_physics``): three of them have no snow of its own (``qs``)."""
     lines = [{"name": name, "physics": {"microphysics": scheme}} for name, scheme in zip("abcdef", module.namelists.SCHEMES["microphysics"])]
     assert [line["physics"]["microphysics"] for line in lines] == ["Kessler", "WSM3", "Eta (Ferrier)", "WSM6", "Goddard", "Thompson"]
     node(_document(runs=lines))
@@ -1004,9 +1004,8 @@ if name == "real":
     (here / "rsl.error.0000").write_text("d01 SUCCESS COMPLETE REAL_EM INIT")
 breaks = Path(os.environ["STAND_INS"]) / "wrf-breaks-off"
 if name == "wrf" and breaks.exists():
-    (here / "rsl.error.0000").write_text("Timing for main: time 2022-03-31_01:19:12 on domain   1")
-    (here / "rsl.error.0001").write_text(breaks.read_text())
-    print("mpirun noticed that process rank 1 exited on signal 9 (Killed).")
+    for log, text in json.loads(breaks.read_text()).items():
+        (here / log).write_text(text) if log != "wrf.out" else print(text)
     sys.exit(137)
 if name == "wrf":
     (here / "namelist.output").write_text("every setting")
@@ -1231,16 +1230,29 @@ def test_what_stops_it_is_said_before_the_model(cluster):
         "metgrid: failed with code 3. The last lines of metgrid.out:\nreading the data\nFATAL: the soil has no temperature")
 
 
-CRASH = "Timing for main: time 2022-03-31_01:19:12 on domain   1\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
+STEPS = "Timing for main: time 2022-03-31_01:19:12 on domain   1"
+ENDED = STEPS + "\nforrtl: error (78): process killed (SIGTERM)"
+GNU = STEPS + "\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
 
 
 @pytest.mark.parametrize("wrote, shown", [
-    (CRASH, "rsl.error.0001:\n" + CRASH),
-    ("Timing for main", "wrf.out:\nmpirun noticed that process rank 1 exited on signal 9 (Killed)."),  # the machine killed it before it could say anything
-])
+    ({"rsl.error.0000": STEPS, "rsl.error.0001": GNU, "wrf.out": "mpirun noticed that process rank 1 exited on signal 11"}, "rsl.error.0001"),
+    # Of Intel's compiler: those that were ended with it say so too, each in its own log.
+    ({"rsl.error.0000": ENDED, "rsl.error.0001": STEPS + "\nforrtl: severe (174): SIGSEGV, segmentation fault occurred"}, "rsl.error.0001"),
+    ({"rsl.error.0000": ENDED, "rsl.error.0001": "-------------- FATAL CALLED ---------------"}, "rsl.error.0001"),
+    ({"rsl.error.0000": STEPS, "rsl.error.0001": "Fortran runtime error: End of file"}, "rsl.error.0001"),
+    # The machine ended it before it could say anything: what started it knows.
+    ({"rsl.error.0000": STEPS, "rsl.error.0001": STEPS, "wrf.out": "mpirun noticed that process rank 1 exited on signal 9 (Killed)."}, "wrf.out"),
+    ({"rsl.error.0000": STEPS, "rsl.error.0001": STEPS, "wrf.out": "srun: error: cn01: task 1: Out Of Memory"}, "wrf.out"),
+], ids=["gnu", "intel", "wrf-itself", "a-file-cut-off", "killed", "killed-under-srun"])
 def test_what_is_said_of_the_model_is_of_the_process_that_broke_off(cluster, wrote, shown):
-    """Each process has a log, and the first one's just ends. One that an earlier start left says nothing of this one."""
-    (cluster.root / "wrf-breaks-off").write_text(wrote, encoding="utf-8")
+    """Each process has a log, and the first one's just ends. One that an earlier start left says nothing of this one, and one
+    that somebody kept under another name stays."""
+    (cluster.root / "wrf-breaks-off").write_text(json.dumps(wrote), encoding="utf-8")
     (cluster.folder("root") / "rsl.error.0002").write_text("FATAL CALLED, in an earlier start", encoding="utf-8")
+    kept = cluster.folder("root") / "rsl.error.0000.first-crash"
+    kept.write_text("FATAL CALLED, in the first crash", encoding="utf-8")
     code, programs, said = cluster.start("root")
-    assert (code, programs) == (1, ALL) and said.rstrip().endswith("wrf: failed with code 137. The last lines of " + shown), said
+    assert (code, programs) == (1, ALL), said
+    assert said.rstrip().endswith(f"wrf: failed with code 137. The last lines of {shown}:\n{wrote[shown]}"), said
+    assert kept.read_text(encoding="utf-8") == "FATAL CALLED, in the first crash"
