@@ -68,7 +68,7 @@ export function isAutarkNodeType(nodeType: string | null | undefined): boolean {
  * The circles of an Autark node that may stay empty (utils/inputSlots
  * `circlesThatMayStayEmpty`), of which its document can ask for a layer that
  * is not there. None for any other node, whose code or spec reads each input
- * it names. The backend reads them off the roster (`_may_stay_empty` in
+ * it names. The backend reads them off the roster (`may_stay_empty` in
  * `execution/workflow_spec.py`).
  */
 export function autkCirclesThatMayStayEmpty(nodeType: string | null | undefined): number[] {
