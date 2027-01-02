@@ -814,3 +814,45 @@ def test_catalog_search_ignores_surrounding_whitespace(
     # Whitespace alone is no query at all, not a query that matches nothing.
     everything = ids_for("")
     assert ids_for("%20%20") == everything
+
+
+def test_what_is_typed_is_read_by_its_words(client, user_and_token, tmp_path, monkeypatch):
+    """The search box of the Data Catalog and an agent's ``catalog.search``
+    find a dataset that has every word typed, in any order, in any of what it
+    says. Read as one piece of text, *Chicago neighborhood boundaries* was in
+    no dataset."""
+    from urllib.parse import quote
+
+    found = {
+        "Chicago neighborhood boundaries": ["data.test.one"],
+        "boundaries CHICAGÓ": ["data.test.one"],
+        "county photo 2025": ["data.test.two"],
+        "polygons illinois": ["data.test.one"],
+        "Illinois": ["data.test.one", "data.test.two"],
+        "Nairobi aerial photo": [],
+        "Chicago aerial photo": [],
+    }
+
+    _, token = user_and_token
+    monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
+    shared = tmp_path / "shared"
+    for name, title, description, tags in (
+        ("one", "Chicago Neighborhoods", "Boundary polygons for Chicago's 98 neighborhoods", ["illinois"]),
+        ("two", "Cook County aerial photo 2025", "Map tiles of the county, a photo of the ground", ["Illinois"]),
+    ):
+        folder = shared / f"data.test.{name}@1"
+        (folder / "data").mkdir(parents=True)
+        (folder / "data" / f"{name}.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        (folder / "manifest.json").write_text(json.dumps({
+            "id": f"data.test.{name}", "name": title, "version": "1.0.0", "format": "csv", "description": description,
+            "publisher": "Curio", "license": "MIT", "tags": tags, "dataFile": f"data/{name}.csv",
+            "compatibility": {"major": 1},
+        }), encoding="utf-8")
+    monkeypatch.setenv("CURIO_CATALOG_ROOT", str(shared))
+
+    def listed(typed: str) -> list[str]:
+        answer = client.get(f"/api/datasets/catalog?q={quote(typed)}", headers=_auth(token))
+        assert answer.status_code == 200, answer.get_data(as_text=True)
+        return sorted(item["id"] for item in answer.get_json()["items"])
+
+    assert {typed: listed(typed) for typed in found} == found

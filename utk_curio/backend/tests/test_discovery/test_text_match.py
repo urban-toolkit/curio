@@ -1,5 +1,6 @@
-"""The search rule Curio applies where it filters rows itself: a WFS server's
-layer list, storage and service rows, and the source roster."""
+"""The search rule Curio applies where it filters rows itself
+(``app/common/text_match.py``): its catalogs' searches, a WFS server's layer
+list, storage and service rows, and the source roster."""
 
 from __future__ import annotations
 
@@ -48,6 +49,16 @@ class TestMatches:
     def test_the_words_may_be_spread_over_the_texts_given(self, tm):
         assert tm.matches("distrito lei", "Distrito", None, "", "criados mediante a Lei")
 
+    def test_a_dataset_is_found_by_its_words_as_a_person_puts_them(self, tm):
+        """No dataset says *Chicago neighborhood boundaries* in a row, and one
+        says each word of it, a plural by its singular."""
+        says = ("Chicago Neighborhoods", "Boundary polygons for Chicago's 98 neighborhoods")
+        assert tm.matches("Chicago neighborhood boundaries", *says)
+        assert tm.matches("boundaries Chicago", *says)
+        assert not tm.matches("Chicago neighborhood crimes", *says)
+        # Every word counts: a photo of another place is no answer.
+        assert not tm.matches("Nairobi aerial photo", "Cook County aerial photo 2025", "Cook County, in Illinois")
+
 
 class TestPlurals:
     @pytest.mark.parametrize(
@@ -61,6 +72,8 @@ class TestPlurals:
             ("buses", "bus stop"),
             ("boxes", "box"),
             ("churches", "church"),
+            ("boundaries", "Boundary"),
+            ("movies", "movie theaters"),
         ],
     )
     def test_a_plural_finds_its_singular(self, tm, query, text):
@@ -76,6 +89,7 @@ class TestPlurals:
             ("lines", "lin"),
             ("bus", "bu"),  # under four letters: no singular is tried
             ("gas", "ga"),
+            ("ties", "city"),  # under five: no singular in -y is tried
         ],
     )
     def test_only_a_plural_ending_is_taken_off(self, tm, query, text):
