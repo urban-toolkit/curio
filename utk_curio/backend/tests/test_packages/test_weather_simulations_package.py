@@ -1452,20 +1452,20 @@ def test_a_run_lies_two_folders_deep_in_the_place_that_is_named(cluster, where):
     assert (code, programs) == (1, []) and f"{folder.resolve()} is not a run's folder: with WRF_PLACE set" in said, said
 
 
-STEPS = "Timing for main: time 2022-03-31_01:19:12 on domain   1"
-ENDED = STEPS + "\nforrtl: error (78): process killed (SIGTERM)"
-GNU = STEPS + "\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
+TIMING = "Timing for main: time 2022-03-31_01:19:12 on domain   1"
+ENDED = TIMING + "\nforrtl: error (78): process killed (SIGTERM)"
+GNU = TIMING + "\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
 
 
 @pytest.mark.parametrize("wrote, shown", [
-    ({"rsl.error.0000": STEPS, "rsl.error.0001": GNU, "wrf.out": "mpirun noticed that process rank 1 exited on signal 11"}, "rsl.error.0001"),
+    ({"rsl.error.0000": TIMING, "rsl.error.0001": GNU, "wrf.out": "mpirun noticed that process rank 1 exited on signal 11"}, "rsl.error.0001"),
     # Of Intel's compiler: those that were ended with it say so too, each in its own log.
-    ({"rsl.error.0000": ENDED, "rsl.error.0001": STEPS + "\nforrtl: severe (174): SIGSEGV, segmentation fault occurred"}, "rsl.error.0001"),
+    ({"rsl.error.0000": ENDED, "rsl.error.0001": TIMING + "\nforrtl: severe (174): SIGSEGV, segmentation fault occurred"}, "rsl.error.0001"),
     ({"rsl.error.0000": ENDED, "rsl.error.0001": "-------------- FATAL CALLED ---------------"}, "rsl.error.0001"),
-    ({"rsl.error.0000": STEPS, "rsl.error.0001": "Fortran runtime error: End of file"}, "rsl.error.0001"),
+    ({"rsl.error.0000": TIMING, "rsl.error.0001": "Fortran runtime error: End of file"}, "rsl.error.0001"),
     # The machine ended it before it could say anything: what started it knows.
-    ({"rsl.error.0000": STEPS, "rsl.error.0001": STEPS, "wrf.out": "mpirun noticed that process rank 1 exited on signal 9 (Killed)."}, "wrf.out"),
-    ({"rsl.error.0000": STEPS, "rsl.error.0001": STEPS, "wrf.out": "srun: error: cn01: task 1: Out Of Memory"}, "wrf.out"),
+    ({"rsl.error.0000": TIMING, "rsl.error.0001": TIMING, "wrf.out": "mpirun noticed that process rank 1 exited on signal 9 (Killed)."}, "wrf.out"),
+    ({"rsl.error.0000": TIMING, "rsl.error.0001": TIMING, "wrf.out": "srun: error: cn01: task 1: Out Of Memory"}, "wrf.out"),
 ], ids=["gnu", "intel", "wrf-itself", "a-file-cut-off", "killed", "killed-under-srun"])
 def test_what_is_said_of_the_model_is_of_the_process_that_broke_off(cluster, wrote, shown):
     """Each process has a log, and the first one's just ends. One that an earlier start left says nothing of this one, and one
