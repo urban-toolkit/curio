@@ -179,15 +179,15 @@ PLAN = {"goal": "compare three coordinate systems", "nodes": [
 
 
 def _with_the_shipped_inputs() -> list[dict]:
-    """The templates of these tests, where an Autark node takes what the one
-    Curio ships does, a dict among it."""
+    """The templates of these tests, where a map and a step take what those
+    Curio ships do, a dict among it."""
     manifest = json.loads((shipped.path("packages") / "curio.builtin@1" / "manifest.json").read_text(encoding="utf-8"))
-    autark = next(template for template in manifest["templates"] if template["id"] == "autk-grammar")
-    return [{**template, "inputPorts": autark["inputPorts"]} if template["id"] == autark["id"] else template
-            for template in TEMPLATES]
+    takes = {template["id"]: template["inputPorts"] for template in manifest["templates"]
+             if template["id"] in ("autk-grammar", "python-computation")}
+    return [{**template, "inputPorts": takes.get(template["id"], template["inputPorts"])} for template in TEMPLATES]
 
 
-def _build(client, user_and_token, monkeypatch, *documents: str) -> _Flow:
+def _build(client, user_and_token, monkeypatch, *documents: str, plan: dict = PLAN) -> _Flow:
     """The plan of that build, whose builder writes its step, then *documents*
     for its map, a try each. The step returns its nine frames."""
     user, token = user_and_token
@@ -198,7 +198,7 @@ def _build(client, user_and_token, monkeypatch, *documents: str) -> _Flow:
         return {**answer, "output": {**answer["output"], "dataType": returned["dataType"]}}
 
     monkeypatch.setattr(runner, "load_artifact_preview", lambda _artifact, **_how: returned)
-    return _Flow(client, user, token, monkeypatch, plan=PLAN, sandbox=run, templates=_with_the_shipped_inputs(),
+    return _Flow(client, user, token, monkeypatch, plan=plan, sandbox=run, templates=_with_the_shipped_inputs(),
                  documents={"Areas": STEP, "Map": list(documents)})
 
 
@@ -216,6 +216,18 @@ def _map_filled(flow: _Flow, way: str) -> dict:
 
 
 class TestAMapBelowAStep:
+    @WAYS
+    def test_its_builder_is_told_their_names_before_its_first_try(
+        self, client, user_and_token, tmp_curio, monkeypatch, way,
+    ):
+        """That build's guessed ``poly_4326``: nothing it was handed named one."""
+        flow = _build(client, user_and_token, monkeypatch, _map(*THERE))
+
+        _map_filled(flow, way)
+
+        [asked] = [frame for frame in flow.asked if '"intent": "Map: ' in frame]
+        assert f'"tables": "in the default workspace: {", ".join(THERE)}"' in asked, asked
+
     @WAYS
     def test_one_that_draws_none_of_its_tables_is_told_their_names(
         self, client, user_and_token, tmp_curio, monkeypatch, way,
@@ -243,6 +255,21 @@ class TestAMapBelowAStep:
         assert json.loads(flow.held("Map")) == json.loads(_map(*THERE))
         if way != "solve":
             assert filled["evidence"]["tablesKnown"] is True, filled["evidence"]
+
+
+def test_a_step_below_it_is_told_each_table_by_its_key(client, user_and_token, tmp_curio, monkeypatch):
+    """Its code reads ``input_0["polygons_4326"]``, which the builder guessed."""
+    count = {"ref": "count", "nodeType": CA, "title": "Count", "intent": "count the areas"}
+    flow = _build(client, user_and_token, monkeypatch,
+                  plan={**PLAN, "nodes": [PLAN["nodes"][0], count], "edges": [{"from": "areas", "to": "count"}]})
+
+    flow._post(flow.att, "solve", {})
+
+    [asked] = [frame for frame in flow.asked if '"intent": "Count: ' in frame]
+    told = [name for name in THERE if f'"key": "{name}"' in asked]
+    assert told == THERE[:-1] and '"partsElided": 1' in asked, asked
+    assert '"name": "60601"' in asked, "no first row of them is told"
+    assert '"tables": ' not in asked, "code reads them by their keys"
 
 
 def _checked(app, feeds: list, document: str, *, made: dict | None = None, above: str | None = None) -> dict:

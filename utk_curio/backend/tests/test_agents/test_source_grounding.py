@@ -507,6 +507,48 @@ class TestUserTexts:
         ):
             assert sg.synthetic_requested([asked]) is True, asked
 
+    @pytest.mark.parametrize("said", [
+        "Not estimated, made-up or synthetic.",
+        "Real counts, not estimated, made-up or synthetic ones.",
+        "No estimated, made-up or synthetic values are acceptable.",
+        "I want no values that are estimated, made-up or synthetic.",
+        "Do not estimate, invent or fabricate any rows.",
+        "Never guess, invent rows, or use synthetic data.",
+        "Never guess, use synthetic data, or skip a ward.",
+        "synthetic data is not acceptable",
+        "Synthetic data won't do.",
+        "Synthetic, made-up or estimated values are not acceptable.",
+        "Real data only: synthetic data is not what I need.",
+        "Synthetic data, even labeled, is not acceptable.",
+        "Please make nothing up.",
+        "Is this data synthetic?",
+        "I cannot accept synthetic data.",
+        "I do not want you to use any synthetic data.",
+        "The roofs are not real, they are made-up.",
+    ])
+    def test_a_sentence_says_no_wherever_it_says_it(self, said):
+        """A no counted only right before the word, in its clause: each of
+        these let a loader make its rows up for a person who asked for real
+        ones."""
+        assert sg.synthetic_requested([said]) is False
+
+    @pytest.mark.parametrize("asked", [
+        "No real data exists yet, use synthetic data.",
+        "There is no survey yet, synthetic data is fine.",
+        "We don't have the feed yet, placeholder data for now.",
+        "I do not have the real numbers yet and need synthetic data for the demo.",
+        "Use synthetic data because the real feed is not available.",
+        "Synthetic data is fine if the census is not available.",
+        "Synthetic is fine, I do not have the census.",
+        "Don't wait for the portal, just make some numbers up.",
+        "Synthetic: three squares of a city block each, not touching or overlapping.",
+        "Synthetic points that do not overlap",
+        "A synthetic table with no missing values or gaps",
+    ])
+    def test_a_no_said_of_something_else_leaves_the_request(self, asked):
+        """A guard: each asked for made-up rows before, and still does."""
+        assert sg.synthetic_requested([asked]) is True
+
 
 class TestVerdicts:
     def test_made_up_roofs_the_person_asked_for_are_grounded(self):
@@ -526,7 +568,9 @@ class TestVerdicts:
         "No synthetic data: load the city's green roofs.",
         "Please do not use fake data for the roofs.",
         "Load the sample data I uploaded.",
-    ], ids=["no", "do-not", "uploaded"])
+        "Load the green roofs: not estimated, made-up or synthetic.",
+        "Load the green roofs. Synthetic data is not acceptable.",
+    ], ids=["no", "do-not", "uploaded", "in-a-list", "of-it"])
     def test_made_up_rows_the_user_said_no_to_are_refused(self, said):
         """The gate reads the user's words as ``synthetic_requested`` does, so
         made-up rows for a request the user said no to, or for "sample data"

@@ -177,3 +177,17 @@ describe("a chart's change card says its document was validated against its gram
     expect(screen.getByRole("status")).toHaveTextContent("Round 1 · not executable: no code to run, nothing ran");
   });
 });
+
+it("says of code that reads what only a browser makes why it was not run, never that it has none", () => {
+  const detail = "only a browser makes what it reads, so its code was not run; Run the dataflow to see it";
+  const attempts = [{ round: 1, verdict: "not-executable", kind: "not-executable", detail, code: "return input_0" }];
+  render(
+    <ValidationBlock
+      validation={{ verdict: "not-executable", rounds: 1, evidence: { kind: "not-executable", detail, browserInput: true }, attempts }}
+    />,
+  );
+  const block = screen.getByRole("status");
+  expect(block).toHaveTextContent(detail);
+  expect(block).toHaveTextContent("Round 1 · not run");
+  expect(block).not.toHaveTextContent(/no code to run/);
+});
