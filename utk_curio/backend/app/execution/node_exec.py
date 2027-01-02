@@ -1720,7 +1720,9 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
     dashboard viewer's step answers: what a run's reply holds besides, its
     input as the run reads it, and the Data Catalog install a run that saves
     makes (:func:`_install_output`). It counts no node run and writes no
-    runtime journal entry: the node did not run. None when *run* must run
+    runtime journal entry: the node did not run. A run that sends
+    (:func:`sends_runs`) tells its servers that it points at the runs of that
+    output (``run_servers.point``). None when *run* must run
     all the same: a JavaScript run that saves, whose kept output its run did
     not save (``kept.serves_its_save``). A step of a run on the server answers
     through it too (``runs/service.py``)."""
@@ -1729,6 +1731,10 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
     output = reply.get("output") if isinstance(reply.get("output"), dict) else {}
     if not kept.serves_its_save(output, engine=language, saves=run.save_output_dataset):
         return None
+    if sends_runs(user, run)[0]:
+        run_servers.point(
+            run.code, run.input, run.input_slots, run_servers.asked_by(user, run.dataflow_id, run.node_id),
+        )
     installed, diagnostic = _install_output(user, run, visitor, output, tag=_LABELS[language].lstrip("/"))
     answer = {**reply, "input": parse_input_ref(run.input), "installedDataset": installed,
               "datasetDiagnostic": diagnostic}

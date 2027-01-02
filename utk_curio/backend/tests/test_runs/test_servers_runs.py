@@ -239,6 +239,75 @@ def test_a_changed_setup_leaves_no_run_behind_that_nobody_started(client, people
     assert server.has(DOCUMENT) == {"root": "on hold", "wet": None}
 
 
+#: :data:`DOCUMENT` with a line more.
+WETTER = {**DOCUMENT, "runs": [*DOCUMENT["runs"], {"name": "wet2", "from": "root", "rain": 5}]}
+
+
+@pytest.mark.parametrize("by", ["run-all", "the-nodes-own-button"])
+def test_a_line_taken_out_again_leaves_no_run_behind_where_the_first_result_is_used(
+    client, people, computed, server, by,  # noqa: F811
+):
+    from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import _resave
+
+    alice = people.tokens["alice"]
+    project_id, made = _ran(client, people, _chain())
+    _resave(client, alice, project_id, *_chain(WETTER))
+    assert _run(client, alice, project_id)["status"] == "succeeded"
+    assert server.has(WETTER) == {"root": "on hold", "wet": "on hold", "wet2": "on hold"}
+    _resave(client, alice, project_id, *_chain())
+    before = len(computed())
+
+    if by == "run-all":
+        assert _outputs(_run(client, alice, project_id)) == made
+    else:
+        reply = _plays(client, alice, made["setup"], dataflowId=project_id, reuseKept=True)
+        assert reply["output"]["path"] == made["loads"]
+
+    assert len(computed()) == before, "no stored result was used"
+    assert server.has(WETTER) == {"root": "on hold", "wet": "on hold", "wet2": None}
+    assert _who_sent(server) == ["alice"] * 3
+
+
+def test_the_runs_of_a_copys_result_stay_when_the_original_changes(client, people, computed, server):  # noqa: F811
+    from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import _resave
+
+    alice, bob, drier = people.tokens["alice"], people.tokens["bob"], {"hours": 3, "runs": [{"name": "root", "rain": 9}]}
+    project_id, made = _ran(client, people, _chain())
+    copy_id = _copy(client, people, project_id, "bob")
+    assert _outputs(_run(client, bob, copy_id)) == made
+
+    _resave(client, alice, project_id, *_chain(drier))
+    assert _run(client, alice, project_id)["status"] == "succeeded"
+
+    assert _who_sent(server) == ["alice", "bob", "alice"]
+    assert server.has(DOCUMENT) == {"root": "on hold", "wet": "on hold"} and server.has(drier) == {"root": "on hold"}
+
+
+class _HearsNobodyOut(RunServer):
+    """Ends the connection of who sends, once :attr:`deaf`."""
+
+    deaf = False
+
+    def answer(self, asked):
+        if self.deaf and asked["send"]:
+            self.asked.append(asked)
+            raise ConnectionError
+        return super().answer(asked)
+
+
+def test_a_stored_result_is_used_whatever_the_server_says_to_who_points_at_its_runs(
+    client, people, computed, monkeypatch,  # noqa: F811
+):
+    alice = people.tokens["alice"]
+    with asked_by_this_curio(monkeypatch, _HearsNobodyOut()) as server:
+        project_id, made = _ran(client, people, _chain())
+        server.deaf = True
+
+        assert _outputs(_run(client, alice, project_id)) == made
+
+        assert _who_sent(server) == ["alice"] * 2 and computed() == ["setup", "loads", "count"]
+
+
 # ---------------------------------------------------------------------------
 # What stops the node
 # ---------------------------------------------------------------------------

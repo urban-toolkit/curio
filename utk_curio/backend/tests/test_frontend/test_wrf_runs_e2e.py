@@ -267,11 +267,12 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     assert _senders(told) == [ana]
     _picture(page, "sent", SETTINGS, RUNS, STATE)
 
-    # 2. Once more, and nothing is sent. Only the node that found no hour tries again.
+    # 2. Once more: the server hears that she still asks for these runs, and gets none. Only the node that found no hour
+    # tries again.
     assert _run_all(page, token, project_id) == {OVER_TIME}
     _says(page, RUNS, "Done")
     _prints(page, RUNS, "Reused the result of")
-    assert server()["runs"] == told["runs"] and _senders(server()) == [ana]
+    assert server()["runs"] == told["runs"] and _senders(server()) == [ana] * 2
 
     # 3. Hours later.
     def the_server_goes_on() -> None:
@@ -289,7 +290,7 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     _prints(page, RAIN, RAINED)
     assert_vega_canvas_rendered(page, CHART)
     told = server()
-    assert told["runs"] == AT_THE_SERVER and _senders(told) == [ana] * 2
+    assert told["runs"] == AT_THE_SERVER and _senders(told) == [ana] * 3
     _picture(page, "hours-later", RUNS, STATE, CHART)
 
     # 4. Nothing new.
@@ -315,4 +316,4 @@ def test_runs_go_to_the_server_once_and_their_hours_come_back(app_frontend, curr
     _shows(page, HOURS_LATER)
     _prints(page, RAIN, RAINED)
     told = server()
-    assert told["runs"] == AT_THE_SERVER and _senders(told) == [ana] * 3
+    assert told["runs"] == AT_THE_SERVER and _senders(told) == [ana] * 4

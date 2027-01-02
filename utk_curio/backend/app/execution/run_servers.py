@@ -10,7 +10,9 @@ sandbox. Whoever runs Curio says which servers it may ask
 (``common/run_servers.py``): an address that none of them has is never looked up.
 
 A run that may send (``node_exec.sends_runs``) has the server take the runs it does
-not have. Every other run, and every lookup, only asks what there is.
+not have, and one that answers with a stored result still says which runs it
+points at (:func:`point`). Every other run, and every lookup, only asks what there
+is.
 
 A result made from an answer is kept under what the answer said
 (:func:`stamp`), so a node is out of date once its server has something new
@@ -21,6 +23,7 @@ A result made from an answer is kept under what the answer said
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import http.client
 import json
@@ -246,6 +249,28 @@ def bring(
     except _Stopped:
         return Brought()
     return Brought(handed, stamps)
+
+
+def point(code: str, input_ref, slots, asker: Callable[[int], dict]) -> None:
+    """Tell the servers which runs a node points at that answers with a stored
+    result: ask about each setup noted of its inputs as a run of it would
+    (*asker* as in :func:`bring`). A server keeps the runs that each asker named
+    last, so one that a changed setup brought goes from hold again once its
+    setup is as before. Whatever it answers, or that it does not, changes
+    nothing of the result. This never raises."""
+    try:
+        from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+        ref = parse_input_ref(input_ref)
+        for circle in circles_in(code):
+            asked = server_runs_store.noted(run_tiles.stored_on(circle, ref["path"], ref["dataType"], slots))
+            server = asked and run_servers.typed(asked["server"], config.RUN_SERVERS)
+            if server:
+                with contextlib.suppress(NoAnswer):
+                    ask(server, asked["ensemble"], package=asked["package"], version=asked["version"],
+                        asker=asker(circle), within=ASK_S)
+    except Exception:  # noqa: BLE001 - the result stands
+        log.exception("could not tell the servers of a node which runs it points at")
 
 
 def _note(name: str, asked: dict) -> None:
