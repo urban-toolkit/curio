@@ -32,6 +32,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from itertools import islice
 from pathlib import Path
 
 from utk_curio import shipped
@@ -55,11 +56,9 @@ NOT_USED = "Not used"
 #: At most this many examples per run.
 TOP_K = 2
 #: The block's size bound, in characters, about 3,500 tokens. The block is not
-#: cached, so every opted-in run pays for it; at this size every "Used"
-#: example but the four largest can be shown, usually one large example or two
-#: small ones: 06, 05, 04 and 25 take about 25,000 to 33,000 characters each
-#: alone, and the largest that fits, 10, about 13,900. An example that does not
-#: fit is left out; the next one in rank order may still fit.
+#: cached, so every opted-in run pays for it; at this size it holds one large
+#: example or two small ones, and about a third of the "Used" examples never
+#: (:attr:`Example.fits`): a run is given the closest of the others.
 MAX_BLOCK_CHARS = 14_000
 #: The most characters of an example's line in the list (:func:`listing`). The
 #: list holds every example and has to fit in what a tool may answer
@@ -162,6 +161,11 @@ class Example:
     words: frozenset
     node_types: frozenset
     dataset_ids: frozenset
+
+    @cached_property
+    def fits(self) -> bool:
+        """Whether a run's block can hold it, alone."""
+        return render([self]) is not None
 
     def is_named_by(self, item: object) -> bool:
         """Whether *item* names this example: its key, its file's stem or name, or a path to it."""
@@ -425,7 +429,8 @@ def select(query: str, *, node_type: object = None, dataset_ids=(), exclude=(),
     template type), plus ``TEMPLATE_BONUS`` when it uses *node_type* and
     ``DATASET_BONUS`` when it uses one of *dataset_ids*. The bonuses rank the
     examples that share a word; alone they choose nothing. Ties keep index
-    order. *exclude* names examples to leave out (``Example.is_named_by``).
+    order. *exclude* names examples to leave out (``Example.is_named_by``),
+    and one no block can hold (``Example.fits``) takes no other's place.
     """
     wanted = words(query) | words(node_type)
     if not wanted:
@@ -447,7 +452,7 @@ def select(query: str, *, node_type: object = None, dataset_ids=(), exclude=(),
         )
         ranked.append((-score, position, example))
     ranked.sort(key=lambda row: row[:2])
-    return [example for _score, _position, example in ranked[:TOP_K]]
+    return list(islice((example for _score, _position, example in ranked if example.fits), TOP_K))
 
 
 def heading() -> str:
