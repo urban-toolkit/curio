@@ -44,6 +44,8 @@ MOST_SAID = 2000
 #: The states of a job that has not ended, in Slurm's words.
 LIVE = ("PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED")
 STAMP = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\dZ ", re.M)
+#: How a log tells that the kernel ended a program, which it does when the model's container has no memory left.
+KILLED = re.compile(r"failed with code (?:137|-9)\b|on signal 9 \(Killed\)")
 ID = re.compile(r"[0-9a-f]{16}")
 
 
@@ -283,8 +285,15 @@ class Work:
         elif state == "TIMEOUT":
             news = {**ended, "state": FAILED, "says": "It took longer than the two days that a run may take."}
         else:
-            news = {**ended, "state": FAILED, "says": last_words(log) or f"Its job ended with {one_line(state, 40)}, and says nothing."}
+            news = {**ended, "state": FAILED, "says": self._why_failed(log, state)}
         self.store.update(run, **news)
+
+    def _why_failed(self, log, state):
+        """Why a run failed, for people: what its script said last, after the words for a run that was too large."""
+        said = last_words(log)
+        if state == "OUT_OF_MEMORY" or KILLED.search(said):
+            return lines_of(f"It ran out of memory on {self.store.address}. Smaller boxes, larger cells or fewer levels take less.\n{said}")
+        return said or f"Its job ended with {one_line(state, 40)}, and says nothing."
 
     def _seconds_left(self, run, now):
         """About how long the model still takes, by the pace of its files of the first domain. None before the second."""

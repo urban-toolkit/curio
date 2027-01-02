@@ -311,6 +311,22 @@ def stopped_and_lost(curio):
     until("and it gets to its end", 180, lambda: curio.ask(ensemble)["slow"]["state"] == "done")
 
 
+def out_of_memory(curio):
+    say("A run that asks for more memory than the model's container has")
+    ensemble = document(line("greedy", 4))
+    greedy = curio.ask(ensemble, send=True, node="e" * 16)["greedy"]["id"]
+    until("the queue holds its job", 40, lambda: any(job["run"] == greedy for job in door("states")["jobs"]))
+    number = re.search(r"(\d+)\s+greedy", wrf().stdout)[1]
+    (MADE / "made/hungry").touch()
+    check("it starts", wrf("start", number).returncode == 0)
+    ended = until("it fails", 120, lambda: (now := curio.ask(ensemble)["greedy"])["state"] == "failed" and now)
+    check("and says that it ran out of memory on the server", ended and ended["says"].startswith("It ran out of memory on localhost."), ended)
+    print("     |", (ended or {"says": ""})["says"].replace("\n", "\n     | "))
+    (MADE / "made/hungry").unlink()
+    check("with less to ask for, it starts again", wrf("start", number).returncode == 0)
+    until("and the queue, which outlived it, brings it to its end", 120, lambda: curio.ask(ensemble)["greedy"]["state"] == "done")
+
+
 def a_new_queue(curio):
     say("A queue that forgot its jobs")
     ensemble = document(line("waits", 3))
@@ -397,6 +413,7 @@ def main(what):
         a_run(curio)
         a_link_in_the_folders_place(curio)
         stopped_and_lost(curio)
+        out_of_memory(curio)
         a_new_queue(curio)
         check("what was in the folder before is as it was", all((PLACE / path).read_text() == text for path, text in theirs.items()))
     if wrong:

@@ -251,6 +251,11 @@ def test_a_run_that_was_not_released_is_on_hold_again_after_a_minute(place):
 @pytest.mark.parametrize("state, log, words", [
     ("FAILED", "wrf: failed with code 139. Its last lines:\n \x1b[31mSIGSEGV\x1b[0m: <b>Segmentation fault</b>\n\n",
      "wrf: failed with code 139. Its last lines:\n[31mSIGSEGV [0m: <b>Segmentation fault</b>"),
+    ("FAILED", "wrf: failed with code 137. The last lines of wrf.out:\nmpirun noticed that process rank 3 with PID 0 on node queue exited on signal 9 (Killed).",
+     f"It ran out of memory on {NAME}. Smaller boxes, larger cells or fewer levels take less.\n"
+     "wrf: failed with code 137. The last lines of wrf.out:\nmpirun noticed that process rank 3 with PID 0 on node queue exited on signal 9 (Killed)."),
+    ("FAILED", "ungrib: failed with code -9. The last lines of ungrib.out:\nnothing",
+     f"It ran out of memory on {NAME}. Smaller boxes, larger cells or fewer levels take less.\nungrib: failed with code -9. The last lines of ungrib.out:\nnothing"),
     ("TIMEOUT", "", "It took longer than the two days that a run may take."),
     ("NODE_FAIL", "", f"{NAME} lost this run as its queue was started anew. Its owner can start it again."),
 ])

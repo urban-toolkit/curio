@@ -136,7 +136,7 @@ rm -rf ~/wrf
 ## What it takes, and what it refuses
 
 - In one document 40 runs, and 2 GB of small files. Of one person 20 runs on hold, and 200 of all.
-- 3 million points times levels over the domains of a run, which is what 9 GB of memory hold.
+- 2.3 million points times levels over the domains of a run, which is what 9 GB of memory hold with any of the schemes.
 - GFS as boundary data, for runs that begin from 2021-01-01 on. The newest forecast is there 8 hours after it begins.
 - No setting of WRF's section `time_control`, and no setting whose value is a text. Those name files.
 - No new run while less than 80 GB of the disk are free, and no start that would leave less than 30 GB.
@@ -163,7 +163,7 @@ server touches nothing else that is in the folder. When less than 30 GB are free
 |---|---|
 | In Curio the server does not answer, and `wrf` lists an address that was turned away | Curio comes from that address: give it to `up.sh --allow` |
 | A run is `failed`, and says that the server lost it | The machine or the queue was started anew in the middle of it. `wrf start` starts it again |
-| A run is `failed`, `with code 137` | The model asked for more than 9 GB of memory |
+| A run is `failed`, and says that it ran out of memory | The model asked for more than 9 GB. Nothing is wrong with its settings but their size |
 | A run is `failed`, and its log speaks of `cfl` | The model became unstable. A shorter `time_step` in the run's settings helps |
 | `wrf` says that the queue does not answer | `docker logs wrf-queue` has the reason, and `up.sh` starts it again |
 

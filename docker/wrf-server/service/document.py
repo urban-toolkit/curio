@@ -25,8 +25,9 @@ MODEL = "4.8.1-1"
 #: The most of one document: its runs, the settings of WRF that it changes, the values of these, each this long at most, and
 #: all the values that it holds anywhere.
 MOST_RUNS, MOST_SETTINGS, MOST_VALUES, LONGEST_VALUE, MOST_PARTS = 40, 200, 2000, 32, 10_000
-#: The most points times levels over the domains of a run, which keeps the model within the memory of its container.
-MOST_CELLS = 3_000_000
+#: The most points times levels over the domains of a run. With the microphysics that takes the most memory, Thompson, they come
+#: to about 8.3 GB, and the model's container has 9.
+MOST_CELLS = 2_300_000
 #: The most that the small files of a document come to, before they are compressed: how many, and how many bytes.
 MOST_FILES, MOST_BYTES = 20_000, 2 * 2 ** 30
 #: What a cell of a small file weighs, 12 bands of 4 bytes, and what the file says beside its cells.
@@ -258,7 +259,7 @@ def _refuse_large(lines, runs):
             raise Refused(f"{names[run]}: this server has boundary data of GFS alone.")
         cells = sum(points_of(one["about"])) * one["about"]["levels"]
         if cells > MOST_CELLS:
-            raise Refused(f"{names[run]}: its domains have {cells / 1e6:.1f} million cells, and this server takes {MOST_CELLS // 10 ** 6} million. "
+            raise Refused(f"{names[run]}: its domains have {cells / 1e6:.1f} million cells, and this server takes {MOST_CELLS / 1e6:.1f} million. "
                           "Make the boxes smaller or the cells larger.")
     each = [(outputs_of(about) * len(about["domains"]), outputs_of(about) * sum(CELL_BYTES * points + FILE_BYTES for points in points_of(about)))
             for about in (runs[line["id"]]["about"] for line in lines)]
