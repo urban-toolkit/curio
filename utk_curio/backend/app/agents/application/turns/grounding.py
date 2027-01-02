@@ -13,6 +13,7 @@ import functools
 import logging
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 from typing import Callable
 
@@ -2015,6 +2016,7 @@ def _proposed_document(user_key, project_id, node_type, code, node_id, widgets, 
     node = next((n for n in spec.nodes if n.id == node_id), None)
     if node is None:
         return code
+    node = replace(node, may_stay_empty=workflow_spec.may_stay_empty(node.raw_type, templates))
     resolved, _unresolved_yet = spec.node_code_and_problems(node, "json", code, grammar)
     return resolved
 

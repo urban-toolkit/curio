@@ -1,7 +1,9 @@
 """Turning a node's references into code (#662): ``[!! season !!]`` names a
 widget, ``[!! input_1 !!]`` an input (by circle, counted from 0),
 ``[!! input_1.height !!]`` a column of that input, ``[!! input_1:roads !!]``
-(or ``[!! input_1:roads.height !!]``) a layer an input carries, and
+(or ``[!! input_1:roads.height !!]``) a layer an input carries,
+``[!! input_1:*roads !!]`` a layer by its kind, in an Autark document (the one
+named ``roads``, or whose name ends in ``_roads``), and
 ``[!! selection picked !!]`` one of the node's selection tags: the ids of the
 rows a view's selection picks, which the node holds at
 ``metadata.selections``.
@@ -49,7 +51,9 @@ an input reference is the name the input is read by, ``input_<i>``, and a layer
 reference the layer's name, written like a text value. An input of one frame
 with no layer name is that layer, whatever the reference names, in a spec as in
 code: there its layer reference is ``input_<i>`` too. One frame whose value
-names its layer is found by that name.
+names its layer is found by that name. An Autark document asks for a layer by
+its kind, or any layer of an input whose circle may stay empty, in a text that
+the run finds the layer by (:func:`asked_text`).
 Numbers are written the way JavaScript's ``String()`` writes them, so a value
 prints the same in both.
 
@@ -1022,6 +1026,47 @@ def _field_value(value, place: dict):
     return value
 
 
+#: What stands before the kind of a layer a chip asks for, ``[!! input_1:*roads !!]``,
+#: in place of its name.
+ANY_LAYER = "*"
+
+
+def asks_by_kind(layer: str | None) -> bool:
+    """Whether a chip asks for *layer* by its kind, ``*roads``. ``asksByKind``
+    in ``contracts/autkGrammar.ts`` is its twin."""
+    return bool(layer) and layer.startswith(ANY_LAYER)
+
+
+def layer_asked_for(layer: str, names: Iterable) -> str | None:
+    """The one of *names* that *layer* asks for: the one of that name, or, for
+    a kind such as ``*roads``, one named ``roads`` or that ends in ``_roads``;
+    of several, the shortest, and the first of those. ``layerAskedFor`` in
+    ``contracts/autkGrammar.ts`` is its twin."""
+    if not asks_by_kind(layer):
+        return layer if layer in names else None
+    kind = layer.removeprefix(ANY_LAYER)
+    return min((name for name in names if name == kind or name.endswith(f"_{kind}")), key=len, default=None)
+
+
+def asked_text(position: int | None, may_stay_empty: bool, layer: str | None = None) -> str:
+    """What a chip writes in an Autark document for a layer that only the run
+    can find, and that no table is called: ``input_1:*roads``, the roads of the
+    input at *position*; ``input_1?:*roads``, of one whose circle may stay
+    empty, which can lack them; and ``input_?:*roads`` where nothing is
+    connected to it, whose *position* is None.
+    ``contracts.with_layers_found`` reads them. ``askedText`` in
+    ``contracts/autkGrammar.ts`` is its twin."""
+    found = "?" if position is None else f"{position}{'?' if may_stay_empty else ''}"
+    return f"{INPUT_TABLE_PREFIX}{found}" + (f":{layer}" if layer is not None else "")
+
+
+def kind_elsewhere_message(reference: str) -> str:
+    """Why *reference*, which asks for a layer by its kind, is refused
+    anywhere but in an Autark document. ``kindElsewhereMessage`` in
+    ``codeReferences.ts`` is its twin."""
+    return f"{reference}: only an Autark document can ask for a layer by its kind. Name the layer."
+
+
 def _is_one_frame_input(found: dict) -> bool:
     """Whether the input *found* is one frame that lists no layers, which a
     layer reference reads whatever it names (#761). In code ``curio_layer``
@@ -1223,11 +1268,14 @@ def reference_problem(
     language: str,
     selections: list = (),
     widgets_tab: bool = True,
+    may_stay_empty: Iterable = (),
 ) -> str | None:
     """Why *reference* cannot be resolved against *widgets*, *inputs* and the
     node's *selections*, standing in *context*, or None. A node with no
     Widgets tab (*widgets_tab* false) is told so of a widget or a selection
-    tag it lacks, rather than to add one there."""
+    tag it lacks, rather than to add one there. What an Autark document asks
+    of a circle that may stay empty (*may_stay_empty*) is no mistake when
+    nothing is there."""
     legacy = legacy_reference_message(reference, inner)
     if legacy:
         return legacy
@@ -1262,20 +1310,27 @@ def reference_problem(
             return f"{reference}: the dataset inputs has no field {parsed['column']}."
         return None
     if parsed["kind"] == "input":
+        if language != "json" and asks_by_kind(parsed.get("layer")):
+            return kind_elsewhere_message(reference)
         slot = parsed["slot"]
         if slot is None:
             return f"{reference}: the edge for this input was deleted. Drag one of this node's input chips here."
+        may_lack = language == "json" and slot in may_stay_empty
         found = next((i for i in inputs if i.get("slot") == slot), None)
         if found is None:
+            if may_lack:
+                return None
             return (
                 f"{reference}: input_{slot} has no edge. Connect one to that circle, "
                 "or drag one of this node's input chips here."
             )
         if "layer" in parsed:
             layers = _known_layers(found)
-            layer = next((l for l in layers or [] if l.get("name") == parsed["layer"]), None)
+            names = [str(l.get("name")) for l in layers or []]
+            name = layer_asked_for(parsed["layer"], names)
+            layer = layers[names.index(name)] if layers and name is not None else None
             if layers is not None and layer is None:
-                return missing_layer_message(reference, slot, parsed["layer"], (str(l.get("name")) for l in layers))
+                return None if may_lack else missing_layer_message(reference, slot, parsed["layer"], names)
             # An input of one frame (no list of layers) is that layer: its
             # columns are the frame's.
             columns = layer.get("columns") if layer else found.get("columns") if layers is None else None
@@ -1660,6 +1715,7 @@ def _resolved_text(
     language: str,
     selections_by_name: dict,
     place: dict | None = None,
+    may_stay_empty: Iterable = (),
 ) -> str:
     def named(name: str) -> str:
         return vega_field_name(name) if place and place["text"] else name
@@ -1682,11 +1738,17 @@ def _resolved_text(
     if parsed["kind"] == "input":
         if "column" in parsed:
             return _write_text(named(parsed["column"]), context, language)
-        index = next(i for i, entry in enumerate(inputs) if entry.get("slot") == parsed["slot"])
+        index = next((i for i, entry in enumerate(inputs) if entry.get("slot") == parsed["slot"]), None)
         if language == "json":
             # A spec reads a layer by its name, and an input, or the one frame
-            # it carries, by the name the input is read by.
-            layer = None if _is_one_frame_input(inputs[index]) else parsed.get("layer")
+            # it carries, by the name the input is read by. An Autark document
+            # asks for what only its run finds.
+            may_lack, layer = parsed["slot"] in may_stay_empty, parsed.get("layer")
+            one_frame = index is not None and _is_one_frame_input(inputs[index])
+            if index is None or (layer is not None and (
+                    asks_by_kind(layer) or (may_lack and (not one_frame or inputs[index].get("layerName"))))):
+                return _write_text(asked_text(index, may_lack, layer), context, language)
+            layer = None if one_frame else layer
             return _write_text(
                 named(layer if layer is not None else f"{INPUT_TABLE_PREFIX}{index}"), context, language
             )
@@ -1782,6 +1844,7 @@ def resolve_references(
     selections: Iterable = (),
     grammar: str | None = None,
     widgets_tab: bool = True,
+    may_stay_empty: Iterable = (),
 ) -> tuple[str, list]:
     """*code* with every reference replaced, and the problems found.
 
@@ -1798,6 +1861,8 @@ def resolve_references(
     ``{"reference": <as written>, "message": <why>}``. A node with no Widgets
     tab (*widgets_tab* false, ``widgetsTab`` in ``codeReferences.ts``) is told
     so of a widget or a selection tag it lacks (:func:`reference_problem`).
+    *may_stay_empty* are the circles of an Autark node that may stay empty
+    (``mayStayEmpty`` there).
     """
     if language not in LANGUAGES:
         raise ValueError(f"unknown code language {language!r}")
@@ -1817,9 +1882,11 @@ def resolve_references(
     for index, (ref, context) in enumerate(zip(refs, contexts)):
         out.append(code[last:ref.start()])
         written = ref.group(0)
-        problem = reference_problem(
+        problem = kind_elsewhere_message(written) if (
+            places is not None and asks_by_kind(parse_reference(ref.group(1)).get("layer"))
+        ) else reference_problem(
             written, ref.group(1), widgets, inputs, context, language, selections=selections,
-            widgets_tab=widgets_tab,
+            widgets_tab=widgets_tab, may_stay_empty=may_stay_empty,
         )
         if problem is not None:
             # A menu's words name no reference, so code that reads it twice says them once.
@@ -1829,7 +1896,7 @@ def resolve_references(
         else:
             out.append(_resolved_text(
                 ref.group(1), by_name, inputs, context, language, selections_by_name,
-                places[index] if places is not None else None,
+                places[index] if places is not None else None, may_stay_empty,
             ))
         last = ref.end()
     out.append(code[last:])

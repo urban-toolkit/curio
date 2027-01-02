@@ -1,5 +1,5 @@
 {
-  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, which draw an input as map tiles, and on which of their maps people select tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled, or its tilesOnTerrain), or null for a document that writes no such key and selects no tiles on a map with terrain. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. tilePicks: a document, and the maps of it whose tiles people select, each by its place among the maps (index) with the zoom of the tiles a selection holds, null when the document writes no whole number as the basemap's pickZoom. emptyIds: a document with a column of ids left empty; runs, the document a node runs of it; and the sentence autk-grammar refuses that one with, or null. shadePasses: a document of one shade pass whose keys do not go together, and the sentence autk-grammar's run refuses it with, one of autkGrammar.json's grammarRefuses, filled. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem), src/tests/contracts/autkGrammarTilePicks.test.ts (autkTilePicks), src/tests/contracts/autkGrammarEmptyIds.test.ts (withoutEmptyIds) and src/tests/adapters/node/autkShade.test.tsx (the grammar's own build, through applyComputeBlocks), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too), test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem), test_autk_grammar_tile_picks.py (autk_tile_picks) and test_autk_shade_keys.py (autk_grammar_refusal and without_empty_ids).",
+  "description": "What a grammar node calls its inputs, which Autark documents' views autk-grammar refuses, which write a key a node does not run, which draw an input as map tiles, and on which of their maps people select tiles, as the node and the backend decide it. inputTableNames: the name a node's input on each circle is read by. views: a document, and the sentence it is told (one of autkGrammar.json's viewRules, filled), or null for a document whose views the grammar draws. keys: a document, and the sentence it is told (autkGrammar.json's renamedKey or notRunYetKey, filled, or its tilesOnTerrain), or null for a document that writes no such key and selects no tiles on a map with terrain. mapTiles: a document; draws, each map of it that draws an input as map tiles, where the map is written and that input; only, the inputs it draws so and names nowhere else; and the sentence it is told on a node with the inputs named in inputs, null for inputs that are not known (autkGrammar.json's mapTilesInputMissing, filled), or null for a document whose map tiles are all inputs of its node. tilePicks: a document, and the maps of it whose tiles people select, each by its place among the maps (index) with the zoom of the tiles a selection holds, null when the document writes no whole number as the basemap's pickZoom. asked: a document whose maps ask an input for its layers; layers, those each input carries, by its position, each with whether it has a row and the workspace it is in, or null where they are not known; runs, the document a node runs of it; missing, the first layer that is not there of an input that may not lack one; and unread, each input that is there and that no map found a layer of. emptyIds: a document with a column of ids left empty; runs, the document a node runs of it; and the sentence autk-grammar refuses that one with, or null. shadePasses: a document of one shade pass whose keys do not go together, and the sentence autk-grammar's run refuses it with, one of autkGrammar.json's grammarRefuses, filled. Read by src/tests/contracts/autkGrammarCases.test.ts (inputTableName and autkViewProblem in contracts/autkGrammar.ts), src/tests/contracts/autkGrammarKeys.test.ts (autkKeyProblem), src/tests/contracts/autkGrammarMapTiles.test.ts (autkMapTiles, autkMapTilesOnly and autkMapTilesProblem), src/tests/contracts/autkGrammarTilePicks.test.ts (autkTilePicks), src/tests/contracts/autkGrammarEmptyIds.test.ts (withoutEmptyIds) and src/tests/adapters/node/autkShade.test.tsx (the grammar's own build, through applyComputeBlocks), and by backend/tests/test_agents/test_autk_grammar_cases.py (contracts.input_table_name and autk_view_problem, which the agents' document check uses), test_autk_grammar_keys.py (autk_key_problem, which it uses too), test_autk_grammar_map_tiles.py (autk_map_tiles, autk_map_tiles_only and autk_map_tiles_problem), test_autk_grammar_tile_picks.py (autk_tile_picks) and test_autk_shade_keys.py (autk_grammar_refusal and without_empty_ids).",
   "inputTableNames": [
     { "position": 0, "name": "input_0" },
     { "position": 1, "name": "input_1" },
@@ -606,6 +606,31 @@
       "name": "terrain on a map nobody selects tiles on is run, beside a flat map with tiles to select",
       "spec": { "map": [{ "basemap": { "source": "osmLight" }, "terrain": { "dataRef": "elevation" }, "layerRefs": [{ "dataRef": "input_1", "isPick": true }] }, { "basemap": { "source": "osmLight", "isPick": false }, "terrain": { "dataRef": "elevation" } }, { "basemap": { "source": "osmLight", "isPick": 1 }, "terrain": { "dataRef": "elevation" } }, { "terrain": { "dataRef": "elevation" } }, { "basemap": { "source": "osmLight", "isPick": true }, "layerRefs": [{ "dataRef": "input_1" }] }] },
       "says": null
+    },
+    {
+      "name": "a layer asked of an input by a map",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_?" }, { "dataRef": "input_1:*parks" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "says": null
+    },
+    {
+      "name": "a layer asked of an input by a plot",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }, "plot": { "dataRef": "input_1:*roads", "mark": "bar", "axis": ["x"] } },
+      "says": "plot.dataRef asks an input for *roads. Only a layer of a map can: name the table there."
+    },
+    {
+      "name": "a layer asked of an input by a map's lens",
+      "spec": { "map": [{ "layerRefs": [] }, { "lens": { "dataRef": "input_1?:*surface" }, "layerRefs": [{ "dataRef": "input_1?:*surface", "isLens": true }] }] },
+      "says": "map[1].lens.dataRef asks an input for *surface. Only a layer of a map can: name the table there."
+    },
+    {
+      "name": "a layer asked of an input by a source of the data, after rows written inline",
+      "spec": { "data": [{ "type": "json", "outputTableName": "rows", "jsonObject": [{ "dataRef": "input_1:*roads" }] }, { "type": "streets", "dataRef": "input_1:*roads", "outputTableName": "pieces" }] },
+      "says": "data[1].dataRef asks an input for *roads. Only a layer of a map can: name the table there."
+    },
+    {
+      "name": "an input that nothing is connected to, read by a pass",
+      "spec": { "compute": [{ "dataRef": "input_?", "attributes": { "x": "x" }, "wgslFunction": "return x;", "outputColumnName": "y" }] },
+      "says": "compute[0].dataRef reads an input that nothing is connected to. Only a layer of a map is left out then: connect the input, or take compute[0].dataRef out."
     }
   ],
   "mapTiles": [
@@ -911,6 +936,120 @@
       "name": "what is no document has no map",
       "spec": [{ "map": { "basemap": { "source": { "urlTemplate": "input_0", "attribution": "" }, "isPick": true }, "layerRefs": [] } }],
       "picks": []
+    }
+  ],
+  "asked": [
+    {
+      "name": "a city whose layers start with its name, and that has no water: each kind is the layer that ends in it, and the water is left out",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*surface" }, { "dataRef": "input_1?:*parks" }, { "dataRef": "input_1?:*water" }, { "dataRef": "input_1?:*roads" }, { "dataRef": "input_1?:*buildings" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "town_surface", "rows": true }, { "name": "town_parks", "rows": true }, { "name": "town_roads", "rows": true }, { "name": "town_buildings", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "town_surface" }, { "dataRef": "town_parks" }, { "dataRef": "town_roads" }, { "dataRef": "town_buildings" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "a city called table_osm, as an OpenStreetMap load is called when nobody names it",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*surface" }, { "dataRef": "input_1?:*parks" }, { "dataRef": "input_1?:*water" }, { "dataRef": "input_1?:*roads" }, { "dataRef": "input_1?:*buildings" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "table_osm_surface", "rows": true }, { "name": "table_osm_parks", "rows": true }, { "name": "table_osm_water", "rows": true }, { "name": "table_osm_roads", "rows": true }, { "name": "table_osm_buildings", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "table_osm_surface" }, { "dataRef": "table_osm_parks" }, { "dataRef": "table_osm_water" }, { "dataRef": "table_osm_roads" }, { "dataRef": "table_osm_buildings" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "the plain names of a download of layers",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*surface" }, { "dataRef": "input_1?:*parks" }, { "dataRef": "input_1?:*water" }, { "dataRef": "input_1?:*roads" }, { "dataRef": "input_1?:*buildings" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "surface", "rows": true }, { "name": "roads", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "surface" }, { "dataRef": "roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "no city: every layer asked of it is left out, by its kind and by its name, and the input itself",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_?:*surface" }, { "dataRef": "input_?:*roads" }, { "dataRef": "input_?:town_parks" }, { "dataRef": "input_?" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "0": [{ "name": "streets", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "a layer with no row is one the city lacks, and another of its kind is not taken for it",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*water" }, { "dataRef": "input_1?:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "town_water", "rows": false }, { "name": "town_roads", "rows": true }, { "name": "old_town_water", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "town_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "of several layers of one kind the one with the shortest name is taken, and the first of those, and no name that only holds the word",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_1:*parks" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "railroads", "rows": true }, { "name": "roads_2020", "rows": true }, { "name": "old_town_roads", "rows": true }, { "name": "town_roads", "rows": true }, { "name": "east_roads", "rows": true }, { "name": "big_town_parks", "rows": true }, { "name": "parks", "rows": true }, { "name": "town_parks", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "town_roads" }, { "dataRef": "parks" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "a layer asked for by its name is that one, and is left out where an input may lack it",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:town_roads" }, { "dataRef": "input_1?:roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "town_roads", "rows": true }, { "name": "town_parks", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "town_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "an input with none of the layers its map asks for, which the node then names",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_1?:*parks" }, { "dataRef": "input_1?:*roads" }, { "dataRef": "input_1?:town_surface" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "lots", "rows": true }, { "name": "trees", "rows": true }, { "name": "town_roads", "rows": false }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": [{ "input": 1, "asked": ["roads", "parks", "town_surface"], "layers": ["lots", "trees"] }]
+    },
+    {
+      "name": "an input with no named layer",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": [{ "input": 1, "asked": ["roads"], "layers": [] }]
+    },
+    {
+      "name": "an input whose layer one of two maps finds is read, though the other finds none",
+      "spec": { "map": [{ "layerRefs": [{ "dataRef": "input_1?:*water" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }, { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }] },
+      "layers": { "1": [{ "name": "town_roads", "rows": true }] },
+      "runs": { "map": [{ "layerRefs": [{ "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }, { "layerRefs": [{ "dataRef": "town_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }] },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "an input that may not lack a layer: the first it does not have is said, and one with no row is there",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1:*parks" }, { "dataRef": "input_1:*water" }, { "dataRef": "input_1:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "town_surface", "rows": true }, { "name": "town_parks", "rows": false }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "town_parks" }, { "dataRef": "input_1:*water" }, { "dataRef": "input_1:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": { "input": 1, "layer": "*water", "layers": ["town_surface", "town_parks"] },
+      "unread": []
+    },
+    {
+      "name": "a map draws the layers of its own workspace",
+      "spec": { "map": { "workspace": "east", "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": { "1": [{ "name": "town_roads", "rows": true }, { "name": "the_eastern_roads", "rows": true, "workspace": "east" }] },
+      "runs": { "map": { "workspace": "east", "layerRefs": [{ "dataRef": "the_eastern_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "an input whose layers are not known leaves what is asked of it, and one that is not there is left out",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_?:*parks" }, { "dataRef": "input_2:*water" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "layers": null,
+      "runs": { "map": { "layerRefs": [{ "dataRef": "input_1?:*roads" }, { "dataRef": "input_2:*water" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] } },
+      "missing": null,
+      "unread": []
+    },
+    {
+      "name": "a document that asks for no layer, an input by its name among them",
+      "spec": { "map": { "layerRefs": [{ "dataRef": "input_1" }, { "dataRef": "town_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }, "plot": { "dataRef": "input_1", "mark": "bar", "axis": ["x"] } },
+      "layers": { "1": [{ "name": "town_roads", "rows": true }] },
+      "runs": { "map": { "layerRefs": [{ "dataRef": "input_1" }, { "dataRef": "town_roads" }, { "dataRef": "input_0", "title": "Bars", "mark": { "width": "calls" } }] }, "plot": { "dataRef": "input_1", "mark": "bar", "axis": ["x"] } },
+      "missing": null,
+      "unread": []
     }
   ],
   "emptyIds": [

@@ -788,3 +788,23 @@ class TestDev119ExecutableFlag:
         snap = packages_services.roster_templates(key, alice_project)
         assert snap["ai.test.tabs/tabbed"]["hasWidgets"] is True
         assert set(snap["ai.test.tabs/bare"]) == {"executable", "engine", "contentKind"}
+
+    def test_roster_templates_names_the_circles_of_a_map_that_may_stay_empty(self, client, user_and_token, alice_project):
+        """A port of an Autark document that takes one edge or none
+        (``"[0,1]"``) is a circle that may stay empty, by its place. The code
+        of another node reads each input it names, and a port that grows a
+        circle per edge has none without one."""
+        user, _ = user_and_token
+        key = projects_services._user_dir_key(user)
+        ports = [{"types": ["GEODATAFRAME"], "cardinality": one} for one in ("1", "[0,1]", "[1,1]", "[ 0, 1 ]")]
+        map_of = {"editor": "grammar", "has_grammar": True}
+        _write_package(key, "ai.test.maps", 1, [
+            {**_template("marks", "Marks", input_ports=ports, **map_of), "behavior": "autk-grammar", "grammarId": "autk-grammar"},
+            {**_template("grows", "Grows", input_ports=[{"types": ["LIST"], "cardinality": "[0,n]"}], **map_of),
+             "behavior": "autk-grammar", "grammarId": "autk-grammar"},
+            _template("code", "Code", input_ports=ports),
+        ])
+        _lockfile_add(key, alice_project, "ai.test.maps@1")
+        snap = packages_services.roster_templates(key, alice_project)
+        assert {name: row.get("mayStayEmpty") for name, row in snap.items() if name.startswith("ai.test.maps/")} == {
+            "ai.test.maps/marks": [1, 3], "ai.test.maps/grows": None, "ai.test.maps/code": None}

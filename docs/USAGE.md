@@ -1280,7 +1280,9 @@ When the node runs:
   with no layer name, such as a GeoDataFrame a Python node returns, it is that
   frame, as in code: `"dataRef": [!! input_0:roads !!]` becomes
   `"dataRef": "input_0"`. A GeoDataFrame that names its layer only in
-  `gdf.metadata` is that frame too, whatever the chip names.
+  `gdf.metadata` is that frame too, whatever the chip names. In an Autark
+  document, `[!! input_1:*roads !!]` asks for a layer by its kind (see
+  [Layers by their kind](#layers-by-their-kind)).
 - A column chip becomes the column's name: `df[[!! input_0.population !!]]` runs
   as `df["population"]`, `"field": [!! input_0.population !!]` as
   `"field": "population"`, and inside a quoted text it is the plain name. In a
@@ -2099,19 +2101,42 @@ interaction dot of its own, which links that view alone (see
   the same grid: its bands, origin, cell size and CRS. It keeps its table's
   name in its `metadata`, as a table does, so a layer chip names it, as in
   `[!! input_0:park_access !!]`.
-- A `heatmap`, a `join`, an `update` or a `drop` of the document's `data`
-  reads the input's tables too, named as a map names them: a table no source
-  of the `data` loads is one of the input's. The node loads it into that
-  entry's workspace just before the first entry that reads it, so the
-  `data`'s own sources keep their order, and a heatmap that comes first in the
-  `data` covers the input table's area. A table neither the `data` loads nor
-  the input carries fails the node, and the error names it. The node hands on
-  what its `data` loads and makes, and an input table only when a `join` wrote
-  its columns onto it or an `update` changed it.
+- A `heatmap`, a `join`, a `nearby`, a `streets`, a `corners`, an `update` or a
+  `drop` of the document's `data` reads the input's tables too, named as a map
+  names them: a table no source of the `data` loads is one of the input's. The
+  node loads it into that entry's workspace just before the first entry that
+  reads it, so the `data`'s own sources keep their order, and a heatmap that
+  comes first in the `data` covers the input table's area. A table neither the
+  `data` loads nor the input carries fails the node, and the error names it. The
+  node hands on what its `data` loads and makes, and an input table only when a
+  `join` or a `nearby` wrote its columns onto it or an `update` changed it.
 - A `csv` or `json` source loaded without `geometryColumns`, and a `sql`
   source without `layerType`, make a table with no geometry. The node hands it
   on as its rows, each with no geometry: a Python node reads them as a table, a
   plot keeps them, and a map draws nothing for them.
+
+### Layers by their kind
+
+A map can ask an input for a layer by its kind, whatever the city is called:
+`[!! input_1:*roads !!]` is the layer of input_1 named `roads`, or whose name
+ends in `_roads`, such as `table_osm_roads`. Of several, it is the one with the
+shortest name, and the first of those.
+
+```json
+{"map": {"layerRefs": [
+  {"dataRef": "[!! input_1:*surface !!]"}, {"dataRef": "[!! input_1:*roads !!]"}, {"dataRef": "[!! input_0 !!]"}
+]}}
+```
+
+Only the layers of a map ask so. Code, a plot, a pass and a source name their
+layer. An input with no layer of that kind fails the node, and the error names
+the layers it has.
+
+A package's node can have a circle that may stay empty. Its map leaves out each
+layer it asks of that input and does not find, or finds with no row, and draws
+the others. With nothing connected it draws without them. When something is
+connected and the map draws nothing of it, the node says so, with the layers
+that are there.
 
 ### Workspaces
 
@@ -3313,6 +3338,40 @@ shape in them, gives the map no lens, which the node says.
 
 [Example 49](examples/49-x-weather-heavy-rain.md) has one lens on three maps.
 
+### Marks along streets
+
+A map layer with a `mark` draws marks in place of its table's rows: bars,
+bristles, dashes, waves, grids and small charts along pieces of street, and
+circles and rings at their corners (see [Street tables](#street-tables)).
+
+```json
+{"map": {"basemap": {"source": "osmLight"}, "layerRefs": [
+  {"dataRef": "input_0", "title": "Labels", "color": "#54278f", "isPick": true,
+   "mark": {"orientation": "perpendicular", "alignment": "left", "height": "labels"}},
+  {"dataRef": "input_0", "title": "Calls", "color": "#e6550d", "isPick": true, "selectFields": ["piece_id"],
+   "mark": {"method": "rect", "orientation": "perpendicular", "alignment": "right",
+            "height": {"column": "calls", "range": [0, 22]}}}
+]}}
+```
+
+- **Sizes** are in meters on the ground: a number, a column, or a column with a
+  `domain` and the `range` its values become. A row with no value, or with 0,
+  has no mark.
+- **Colors** are those of any layer. `color` can also name a column.
+- **Other layers.** Marks lie above them. A map that draws marks clips none of
+  its tables, so the streets stay whole beside a city that is smaller.
+- **Selections.** One layer takes the clicks: the last with `"isPick": true`
+  that draws a mark. A click on a mark selects its row, and the `selectFields`
+  of its layer name the row to the linked views. A row selected in another view
+  lights its marks in every layer.
+- **Nothing to draw.** A layer whose mark names no column, as a widget left
+  empty writes it, is left out. When a map draws no mark at all, the node says
+  so.
+
+Two layers of one table need a `title` each. The
+[grammar's guide](https://autarkjs.org/grammar/) lists every kind of mark and
+its keys.
+
 ### Terrain
 
 A map's `terrain` raises its ground to the heights of a raster's band:
@@ -3488,6 +3547,40 @@ table's name, and a Python node receives it as a `rasterio` dataset on the
 same grid, in the list of the node's tables, each band described by its label
 (`count_tip_parks`). In either, a layer chip names it by its table's name,
 `[!! input_0:park_access !!]`.
+
+### Street tables
+
+Three sources work on streets: lines, such as the roads of an OpenStreetMap
+load or those a Python node returns. Their lengths are in meters on the ground.
+
+- `streets` cuts the lines of its `dataRef` into pieces, a new table
+  `outputTableName`, where two streets meet. `"at": "bends"` cuts them at each
+  of their own points too, and a `density`, a number or a column, into so many
+  pieces for each 200 m. `"middle": 0.6` keeps the pieces to the middle of each
+  block. A piece has the columns of its street, a `piece_id`, a `street_id`,
+  its `bearing` and its `length`.
+- `nearby` adds up what lies near each row of its `dataRef`, and writes it
+  there. Of the points of `joinDataRef` within `distance`, or of the `nearest`
+  few, it takes the `sum`, `mean`, `min` or `max` of the columns you list, each
+  under its own name. It measures from the middle of a street, or with
+  `"around": "street"` from all of it.
+- `corners` makes a point for each corner where pieces meet, a new table
+  `outputTableName`, with how many `pieces` meet there and the `mean` of the
+  columns you list. It needs pieces as long as their block, cut with no
+  `middle`.
+
+```json
+{
+  "data": [
+    {"type": "streets", "dataRef": "input_0", "outputTableName": "pieces"},
+    {"type": "nearby", "dataRef": "pieces", "joinDataRef": "input_1", "distance": 20, "around": "street", "sum": ["calls"]},
+    {"type": "corners", "dataRef": "pieces", "outputTableName": "corners", "mean": ["calls"]}
+  ]
+}
+```
+
+In a list of columns, `2020_*` is every column with numbers whose name starts
+with `2020_`.
 
 ### SQL, updates and drops
 

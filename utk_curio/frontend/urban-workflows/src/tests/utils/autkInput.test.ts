@@ -618,6 +618,21 @@ describe("drawnRows", () => {
     expect(tablePositions([2, 1], order)).toEqual([2]);
   });
 
+  test("a row that a layer draws several marks of has the position of each", () => {
+    // Two marks of row 3, as a ring has a part for each column, and one of row 0.
+    const order = drawnRows([tagged(3), tagged(3), tagged(0)]);
+    expect(tablePositions([0, 3], order)).toEqual([2, 0, 1]);
+    expect(tablePositions([1], order)).toEqual([]);
+  });
+
+  test("the row Curio tags each feature with is no column in what Autark says of them", () => {
+    const { withoutInputRow } = autkInput;
+    expect(withoutInputRow(`The first row has: name, loud, ${INPUT_ROW}.`)).toBe("The first row has: name, loud.");
+    expect(withoutInputRow(`They have name, ${INPUT_ROW} and value.`)).toBe("They have name and value.");
+    expect(withoutInputRow(`They have name and ${INPUT_ROW}.`)).toBe("They have name.");
+    expect(withoutInputRow(`They have ${INPUT_ROW}, name and value.`)).toBe("They have name and value.");
+  });
+
   test("a feature the map draws nothing for has no position: each one drawn names its feature", () => {
     // autk-map drew no component for the second feature, a point with no coordinates.
     const drawn = [tagged(5), tagged(6, { type: "Point", coordinates: [] }), tagged(7)];

@@ -68,6 +68,8 @@
   "rasterPass": "a compute pass over the raster \"{table}\"",
   "mapTilesInputMissing": "The basemap{at} names {input}, an input this node does not have. It has {inputs}.",
   "tilesOnTerrain": "Tiles cannot be selected on a map with terrain. Take out terrain, or isPick from the basemap.",
+  "askedElsewhere": "{at} asks an input for {layer}. Only a layer of a map can: name the table there.",
+  "notConnected": "{at} reads an input that nothing is connected to. Only a layer of a map is left out then: connect the input, or take {at} out.",
   "starterColoring": {
     "geometry+quantitative": { "getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis" },
     "geometry+nominal": { "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10" }

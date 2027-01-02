@@ -65,10 +65,11 @@ class TestTheSharedCases:
             # and a case may say its node has no Widgets tab.
             grammar = {"grammar": case["grammar"]} if "grammar" in case else {}
             tab = {"widgets_tab": case["widgetsTab"]} if "widgetsTab" in case else {}
+            stay = {"may_stay_empty": case["mayStayEmpty"]} if "mayStayEmpty" in case else {}
             try:
                 code, problems = resolve_references(
                     case["code"], case["widgets"], case["language"], case.get("inputs", []),
-                    selections=case.get("selections", []), **grammar, **tab,
+                    selections=case.get("selections", []), **grammar, **tab, **stay,
                 )
             except Exception as exc:  # one case that raises is a mismatch, the others are still read
                 mismatches.append(f"{case['name']}: raised {exc!r}")
@@ -595,6 +596,40 @@ class TestTheRunTellsANodeWithNoWidgetsTabSo:
     def test_a_type_no_roster_names_is_told_to_add_it_there(self):
         assert self._words(None) == [self.ADD_IT]
         assert self._words({"ai.test.other/node": {"executable": True, "engine": "python"}}) == [self.ADD_IT]
+
+
+class TestARunOfAMapWhoseCircleMayStayEmpty:
+    """A run on the server writes a map's document as its page does, with what
+    it asks of a circle that may stay empty (``mayStayEmpty`` in the roster's
+    row), so a result is told by one text wherever it was made."""
+
+    MARKS = "ai.test.maps/marks"
+    DOCUMENT = '{"map": {"layerRefs": [{"dataRef": "[!! input_1:*roads !!]"}, {"dataRef": "[!! input_0 !!]", "mark": {"width": 4}}]}}'
+    ROW = {"executable": False, "engine": "python", "contentKind": "grammar", "grammar": "autk-grammar", "mayStayEmpty": [1]}
+
+    def _written(self, edges, templates) -> tuple[str, list]:
+        spec = parse_workflow_dict(_spec(
+            [_node("streets", "return 1"), _node("city", "return 2"), _node("marks", self.DOCUMENT, node_type=self.MARKS)],
+            [{"id": handle, "source": source, "target": "marks", "targetHandle": handle} for source, handle in edges],
+        ), templates=templates)
+        node = next(node for node in spec.nodes if node.id == "marks")
+        code, problems = spec.node_code_and_problems(node, "json")
+        refs = [ref["dataRef"] for ref in json.loads(code)["map"]["layerRefs"]]
+        return refs, [problem["message"] for problem in problems]
+
+    def test_it_asks_for_the_layers_of_what_is_connected(self):
+        assert self._written([("streets", "in"), ("city", "in_1")], {self.MARKS: self.ROW}) == (["input_1?:*roads", "input_0"], [])
+
+    def test_nothing_connected_is_no_mistake(self):
+        assert self._written([("streets", "in")], {self.MARKS: self.ROW}) == (["input_?:*roads", "input_0"], [])
+
+    def test_a_circle_that_may_not_stay_empty_is_still_asked_for(self):
+        row = {name: value for name, value in self.ROW.items() if name != "mayStayEmpty"}
+        refs, problems = self._written([("streets", "in")], {self.MARKS: row})
+        assert refs == ["[!! input_1:*roads !!]", "input_0"]
+        assert problems == ["[!! input_1:*roads !!]: input_1 has no edge. Connect one to that circle, "
+                            "or drag one of this node's input chips here."]
+        assert self._written([("streets", "in"), ("city", "in_1")], {self.MARKS: row}) == (["input_1:*roads", "input_0"], [])
 
 
 class _RecordingExec:

@@ -29,11 +29,11 @@ import {
     AutkSpecKind, autkOnlyDrawsItsInput, autkOnlyDrawsItsInputString, classifyAutkSpec, classifyAutkSpecString,
 } from '../../utils/autkSpecKind';
 import {
-    autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem, withoutEmptyIds,
+    autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem, withLayersFound, withoutEmptyIds,
 } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inItsTablesWorkspace, inputRow, keyValues,
-    loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
+    layersOfInput, loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
     selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
     withoutInputRow, withReadableHeights, writtenTables,
     type LoadOrder,
@@ -61,7 +61,7 @@ import { DRAWN_AGAIN, SELECTION_ID_CAP, tagsOnView } from '../../utils/reference
 import { isTileSelect } from '../../utils/references/tileSelections';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
-import { withChipPlaceholders } from '../../utils/references/codeReferences';
+import { inputReferenceInner, missingLayerMessage, referenceText, withChipPlaceholders } from '../../utils/references/codeReferences';
 import { echoedCircles, isSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
 import {
     SANDBOX_BACKEND_URL_TOKEN,
@@ -126,9 +126,9 @@ import { askedQuietly } from '../../services/runs/dashboardRunSteps';
 import { leaveEditMap, mapSession, onMapSession, registerEditMap } from '../../utils/editFeatures/mapEditBus';
 import {
     drawnFeatureAt, drawnTablesOf, featurePositions, handedFeaturesOf, highlightedLayerOf, layerIdFor, mapDrawingOf, mapLayerOf,
-    mapStateOf, mapsWithoutMarks, markLayersOf, markRefsOf, pickedRef, pickOn, restoreMapLayers, showForEdits, snapshotBeforeSolo,
-    snapshotMapLayers, tilesPickedOn, type DrawnTables, type EditsView, type HandedFeature, type MapDrawing, type MapLayerState,
-    type MapTableState, type MarkLayer,
+    mapStateOf, mapsWithoutMarks, markLayersOf, markRefsOf, nothingDrawnOf, pickedRef, pickOn, restoreMapLayers, showForEdits,
+    snapshotBeforeSolo, snapshotMapLayers, tilesPickedOn, type DrawnTables, type EditsView, type HandedFeature, type MapDrawing,
+    type MapLayerState, type MapTableState, type MarkLayer,
 } from './autkMapState';
 import {
     agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
@@ -1798,12 +1798,19 @@ export const useAutkGrammarBehavior = (
         // The input table each table a pass writes holds the rows of (writtenFromRef).
         const writtenFrom: Record<string, string> = {};
         const readsInput = hasMaps || hasPlot || specDataSources.length === 0 || sectionInputs.length > 0;
+        // Each layer a map asks an input for is drawn under the name that the
+        // input has it by, and one that the input may lack is left out when it
+        // is not there, as all are with nothing wired in (withLayersFound).
+        let asked = withLayersFound(spec, () => []);
         if (data.input && readsInput) {
             try {
                 // A map draws each circle a Map Editor node feeds from that
                 // node's input with its edits (mapEditsPreview); a compute
                 // step, which draws nothing, reads what it was fed.
-                let prepared = drawnSourcesFrom(await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input)), spec);
+                const read = await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input));
+                asked = withLayersFound(spec, (input, workspace) => layersOfInput(read.frames, input, workspace));
+                spec = asked.spec;
+                let prepared = drawnSourcesFrom(read, spec);
                 // The new layers a Map Editor node feeding the map makes are
                 // drawn on top of its first map, once they have features, but
                 // under the layers in its lens: over them, a region drawn to
@@ -1880,7 +1887,18 @@ export const useAutkGrammarBehavior = (
             } catch (e) {
                 // What the render then cannot find is what gets reported.
                 console.warn('[autk-grammar] reading the input failed:', e);
+                spec = asked.spec;
             }
+        } else {
+            spec = asked.spec;
+        }
+        // A layer asked of an input that may not lack it, and does, fails the
+        // run in the words its chip is refused with once the input is read
+        // (utils/references/codeReferences).
+        if (data.input && asked.missing) {
+            const { input, layer, layers } = asked.missing;
+            refuse(missingLayerMessage(referenceText(inputReferenceInner(input, undefined, layer)), input, layer, layers));
+            return;
         }
 
         // Key columns a pick or a brush cannot read (utils/autkInput
@@ -1945,8 +1963,9 @@ export const useAutkGrammarBehavior = (
         // "the spec names no tables", which must not follow an empty-render
         // verdict that already said what went wrong.
         let summaryListsItems = false;
-        // Each compute pass the run leaves out, in words, which the node says.
-        const leftOut: string[] = [];
+        // Each compute pass the run leaves out, in words, which the node says,
+        // after each input that its maps draw nothing of.
+        const leftOut: string[] = data.input ? asked.unread.map(nothingDrawnOf) : [];
         // Whether the node holds this run's grammar (grammarRef): the last
         // run's maps are gone, so a run that fails before then leaves none.
         let wired = false;

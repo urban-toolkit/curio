@@ -33,6 +33,7 @@ jest.mock("../../components/editing/GrammarEditor", () => ({
 }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { clearAutarkTemplate, registerAutarkTemplate } from "../_support/autarkTemplate";
 
 function setFlow() {
   mockFlow.nodes = [
@@ -89,18 +90,18 @@ function renderPythonNode(inputSlots: unknown[], setOutputCallback = jest.fn()) 
   return { play: (code: string) => act(() => play!(code)), setOutputCallback };
 }
 
-/** An Autark node: a spec, resolved in its Widgets tab as the Python node's
- *  code is. */
-function renderAutarkNode(inputSlots: unknown[], setOutputCallback = jest.fn()) {
+/** An Autark node, or a package's of *nodeType*, with *held* beside its inputs: a
+ *  spec, resolved in its Widgets tab as the Python node's code is. */
+function renderAutarkNode(inputSlots: unknown[], setOutputCallback = jest.fn(), nodeType = "curio.builtin/autk-grammar", held: object = {}) {
   let play: ((code: string) => void) | undefined;
   render(
     <NodeEditor
       {...({
         setSendCodeCallback: (cb: any) => { play = cb; },
         setOutputCallback,
-        data: { nodeId: "t", inputSlots, outputCallback: jest.fn() },
+        data: { nodeId: "t", inputSlots, outputCallback: jest.fn(), ...held },
         output: { code: "", content: "" },
-        nodeType: "curio.builtin/autk-grammar",
+        nodeType,
         readOnly: false,
         code: false,
         grammar: true,
@@ -147,6 +148,38 @@ test("an Autark node runs a layer chip on an input of one frame as the table tha
   expect(screen.getByTestId("replaced").textContent)
     .toBe('{"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "table_osm_parks"}]}}');
   expect(setOutputCallback).not.toHaveBeenCalledWith(expect.objectContaining({ code: "error" }));
+});
+
+describe("a package's map with a circle that may stay empty", () => {
+  const MARKS = "ai.test.maps/marks@1";
+  const DOCUMENT = '{"map": {"layerRefs": [{"dataRef": "[!! input_1:*roads !!]"}, {"dataRef": "[!! input_0 !!]", "mark": {"width": 4}}]}}';
+  const asking = (roads: string) => DOCUMENT.replace("[!! input_1:*roads !!]", roads).replace("[!! input_0 !!]", "input_0");
+  const STREETS = { path: "a", dataType: "geodataframe" };
+
+  /** What the map runs of its document, and what it was refused, with *cardinality* on its second circle and what each holds. */
+  function ran(cardinality: string, portInputs: Record<string, unknown>) {
+    registerAutarkTemplate(MARKS, [{ types: ["GEODATAFRAME"], cardinality: "1" }, { types: ["LIST"], cardinality }]);
+    mockFlow.edges = mockFlow.edges.filter((edge) => edge.targetHandle in portInputs);
+    const { play, setOutputCallback } = renderAutarkNode([], jest.fn(), MARKS, { inputSlots: undefined, portInputs });
+    play(DOCUMENT);
+    const refused = setOutputCallback.mock.calls.map(([output]) => output).filter((output) => output?.code === "error");
+    return { code: screen.getByTestId("replaced").textContent, refused: refused.map(({ content }) => content) };
+  }
+
+  afterEach(clearAutarkTemplate);
+
+  test("runs with nothing on it, and asks the run for each layer it may lack", () => {
+    expect(ran("[0,1]", { in: STREETS })).toEqual({ code: asking("input_?:*roads"), refused: [] });
+  });
+
+  test("asks what is on it for its layers", () => {
+    expect(ran("[0,1]", { in: STREETS, in_1: { path: "b", dataType: "outputs" } })).toEqual({ code: asking("input_1?:*roads"), refused: [] });
+  });
+
+  test("is refused with nothing on a circle that may not", () => {
+    const { refused } = ran("1", { in: STREETS });
+    expect(refused).toEqual([expect.stringContaining("[!! input_1:*roads !!]: input_1 has no edge.")]);
+  });
 });
 
 test("the strip above JavaScript code offers the inputs, named after their nodes", () => {

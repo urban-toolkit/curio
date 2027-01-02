@@ -7335,6 +7335,316 @@
         "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_smoothed_heatmap_spreads_its_counts_over_the_cells_around_them"
       }
     ],
+    "data[streets]": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].after": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].at": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].dataRef": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].density": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].density.column": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].density.domain": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].density.range": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].lengths": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].middle": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].outputTableName": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].turnAt": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[streets].workspace": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby]": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].after": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].around": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].dataRef": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].distance": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].joinDataRef": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].max": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].mean": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].min": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].nearest": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].sum": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[nearby].workspace": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners]": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners].after": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners].dataRef": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners].mean": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners].outputTableName": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "data[corners].workspace": [
+      {
+        "test": "utk_curio/sandbox/tests/test_autk_server_data_keys.py::test_the_server_compiled_load_runs_every_key_of_a_data_source[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[streets cut into blocks and into pieces, what is near them and their corners, in a workspace, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
     "links[].action": [
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a plot linked to a map by a link that highlights it, of autk-grammar 5.7.4]",
@@ -14139,6 +14449,538 @@
     "map[].lens.dataRef": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_lens_e2e.py::test_one_lens_moves_on_both_maps_and_stays_where_a_person_left_it" }],
     "map[].lens.isSkip": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_lens_e2e.py::test_one_lens_moves_on_both_maps_and_stays_where_a_person_left_it" }],
     "map[].layerRefs[].replaces": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_view_impact_e2e.py::test_windows_stand_on_their_walls_and_a_map_stands_again_at_its_place_and_at_another" }],
+    "map[].layerRefs[].mark": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.alignment": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.cells": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(ring)": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(ring).columns": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(ring).inner": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(ring).outer": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(ring).scale": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines)": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(dots)": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines|dots).domain": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines|dots).height": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines|dots).length": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines|dots).series": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.chart(lines|dots).width": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.columns": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.dash": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.dash.column": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.dash.domain": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.dash.patterns": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.height": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.height.column": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.height.domain": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.height.range": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.method": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.offset": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.orientation": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.rows": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.squiggle": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.squiggle.column": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.squiggle.domain": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.squiggle.lengths": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.squiggle.reach": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.width": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.width.column": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.width.domain": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
+    "map[].layerRefs[].mark.width.range": [
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[a map of marks along streets and at their corners, by every key of a mark, of autk-grammar 5.7.7]",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      },
+      {
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkDrawnWithoutDatabase.test.tsx::a map that draws marks of its streets::draws every kind of mark there is",
+        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+      }
+    ],
     "plot[parallel-coordinates].axis[].domain": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_view_impact_e2e.py::test_windows_stand_on_their_walls_and_a_map_stands_again_at_its_place_and_at_another" }],
     "plot[parallel-coordinates].axis[].except": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_view_impact_e2e.py::test_windows_stand_on_their_walls_and_a_map_stands_again_at_its_place_and_at_another" }],
     "plot[parallel-coordinates].axis[].startsWith": [{ "test": "utk_curio/backend/tests/test_frontend/test_autark_view_impact_e2e.py::test_windows_stand_on_their_walls_and_a_map_stands_again_at_its_place_and_at_another" }],

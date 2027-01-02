@@ -139,6 +139,29 @@ describe("a highlight lights each map alone", () => {
     expect(south.lit).toEqual({ trees: [2] });
   });
 
+  test("the marks of a row are lit in each layer of them at its own positions, and not asked again while they stay", () => {
+    const marks = litMap();
+    const setSelection = jest.spyOn(marks.map, "setSelection");
+    const spec = { map: { layerRefs: [
+      { dataRef: "trees", title: "Left", mark: { width: "tall" } }, { dataRef: "trees", title: "Right", isPick: true, mark: { width: "old" } },
+    ] } };
+    const grammar = grammarThatRan(spec, marks.map);
+    const lit = new Map<string, string>();
+    /** The row that the layer that picks has no mark of: the grammar is given no position, and the other layer lights its mark. */
+    const view = (left: number[], right: number[]) => ({
+      kind: "map" as const, index: 0, table: "trees", positions: right, marks: [{ id: "Left", positions: left }, { id: "Right", positions: right }],
+    });
+    views().lightViews(grammar, [view([2], [])], lit);
+    expect(marks.lit).toEqual({ Left: [2] });
+    setSelection.mockClear();
+    views().lightViews(grammar, [view([2], [])], lit);
+    expect(setSelection).not.toHaveBeenCalled();
+    views().lightViews(grammar, [view([], [0])], lit);
+    expect(marks.lit).toEqual({ Right: [0] });
+    views().lightViews(grammar, [view([], [])], lit);
+    expect(marks.lit).toEqual({});
+  });
+
   test("each layer is lit once, on its own map, in the order the maps list them", () => {
     const asked: Array<[string, number[], string | number | undefined]> = [];
     const grammar = {

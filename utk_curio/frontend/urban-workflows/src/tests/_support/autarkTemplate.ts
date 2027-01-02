@@ -11,8 +11,11 @@ import type { NodeDescriptor } from "../../registry/types";
 /** Media's map, versioned as a palette drop writes it. */
 export const AUTARK_TEMPLATE = "curio.media/mosaic-map@1";
 
-/** Registers {@link AUTARK_TEMPLATE}; undo it with {@link clearAutarkTemplate}. */
-export function registerAutarkTemplate(id: string = AUTARK_TEMPLATE): void {
+/** Registers {@link AUTARK_TEMPLATE}, with *inputPorts* when a suite gives some; undo it with {@link clearAutarkTemplate}. */
+export function registerAutarkTemplate(
+  id: string = AUTARK_TEMPLATE,
+  inputPorts: Array<{ types: string[]; cardinality: string }> = [{ types: ["GEODATAFRAME", "DATAFRAME", "RASTER"], cardinality: "1" }],
+): void {
   const descriptor = {
     id,
     source: "package",
@@ -20,7 +23,7 @@ export function registerAutarkTemplate(id: string = AUTARK_TEMPLATE): void {
     category: "vis_grammar",
     label: "Mosaic Map",
     icon: {},
-    inputPorts: [{ types: ["GEODATAFRAME", "DATAFRAME", "RASTER"], cardinality: "1" }],
+    inputPorts,
     outputPorts: [{ types: ["GEODATAFRAME", "DATAFRAME", "RASTER"], cardinality: "1" }],
     behavior: "autk-grammar",
     editor: "grammar",

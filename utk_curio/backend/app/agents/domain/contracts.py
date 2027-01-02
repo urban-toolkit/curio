@@ -385,6 +385,111 @@ def without_empty_ids(document: object) -> object:
     return {**document, "compute": [told(held) for held in document["compute"]]}
 
 
+#: A text of ``code_references.asked_text``, and an input's own name.
+_ASKED_RE = re.compile(re.escape(INPUT_TABLE_PREFIX) + r"(?:(?P<input>\d+)(?P<lacks>\??)|\?)(?::(?P<layer>.+))?")
+
+
+def _asked_of(ref: object) -> tuple[int | None, bool, str] | None:
+    """What *ref* asks of an input (``code_references.asked_text``): the
+    input's position, None when nothing is connected to it, whether it may
+    lack the layer, and the layer. None for the name of a table."""
+    asked = _ASKED_RE.fullmatch(ref) if isinstance(ref, str) else None
+    if asked is None or (asked["input"] and not asked["lacks"] and not asked["layer"]):
+        return None
+    return int(asked["input"]) if asked["input"] else None, asked["lacks"] != "", asked["layer"] or ""
+
+
+def with_layers_found(document: object, layers_of: Callable[[int, str | None], list | None]) -> dict:
+    """*document* with each layer its maps ask an input for
+    (``code_references.asked_text``) under the name that the input has it by.
+    *layers_of* gives the layers of the input at a position in a workspace,
+    ``{"name", "rows"}`` each, or None where they are not known, which leaves
+    what is asked of it as it is. Of an input whose circle may stay empty, a
+    map layer it does not have, or has no row of, is left out without a word:
+    so is one of an input that is not there.
+
+    Returns ``{"document", "missing", "unread"}``: ``missing`` is the first
+    layer asked of another input that does not have it, and ``unread`` lists
+    each input that is there and that no map found a layer of, with what the
+    maps asked of it. ``withLayersFound`` is the node's twin, held to this
+    function by the cases in ``autkGrammar.cases.json``."""
+    from utk_curio.backend.app.execution.code_references import ANY_LAYER, asks_by_kind, layer_asked_for
+
+    missing: list[dict] = []
+    unread: dict[int, dict] = {}
+    found: set[int] = set()
+
+    def in_map(view: object) -> object:
+        if not isinstance(view, dict) or not isinstance(view.get("layerRefs"), list):
+            return view
+        refs: list = []
+        for ref in view["layerRefs"]:
+            asked = _asked_of(ref.get("dataRef")) if isinstance(ref, dict) else None
+            if asked is None:
+                refs.append(ref)
+                continue
+            position, may_lack, layer = asked
+            if position is None:
+                continue
+            layers = layers_of(position, _workspace_of(view))
+            if layers is None:
+                refs.append(ref)
+                continue
+            names = [each["name"] for each in layers]
+            name = layer_asked_for(layer, names)
+            if name is not None and (not may_lack or any(each["name"] == name and each["rows"] for each in layers)):
+                found.add(position)
+                refs.append({**ref, "dataRef": name})
+            elif not may_lack:
+                missing.append({"input": position, "layer": layer, "layers": names})
+                refs.append(ref)
+            else:
+                held = unread.setdefault(
+                    position, {"input": position, "asked": [], "layers": [each["name"] for each in layers if each["rows"]]})
+                kind = layer.removeprefix(ANY_LAYER) if asks_by_kind(layer) else layer
+                held["asked"] += [kind] if kind not in held["asked"] else []
+        return {**view, "layerRefs": refs}
+
+    told = document
+    if isinstance(document, dict) and "map" in document:
+        maps = document["map"]
+        told = {**document, "map": [in_map(view) for view in maps] if isinstance(maps, list) else in_map(maps)}
+    return {"document": told, "missing": missing[0] if missing else None,
+            "unread": [held for position, held in unread.items() if position not in found]}
+
+
+#: The keys a document names a table at, in a view, a pass, a source of its
+#: data, a link or a basemap.
+_TABLE_KEYS = ("dataRef", "joinDataRef", "afterRef", "mapRef", "layer", "urlTemplate")
+
+
+def autk_asked_elsewhere_problem(document: object) -> str | None:
+    """What a document is told that asks an input for a layer
+    (``code_references.asked_text``) where no run looks for one, anywhere but
+    as a layer of a map, else None. ``autkAskedElsewhereProblem`` is the
+    node's twin."""
+    def asked_in(held: object, path: str, is_layer: bool) -> str | None:
+        if isinstance(held, list):
+            return next(filter(None, (asked_in(each, f"{path}[{at}]", is_layer) for at, each in enumerate(held))), None)
+        if not isinstance(held, dict):
+            return None
+        for key, value in held.items():
+            # The rows a source writes inline name no table.
+            if key.endswith("Object"):
+                continue
+            at = f"{path}.{key}" if path else key
+            asked = _asked_of(value) if key in _TABLE_KEYS and not (is_layer and key == "dataRef") else None
+            if asked is not None:
+                words = _AUTK_GRAMMAR["notConnected" if asked[0] is None else "askedElsewhere"]
+                return _fill(words, at=at, layer=asked[2])
+            said = asked_in(value, at, key == "layerRefs" and re.fullmatch(r"map(\[\d+\])?", path) is not None)
+            if said:
+                return said
+        return None
+
+    return asked_in(document, "", False)
+
+
 def _writes_raster(held: dict) -> bool:
     """Whether the compute pass *held* writes a raster: a ``shade`` pass over
     the ``cells`` of its areas. ``writesRaster`` is the node's twin."""
@@ -619,8 +724,9 @@ def autk_key_problem(document: object) -> str | None:
     (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
     both as elements and row by row (``autk_osm_elements_problem``), then a
     compute pass over a raster the document's own data, or a pass before it,
-    writes (``autk_raster_pass_problem``), and last tiles selected on a map
-    with terrain (``autk_tiles_on_terrain_problem``).
+    writes (``autk_raster_pass_problem``), then tiles selected on a map with
+    terrain (``autk_tiles_on_terrain_problem``), and last a layer asked of an
+    input anywhere but as a layer of a map (``autk_asked_elsewhere_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -639,7 +745,7 @@ def autk_key_problem(document: object) -> str | None:
             return _not_run_yet(rule["what"], path)
     return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
             or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
-            or autk_tiles_on_terrain_problem(document))
+            or autk_tiles_on_terrain_problem(document) or autk_asked_elsewhere_problem(document))
 
 
 #: A chip standing as a whole value: ``REFERENCE_RE`` in
@@ -1544,6 +1650,9 @@ AUTK_SOURCE_FIELDS = {
     },
     "sql": {"query": "query", "layer_type": "layerType"},
     "update": {"strategy": "strategy", "id_column": "idColumn"},
+    "streets": {"at": "at", "density": "density", "middle": "middle"},
+    "nearby": {"distance": "distance", "nearest": "nearest", "around": "around"},
+    "corners": {"mean": "mean"},
 }
 
 
@@ -1632,7 +1741,26 @@ def _map_key_lines(schema: dict) -> list[str]:
     layer_lines = [f'    - "{key}": {said}' for key in AUTK_LAYER_KEYS if (said := _said(schema, layer_spec, key))]
     if layer_lines:
         layers, _required = map_layers(schema)
-        lines += ["  - " + _autk_words("layer-keys", layers=layers), *layer_lines]
+        lines += ["  - " + _autk_words("layer-keys", layers=layers), *layer_lines, *_mark_lines(schema)]
+    return lines
+
+
+def _mark_lines(schema: dict) -> list[str]:
+    """The lines of a layer's ``mark`` in the ``autark`` skill: what the
+    schema says it draws and how it is colored, then each of its keys, and
+    each kind of its ``chart`` with what it requires. None when *schema*, the
+    schema of what a node runs, holds no ``mark``."""
+    said = _said(schema, _definition(schema, "MapLayerSpec"), "mark")
+    if not said:
+        return []
+    drawn = " ".join(said.split("\n\n")[:2])
+    lines = [f'    - "mark": {_autk_words("mark", mark=drawn)}']
+    for key, field in _definition(schema, "MarkSpec").get("properties", {}).items():
+        lines.append(f'      - "{key}": {field.get("description", "")}')
+        for values, definition in _variants(schema, "MarkChart", "type") if key == "chart" else ():
+            required = [name for name in definition.get("required", []) if name != "type"]
+            lines.append(f"        - {_either(values)}: {definition.get('description', '')} "
+                         + _autk_words("requires", fields=_every(required)))
     return lines
 
 

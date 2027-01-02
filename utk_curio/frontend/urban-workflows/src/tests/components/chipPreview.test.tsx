@@ -408,6 +408,19 @@ describe("an input", () => {
     expect(linesOf(layer)).toEqual(["1,234 features · LineString"]);
     expect(tablesOf(layer)[0].rows).toEqual([["0"], ["1"], ["2"]]);
     expect(footOf(layer)).toEqual(["first 3 of 1,234 rows"]);
+
+    // A chip that asks for a layer by its kind shows the one a map draws for it, or that there is none.
+    const ofItsKind = (kind: string) => {
+      cleanup();
+      return show({
+        inner: `input_0:${kind}`,
+        scope: scopeOf([{ slot: 0, label: "Autark" }]),
+        data: { inputs: { 0: state({ title: "Load OSM", type: "Autark", status: "done" }, preview) } },
+      });
+    };
+    const roads = ofItsKind("*roads");
+    expect([headOf(roads), linesOf(roads)]).toEqual(["*roads layer of input_0", ["1,234 features · LineString"]]);
+    expect(linesOf(ofItsKind("*surface"))).toEqual(["input_0 has no layer *surface."]);
   });
 });
 

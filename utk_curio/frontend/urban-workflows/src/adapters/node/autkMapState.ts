@@ -13,6 +13,7 @@
 import { grammarMaps } from './autkMapDrawing';
 import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
 import { mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, type MapLayerRef, type ViewPanes } from './autkViews';
+import { inputTableName } from '../../contracts/autkGrammar';
 import { INPUT_ROW, drawnFeatures, drawnRows, tablePositions } from '../../utils/autkInput';
 import { TOP_KEYS } from '../../utils/buildingHeight';
 import { idKey } from '../../utils/editFeatures/applyEdits';
@@ -135,6 +136,16 @@ export function mapsWithoutMarks(spec: any, marks: readonly MarkLayer[]): string
     const named = (index: number) => (mapEntries(spec).length > 1 ? `Map ${index + 1}` : 'The map');
     return asking.filter((index) => !marks.some((layer) => layer.index === index))
         .map((index) => `${named(index)} draws no mark: a column or a size is missing, or every value of the column is 0.`);
+}
+
+/**
+ * What a node says of *input*, which has something connected and which its map
+ * draws nothing of (contracts/autkGrammar `withLayersFound`): what the map
+ * asked of it, and the layers it has.
+ */
+export function nothingDrawnOf({ input, asked, layers }: { input: number; asked: readonly string[]; layers: readonly string[] }): string {
+    const has = layers.length > 0 ? `Its layers are ${layers.join(', ')}.` : 'It has no layer with a row.';
+    return `The map draws nothing of ${inputTableName(input)}, which has no ${asked.join(', ')}. ${has}`;
 }
 
 /**

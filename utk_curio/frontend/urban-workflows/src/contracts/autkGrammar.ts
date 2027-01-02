@@ -1,11 +1,12 @@
 /**
  * What a grammar node calls its inputs, the views of an Autark document it
  * refuses, the keys of a document it does not run, a column of ids left empty,
- * the inputs a document draws as map tiles, and the maps whose tiles people
- * select, over the values in autkGrammar.json, which the backend reads too
- * (contracts.input_table_name, autk_view_problem, autk_key_problem,
- * autk_raster_pass_problem, without_empty_ids, autk_map_tiles and
- * autk_tile_picks).
+ * the layers its maps ask an input for, the inputs a document draws as map
+ * tiles, and the maps whose tiles people select, over the values in
+ * autkGrammar.json, which the backend reads too (contracts.input_table_name,
+ * autk_view_problem, autk_key_problem, autk_raster_pass_problem,
+ * without_empty_ids, with_layers_found, autk_map_tiles and autk_tile_picks,
+ * and code_references.asked_text and layer_asked_for).
  * autkGrammar.cases.json holds the cases both sides run.
  */
 import autkGrammar from "./autkGrammar.json";
@@ -227,6 +228,128 @@ export function withoutEmptyIds(spec: any): any {
     return kept ? pass : { ...pass, layers, receivers };
   });
   return compute.every((pass: any, at: number) => pass === spec.compute[at]) ? spec : { ...spec, compute };
+}
+
+/** What stands before the kind of a layer that a chip asks for, `[!! input_1:*roads !!]`, in place of its name. */
+const ANY = "*";
+
+/** Whether a chip asks for *layer* by its kind, `*roads`. */
+export const asksByKind = (layer: string): boolean => layer.startsWith(ANY);
+
+/**
+ * The one of *names* that *layer* asks for: the one of that name, or, for a
+ * kind such as `*roads`, one named `roads` or that ends in `_roads`; of
+ * several, the shortest, and the first of those.
+ */
+export function layerAskedFor(layer: string, names: readonly string[]): string | undefined {
+  if (!asksByKind(layer)) return names.find((name) => name === layer);
+  const kind = layer.slice(ANY.length);
+  return names.filter((name) => name === kind || name.endsWith(`_${kind}`)).sort((one, other) => one.length - other.length)[0];
+}
+
+/**
+ * What a chip writes in an Autark document for a layer that only the run can
+ * find, and that no table is called: `input_1:*roads`, the roads of the input
+ * at *position*; `input_1?:*roads`, of one whose circle may stay empty, which
+ * can lack them; and `input_?:*roads` where nothing is connected to it, whose
+ * *position* is none. `withLayersFound` reads them.
+ */
+export function askedText(position: number, mayStayEmpty: boolean, layer?: string): string {
+  const input = position < 0 ? `${autkGrammar.inputTablePrefix}?` : `${inputTableName(position)}${mayStayEmpty ? "?" : ""}`;
+  return layer === undefined ? input : `${input}:${layer}`;
+}
+
+/** A text of `askedText`, and an input's own name. */
+const ASKED = new RegExp(`^${autkGrammar.inputTablePrefix}(?:(\\d+)(\\??)|\\?)(?::(.+))?$`);
+
+/** What *ref* asks of an input (`askedText`), the one at a position or one that nothing is connected to (null), or null for the name of a table. */
+function askedOf(ref: unknown): { input: number | null; mayLack: boolean; layer: string } | null {
+  const [whole, input, lacks, layer = ""] = (typeof ref === "string" && ASKED.exec(ref)) || [];
+  if (whole === undefined || (input !== undefined && !lacks && !layer)) return null;
+  return { input: input === undefined ? null : Number(input), mayLack: input === undefined || lacks !== "", layer };
+}
+
+/** A layer that an input carries: its name, and whether it has a row. */
+export type InputLayer = { name: string; rows: boolean };
+
+/**
+ * *spec* with each layer its maps ask an input for (`askedText`) under the
+ * name that the input has it by. *layersOf* gives the layers of the input at a
+ * position in a workspace, or null where they are not known, which leaves what
+ * is asked of it as it is. Of an input whose circle may stay empty, a map
+ * layer it does not have, or has no row of, is left out without a word: so is
+ * one of an input that is not there. `missing` is the first layer asked of
+ * another input that does not have it. `unread` lists each input that is
+ * there and that no map found a layer of, with what the maps asked of it.
+ */
+export function withLayersFound(
+  spec: any,
+  layersOf: (input: number, workspace: string | undefined) => readonly InputLayer[] | null,
+): { spec: any; missing: { input: number; layer: string; layers: string[] } | null; unread: Array<{ input: number; asked: string[]; layers: string[] }> } {
+  let missing: { input: number; layer: string; layers: string[] } | null = null;
+  const unread = new Map<number, { asked: string[]; layers: string[] }>();
+  const found = new Set<number>();
+  const inMap = (view: any): any => {
+    if (!Array.isArray(view?.layerRefs)) return view;
+    const layerRefs: any[] = view.layerRefs.flatMap((ref: any) => {
+      const asked = askedOf(ref?.dataRef);
+      if (asked === null) return [ref];
+      const { input, mayLack, layer } = asked;
+      if (input === null) return [];
+      const layers = layersOf(input, workspaceOf(view));
+      if (layers === null) return [ref];
+      const names = layers.map(({ name }) => name);
+      const name = layerAskedFor(layer, names);
+      if (name !== undefined && (!mayLack || layers.some((each) => each.name === name && each.rows))) {
+        found.add(input);
+        return [{ ...ref, dataRef: name }];
+      }
+      if (!mayLack) {
+        missing ??= { input, layer, layers: names };
+        return [ref];
+      }
+      const held = unread.get(input) ?? { asked: [], layers: layers.filter(({ rows }) => rows).map((each) => each.name) };
+      unread.set(input, { ...held, asked: [...new Set([...held.asked, layer.slice(asksByKind(layer) ? ANY.length : 0)])] });
+      return [];
+    });
+    const same = layerRefs.length === view.layerRefs.length && layerRefs.every((ref, at) => ref === view.layerRefs[at]);
+    return same ? view : { ...view, layerRefs };
+  };
+  const map = Array.isArray(spec?.map) ? spec.map.map(inMap) : inMap(spec?.map);
+  const same = Array.isArray(map) ? map.every((view: any, at: number) => view === spec.map[at]) : map === spec?.map;
+  return {
+    spec: same ? spec : { ...spec, map },
+    missing,
+    unread: [...unread].filter(([input]) => !found.has(input)).map(([input, held]) => ({ input, ...held })),
+  };
+}
+
+/** The keys a document names a table at, in a view, a pass, a source of its data, a link or a basemap. */
+const TABLE_KEYS = new Set(["dataRef", "joinDataRef", "afterRef", "mapRef", "layer", "urlTemplate"]);
+
+/**
+ * What a document is told that asks an input for a layer (`askedText`) where
+ * no run looks for one, anywhere but as a layer of a map, else null. Once its
+ * chips are resolved: before, each names what it asks for.
+ */
+export function autkAskedElsewhereProblem(spec: unknown): string | null {
+  const askedIn = (held: unknown, path: string, isLayer: boolean): string | null => {
+    if (Array.isArray(held)) {
+      return held.map((each, at) => askedIn(each, `${path}[${at}]`, isLayer)).find((said) => said !== null) ?? null;
+    }
+    if (held === null || typeof held !== "object") return null;
+    for (const [key, value] of Object.entries(held)) {
+      // The rows a source writes inline name no table.
+      if (key.endsWith("Object")) continue;
+      const at = path ? `${path}.${key}` : key;
+      const asked = TABLE_KEYS.has(key) && !(isLayer && key === "dataRef") ? askedOf(value) : null;
+      if (asked !== null) return fill(asked.input === null ? autkGrammar.notConnected : autkGrammar.askedElsewhere, { at, layer: asked.layer });
+      const said = askedIn(value, at, key === "layerRefs" && /^map(?:\[\d+\])?$/.test(path));
+      if (said !== null) return said;
+    }
+    return null;
+  };
+  return askedIn(spec, "", false);
 }
 
 /** Whether *pass* writes a raster: a `shade` pass over the `cells` of its areas. */
@@ -461,8 +584,10 @@ export function autkTilesOnTerrainProblem(spec: unknown): string | null {
  * OpenStreetMap table of its own read both as elements and row by row
  * (autkOsmElementsProblem), then a compute pass over a raster the document's
  * own data, or a pass before it, writes, which a node does not run either
- * (autkRasterPassProblem).
- * Last, tiles selected on a map with terrain (autkTilesOnTerrainProblem).
+ * (autkRasterPassProblem). Then tiles selected on a map with terrain
+ * (autkTilesOnTerrainProblem).
+ * Last, a layer asked of an input anywhere but as a layer of a map
+ * (autkAskedElsewhereProblem).
  */
 export function autkKeyProblem(spec: unknown): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
@@ -480,7 +605,8 @@ export function autkKeyProblem(spec: unknown): string | null {
     ?? autkFlowDataProblem(document)
     ?? autkOsmElementsProblem(document)
     ?? autkRasterPassProblem(document, ownRasters(document))
-    ?? autkTilesOnTerrainProblem(document);
+    ?? autkTilesOnTerrainProblem(document)
+    ?? autkAskedElsewhereProblem(document);
 }
 
 /** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */

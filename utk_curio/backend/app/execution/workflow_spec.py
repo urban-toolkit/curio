@@ -326,6 +326,10 @@ class NodeSpec:
     #: against says (:func:`_widgets_tab`): a run tells a node with none so of
     #: a widget or a selection tag it lacks, rather than to add one there.
     widgets_tab: bool = True
+    #: The circles of an Autark node that may stay empty, as that roster says
+    #: (:func:`may_stay_empty`): its document can ask one for a layer that is
+    #: not there.
+    may_stay_empty: tuple = ()
     #: The function of its package that takes its content, a document, as the
     #: node runs (:func:`document_run_of`): its code is then the call of it.
     runs: str | None = None
@@ -496,6 +500,7 @@ class WorkflowSpec:
             input_scenarios=self.input_scenarios(node.id),
             picked=picked,
             widgets_tab=node.widgets_tab,
+            may_stay_empty=node.may_stay_empty,
         )
 
     def input_refs(self, node_id: str, input_ref) -> dict:
@@ -669,6 +674,15 @@ def _widgets_tab(raw_type: object, templates: dict | None) -> bool:
     return bool(row.get("hasWidgets")) if isinstance(row, dict) else True
 
 
+def may_stay_empty(raw_type: object, templates: dict | None) -> tuple:
+    """The circles of a node of *raw_type* that may stay empty, as the roster
+    snapshot says (``packages.roster_templates``, whose row carries
+    ``mayStayEmpty`` only for an Autark document's template with one): none
+    with no roster, or for a type it does not name."""
+    row = (templates or {}).get(raw_type.split("@", 1)[0]) if isinstance(raw_type, str) else None
+    return tuple(row.get("mayStayEmpty") or ()) if isinstance(row, dict) else ()
+
+
 def parse_workflow_dict(
     data: dict, *, name: str = "", templates: dict | None = None, labels: dict | None = None,
 ) -> WorkflowSpec:
@@ -699,6 +713,7 @@ def parse_workflow_dict(
             widgets=normalize_widgets((n.get("metadata") or {}).get("widgets")),
             selections=normalize_selections((n.get("metadata") or {}).get("selections")),
             widgets_tab=_widgets_tab(raw_type, templates),
+            may_stay_empty=may_stay_empty(raw_type, templates),
             runs=document_run_of(raw_type, templates),
             **_names_of(n),
         ))
@@ -921,14 +936,15 @@ def resolve_code_references(
 
 def code_references_and_problems(
     code: str, widgets=(), language: str = "python", input_slots=(), selections=(), grammar=None,
-    input_scenarios=None, picked=None, widgets_tab: bool = True,
+    input_scenarios=None, picked=None, widgets_tab: bool = True, may_stay_empty=(),
 ) -> tuple[str, list]:
     """:func:`resolve_code_references`, with each reference it cannot resolve
     left as written and its problem (``{"reference", "message"}``) listed
     rather than raised. *picked* (:func:`picked_inputs`) gives the circles a
     picked dataset widget reads their data type and the value a run read. A
     node with no Widgets tab (*widgets_tab* false) is told so of a widget or a
-    selection tag it lacks."""
+    selection tag it lacks. *may_stay_empty* are the circles of an Autark node
+    that may (:func:`may_stay_empty`)."""
     labels = input_scenarios or {}
     read = picked or {}
     inputs = [
@@ -936,7 +952,7 @@ def code_references_and_problems(
         for slot in input_slots
     ]
     return resolve_references(code, widgets, language, inputs, selections=selections, grammar=grammar,
-                              widgets_tab=widgets_tab)
+                              widgets_tab=widgets_tab, may_stay_empty=may_stay_empty)
 
 
 #: The data types of a value a picked dataset widget reads nothing from: no

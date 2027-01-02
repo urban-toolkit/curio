@@ -2,8 +2,8 @@
  * Every key of autk-grammar 5.7.5's maps, plots, compute passes and
  * workspaces, as a node runs it, from the documents of
  * fixtures/autk-every-key.json, on the tables an upstream Autark node hands
- * on: `lines`, in the default workspace and in `east`, and `towers`, buildings
- * in `east`.
+ * on: `lines`, in the default workspace and in `east`, and `towers`,
+ * buildings, and `corners`, points, in `east`.
  *
  * - A map of every layer key, a map of OpenStreetMap elements in a workspace
  *   `workspaces` sets, a plot of every mark with every plot key and with every
@@ -17,7 +17,8 @@
  *   with every plot key 5.7.4 adds, the marks it adds among them, a map
  *   whose basemap's tiles people select, by every basemap key 5.7.5 adds, maps
  *   whose camera stands at a row of a table, one of them of windows, maps with
- *   a lens, which two of them share, and plots
+ *   a lens, which two of them share, a map of marks of every kind along
+ *   streets and at their corners, and plots
  *   whose axis opens a group of columns: the
  *   node hands the grammar each key as the document writes it, whatever it
  *   adds (a plot's size, the tables it reads), but for the table a map's trips
@@ -101,9 +102,15 @@ const tower = (west: number, east: number, height: number) => ({
   properties: { height },
 });
 
+/** A corner of the Loop's streets at longitude *x*, and what was counted there. */
+const corner = (x: number, calls: number, labels: number) => ({
+  type: 'Feature', geometry: { type: 'Point', coordinates: [x, 41.88] }, properties: { corner_id: `c${calls}`, calls, labels },
+});
+
 /**
  * What an upstream Autark data node hands on: `lines` in the default workspace
- * and in `east`, and three `towers` in `east`, the first two sharing a wall.
+ * and in `east`, and in `east` three `towers`, the first two sharing a wall,
+ * and two `corners`.
  */
 const RECORDS = [
   { name: 'lines', type: 'polylines', geojson: { type: 'FeatureCollection', features: [line(-87.6, 0, 'a')] } },
@@ -117,6 +124,10 @@ const RECORDS = [
       type: 'FeatureCollection',
       features: [tower(-87.495, -87.4946, 30), tower(-87.4946, -87.4942, 45), tower(-87.49, -87.4896, 20)],
     },
+  },
+  {
+    name: 'corners', type: 'points', workspace: 'east',
+    geojson: { type: 'FeatureCollection', features: [corner(-87.5, 3, 1), corner(-87.49, 0, 4)] },
   },
 ];
 const INPUT = { path: 'art-every-key', dataType: 'list' };

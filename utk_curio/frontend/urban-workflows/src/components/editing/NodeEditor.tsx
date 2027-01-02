@@ -25,7 +25,7 @@ import { useNodeHeaderSlot, useNodeHeaderTabs, type NodeEditorTab } from "./node
 import { normalizeWidgets, type WidgetDef, type WidgetValue } from "../../utils/widgets/widgetModel";
 import { readsAWidget } from "../../utils/widgets/datasetWidgets";
 import { registerNodeSettingWriter, withWidgetValues } from "../../utils/nodeSettingsWriters";
-import { documentRunOf, goesByTabs, isAutarkNodeType, runsJavaScript } from "../../registry/declaredNodes";
+import { autkCirclesThatMayStayEmpty, documentRunOf, goesByTabs, isAutarkNodeType, runsJavaScript } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import { isEmptySpecBuffer } from "../../utils/starterSpec";
 import {
@@ -336,6 +336,9 @@ function NodeEditor({
         () => editorInputs(widgetLanguage, readInputs, readPreviews),
         [widgetLanguage, readInputs, readPreviews],
     );
+    // By their text, which stays the same from one render to the next.
+    const emptyCircles = JSON.stringify(autkCirclesThatMayStayEmpty(nodeType));
+    const mayStayEmpty: number[] = useMemo(() => JSON.parse(emptyCircles), [emptyCircles]);
     const scope: ReferenceScope = useMemo(
         () => ({
             widgets: widgetsTab ? widgets : NO_WIDGETS,
@@ -344,8 +347,9 @@ function NodeEditor({
             // A node with no Widgets tab is told so of a chip of a widget or
             // a tag it lacks, never to add one there.
             widgetsTab: Boolean(widgetsTab),
+            mayStayEmpty,
         }),
-        [widgetsTab, widgets, inputs, selections],
+        [widgetsTab, widgets, inputs, selections, mayStayEmpty],
     );
 
     // What the hover of a chip, in the code or in the header, previews
@@ -881,6 +885,7 @@ function NodeEditor({
                                                 data={{...data, nodeType}}
                                                 disableWidgets={disableWidgets}
                                                 valuesOnly={dashboardOn}
+                                                mayStayEmpty={mayStayEmpty}
                                                 widgets={widgets}
                                                 onWidgetsChange={updateWidgets}
                                                 onValueChange={() => requestAutoRun?.([data.nodeId])}

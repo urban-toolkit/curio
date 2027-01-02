@@ -7,6 +7,8 @@
  * - `[!! input_1.height !!]` names a column of that input;
  * - `[!! input_1:roads !!]` names a layer an input carries (an Autark node's
  *   tables), and `[!! input_1:roads.height !!]` a column of that layer;
+ * - `[!! input_1:*roads !!]` asks for a layer by its kind, in an Autark
+ *   document: the one named `roads`, or whose name ends in `_roads`;
  * - `[!! selection picked !!]` names one of the node's selection tags: the ids
  *   of the rows a view's selection picks (`selectionTags.ts`);
  * - in a Vega-Lite or Autark spec, the scenario chips write the scenarios of the
@@ -60,6 +62,11 @@
  * value too. An input of one frame with no layer name is that layer, whatever
  * the reference names, in a spec as in code: there its layer reference is
  * `input_<i>` too. One frame whose value names its layer is found by that name.
+ * An Autark document asks for a layer by its kind, or any layer of an input
+ * whose circle may stay empty, in a text that the run finds the layer by
+ * (`askedText`, `withLayersFound` in contracts/autkGrammar): the page can write
+ * a document before it has read its inputs, and the server never reads them
+ * then, and both write the same.
  *
  * A chip spelled the old way, `[!! input 1 !!]`, is refused with a message
  * naming its new spelling.
@@ -84,7 +91,7 @@ import {
   type WidgetDef,
   type WidgetValue,
 } from "../widgets/widgetModel";
-import { inputTableName } from "../../contracts/autkGrammar";
+import { askedText, asksByKind, inputTableName, layerAskedFor } from "../../contracts/autkGrammar";
 import { vegaFieldName } from "../vegaFieldNames";
 import { isOverCap, overCapText, selectionSize, type SelectionTag } from "./selectionTags";
 import {
@@ -311,6 +318,10 @@ export interface ReferenceScope {
    * node: a widget or a selection tag it lacks is then said to have no tab
    * to add it in. Absent, the node has one. */
   widgetsTab?: boolean;
+  /** The circles of an Autark node that may stay empty (utils/inputSlots
+   * `circlesThatMayStayEmpty`): what its document asks of one with nothing on
+   * it is no mistake. */
+  mayStayEmpty?: readonly number[];
 }
 
 export type ParsedReference =
@@ -677,6 +688,12 @@ export function missingLayerMessage(reference: string, slot: number, layer: stri
   const has = names.length > 0 ? `Its layers are ${names.join(", ")}.` : "It carries no named layers.";
   return `${reference}: input_${slot} has no layer ${layer}. ${has}`;
 }
+
+/** Why *reference*, which asks for a layer by its kind, is refused anywhere but
+ * in an Autark document. Kept in sync with `kind_elsewhere_message` in
+ * `code_references.py`. */
+const kindElsewhereMessage = (reference: string): string =>
+  `${reference}: only an Autark document can ask for a layer by its kind. Name the layer.`;
 
 /** *text* as a reference standing in *context* writes it. */
 function writeText(text: string, context: ReferenceContext, language: CodeLanguage): string {
@@ -1193,18 +1210,22 @@ export function referenceProblem(
   if (legacy !== null) return legacy;
   const parsed = parseReference(inner);
   if (parsed.kind === "input") {
+    if (language !== "json" && asksByKind(parsed.layer ?? "")) return kindElsewhereMessage(reference);
     if (parsed.slot === null) {
       return `${reference}: the edge for this input was deleted. Drag one of this node's input chips here.`;
     }
+    const mayLack = language === "json" && (scope.mayStayEmpty ?? []).includes(parsed.slot);
     const input = scope.inputs.find((i) => i.slot === parsed.slot);
     if (input === undefined) {
+      if (mayLack) return null;
       return `${reference}: input_${parsed.slot} has no edge. Connect one to that circle, or drag one of this node's input chips here.`;
     }
     if (parsed.layer !== undefined) {
       const layers = knownLayers(input);
-      const layer = layers?.find((l) => l.name === parsed.layer);
+      const name = layerAskedFor(parsed.layer, (layers ?? []).map((l) => l.name));
+      const layer = layers?.find((l) => l.name === name);
       if (layers !== null && layer === undefined) {
-        return missingLayerMessage(reference, parsed.slot, parsed.layer, layers.map((l) => l.name));
+        return mayLack ? null : missingLayerMessage(reference, parsed.slot, parsed.layer, layers.map((l) => l.name));
       }
       // An input of one frame (no list of layers) is that layer: its columns
       // are the frame's.
@@ -1304,9 +1325,17 @@ function resolvedText(
     if (parsed.column !== undefined) return writeText(named(parsed.column), context, language);
     const position = scope.inputs.findIndex((i) => i.slot === parsed.slot);
     if (language === "json") {
+      const input = position < 0 ? undefined : scope.inputs[position];
       // A spec reads a layer by its name, and an input, or the one frame it
-      // carries, by the name the input is read by.
-      const layer = isOneFrameInput(scope.inputs[position]) ? undefined : parsed.layer;
+      // carries, by the name the input is read by. An Autark document asks for
+      // what only its run finds.
+      const mayLack = (scope.mayStayEmpty ?? []).includes(parsed.slot ?? -1);
+      const isOneFrame = input !== undefined && isOneFrameInput(input);
+      if (input === undefined || (parsed.layer !== undefined
+        && (asksByKind(parsed.layer) || (mayLack && (!isOneFrame || input.layerName !== undefined))))) {
+        return writeText(askedText(position, mayLack, parsed.layer), context, language);
+      }
+      const layer = isOneFrame ? undefined : parsed.layer;
       return writeText(named(layer ?? inputTableName(position)), context, language);
     }
     if (parsed.layer !== undefined) return layerCall(parsed.slot, parsed.layer, language);
@@ -1352,7 +1381,10 @@ export function resolveReferences(
   refs.forEach((ref, index) => {
     out += code.slice(last, ref.start);
     const written = code.slice(ref.start, ref.end);
-    const problem = referenceProblem(written, ref.inner, ordered, contexts[index], language);
+    const parsed = parseReference(ref.inner);
+    const problem = places !== null && parsed.kind === "input" && asksByKind(parsed.layer ?? "")
+      ? kindElsewhereMessage(written)
+      : referenceProblem(written, ref.inner, ordered, contexts[index], language);
     if (problem !== null) {
       // A menu's words name no reference, so code that reads it twice says them once.
       if (problem.startsWith(written) || !problems.some((said) => said.message === problem)) {
