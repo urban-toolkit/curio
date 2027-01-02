@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,9 +24,9 @@ here = Path({str(tmp_path)!r})
 with (here / "asked").open("a") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 answers = json.loads((here / "answers").read_text())
-word = next(word for word in ("tell", "squeue", "release") if word in sys.argv)
+word = next(word for word in ("tell", "squeue", "release", "inspect") if word in sys.argv)
 said = answers.get(word, "")
-sys.stderr.write("no such container\\n" if said is None else "")
+sys.stderr.write(answers.get("error", "Error response from daemon: No such container: wrf-service") + "\\n" if said is None else "")
 sys.stdout.write(said or "")
 sys.exit(said is None)
 """)
@@ -38,14 +39,14 @@ sys.exit(said is None)
     (place / "secrets/server.crt").write_text("-----BEGIN CERTIFICATE-----\nMIIB\nAAAA\n-----END CERTIFICATE-----\n")
     (place / "settings").write_text("NAME=weather.example.edu\nALLOW=192.0.2.10\nPORT=8443\n")
 
-    def run(*words, **answers):
+    def run(*words, named=True, command=(sys.executable, WRF), **answers):
         (tmp_path / "answers").write_text(json.dumps({word: said if isinstance(said, str | None) else json.dumps(said) for word, said in answers.items()}))
         (tmp_path / "asked").write_text("")
-        done = subprocess.run([sys.executable, WRF, *words], capture_output=True, text=True,
-                              env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "WRF_PLACE": str(place), "HOME": str(tmp_path)})
+        done = subprocess.run([*command, *words], capture_output=True, text=True,
+                              env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"), **({"WRF_PLACE": str(place)} if named else {})})
         return done, [json.loads(line) for line in (tmp_path / "asked").read_text().splitlines()]
 
-    run.place = place
+    run.place, run.home = place, tmp_path / "home/wrf"
     return run
 
 
@@ -99,6 +100,34 @@ def test_no_run_starts_without_the_land_data(machine):
     (machine.place / "land/ready").unlink()
     done, asked = machine("start", "12", tell={"id": RUN, "text": "starts now"}, squeue="7\n")
     assert done.returncode and asked == [] and "get_data.sh brings it" in done.stderr
+
+
+def test_the_server_that_is_here_tells_its_folder_when_nobody_names_it(machine):
+    shutil.copytree(machine.place, machine.home)  # a folder that no server uses
+    (machine.place / "land/ready").unlink()
+    about = f"PATH=/usr/bin\nWRF_NAME=weather.example.edu\nWRF_PLACE={machine.place}\n"
+
+    done, asked = machine("start", "12", named=False, inspect=about, tell={"id": RUN, "text": "starts now"}, squeue="7\n")
+    assert done.returncode and "get_data.sh brings it" in done.stderr and [words[:2] for words in asked] == [["container", "inspect"]]
+    (machine.place / "land/ready").touch()
+    assert machine("start", "12", named=False, inspect=about, tell={"id": RUN, "text": "starts now"}, squeue="7\n")[0].returncode == 0
+    assert machine("key", "dev.example.org", named=False, inspect=about)[0].returncode == 0
+    assert (machine.place / "secrets/keys").read_text().startswith("dev.example.org ") and (machine.home / "secrets/keys").read_text() == ""
+
+
+def test_the_land_data_comes_to_the_folder_of_the_server_that_is_here(machine):
+    command, about = ("bash", WRF.with_name("get_data.sh")), f"WRF_PLACE={machine.place}\n"
+    done, _asked = machine(command=command, named=False, inspect=about)
+    assert (done.returncode, done.stdout) == (0, "The land data is here.\n") and not machine.home.exists()
+
+
+def test_without_a_server_the_folder_is_the_one_in_the_home_and_a_silent_docker_names_none(machine):
+    command = ("bash", WRF.with_name("place.sh"))
+    assert machine(command=command, named=False, inspect=None)[0].stdout == f"{machine.home}\n"
+    assert machine(command=command, named=False, inspect="PATH=/usr/bin\n")[0].stdout == f"{machine.home}\n"
+    assert machine(command=command)[0].stdout == f"{machine.place}\n"
+    done, _asked = machine("key", "dev.example.org", named=False, inspect=None, error="Cannot connect to the Docker daemon")
+    assert done.returncode and done.stderr == "Docker does not say where the server's folder is. Cannot connect to the Docker daemon\n"
 
 
 def test_a_key_is_made_once_and_printed_as_a_section_of_the_servers_file(machine):

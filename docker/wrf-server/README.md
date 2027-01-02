@@ -40,8 +40,8 @@ When you do not know that address, give any for now. Once Curio has asked, `dock
 turned away, and `up.sh --allow` takes it.
 
 The first start compiles WRF, which takes 15 to 30 minutes. It ends with "The server is up". Everything that the server keeps
-is in `~/wrf` from then on. Another folder goes before the command, as `WRF_PLACE=/data/wrf docker/wrf-server/up.sh`, and
-before each of those below.
+is in `~/wrf` from then on. Another folder goes before this first command alone, as in
+`WRF_PLACE=/data/wrf docker/wrf-server/up.sh --name ...`.
 
 **2. Get the land data,** which every run needs: a download of 2.8 GB. What is in `~/wrf/land` already is not downloaded again.
 

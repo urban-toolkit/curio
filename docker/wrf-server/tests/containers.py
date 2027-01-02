@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SERVER = HERE.parent
-PLACE, MADE = Path.home() / "wrf", Path.home() / "stand-in"
+PLACE, MADE = Path.home() / "data/wrf", Path.home() / "stand-in"
 SHARED = PLACE / "runs/shared"
 ENV = {**os.environ, "WRF_PLACE": str(PLACE)}
 wrong = []
@@ -44,6 +44,8 @@ def run(*words, **more):
 def up(*options, **more):
     began = time.monotonic()
     done = run(SERVER / "up.sh", *options, **more)
+    if done.returncode == 0:
+        ENV.pop("WRF_PLACE", None)  # the folder is named at the first start alone
     print("".join(f"     | {line}\n" for line in (done.stdout + done.stderr).splitlines()[-6:]) + f"     up.sh took {time.monotonic() - began:.0f} s", flush=True)
     return done
 
@@ -506,6 +508,7 @@ def main(what):
         a_queue_without_its_slurm(curio)
         a_new_queue(curio)
         a_queue_that_cannot_start()
+        check("the folder that was named at the first start is the only one", not (Path.home() / "wrf").exists())
         check("what was in the folder before is as it was", all((PLACE / path).read_text() == text for path, text in theirs.items()))
     if wrong:
         print(wrf().stdout, *(run("docker", "logs", "--tail", "40", name).stdout for name in ("wrf-service", "wrf-queue")), sep="\n")

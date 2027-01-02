@@ -7,14 +7,14 @@
 #   --allow  the addresses that may ask, such as 192.0.2.10 or 192.0.2.0/28. The first start needs them
 #   --port   the port of this machine: 8443 unless you name another
 #
-# Everything that the server keeps is in ~/wrf, or in the folder that WRF_PLACE names.
+# Everything that the server keeps is in ~/wrf, or in the folder that WRF_PLACE names at the first start.
 set -euo pipefail
 stop() { echo "$*" >&2; exit 1; }
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
-PLACE=${WRF_PLACE:-$HOME/wrf}
 [ "$(id -u)" != 0 ] || stop "Run this as yourself and not as root: the files of the runs are yours."
 DOCKER=$(docker version --format '{{.Server.Version}}') || stop "Docker does not answer."
+PLACE=$(bash "$HERE/place.sh")
 if [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' wrf 2> /dev/null)" = "true wrf:4.8.1" ]; then
   stop "The container wrf runs here, a queue for WRF that was set up by hand, and this machine's memory is for one of the two.
 When none of its runs goes, take it away, then run this again. Every file in $PLACE stays:

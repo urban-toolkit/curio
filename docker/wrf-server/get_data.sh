@@ -3,7 +3,7 @@
 # the forecasts. Run this again after a break: it goes on where it stopped.
 # Usage: get_data.sh
 set -euo pipefail
-LAND=${WRF_PLACE:-$HOME/wrf}/land
+LAND=$(bash "$(dirname "$0")/place.sh")/land
 mkdir -p "$LAND"
 if [ ! -e "$LAND/ready" ]; then
   if [ ! -e "$LAND/land.tar.gz" ]; then
