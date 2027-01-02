@@ -90,7 +90,7 @@ if [ -z "$UP" ]; then
 fi
 
 # --- The model's container reaches nothing: not the world, and no port of this machine that is open ---
-OWN=$(hostname -I | tr ' ' '\n' | grep -v :)
+OWN=$(hostname -I | tr ' ' '\n' | grep -v : || true)
 for to in 1.1.1.1/443 $(printf '%s/22 ' $OWN) $(printf "%s/$PORT " $OWN); do
   if docker exec wrf-queue timeout 3 bash -c "exec 3<> /dev/tcp/$to" 2> /dev/null; then
     docker compose stop
