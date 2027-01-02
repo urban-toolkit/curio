@@ -148,6 +148,39 @@ class TestARunGoesOnWithNoBrowser:
         # b read a's output, as Play would have sent it.
         assert sandbox.bodies["b"]["file_path"] == "art-a"
 
+    def test_an_agent_reads_whether_a_node_with_chips_changed_since_its_run(self, client, user_and_token, sandbox):
+        """A step runs with its input's name and its widget's value written in.
+        An agent that reads the run is told of a change when the node's text or
+        that value is another, and of none when nobody touched it."""
+        from utk_curio.backend.app.agents.application import tools
+        from utk_curio.backend.app.projects.services import _user_dir_key
+
+        user, token = user_and_token
+
+        def nodes(content="# node b\nreturn [!! input_0 !!] * [!! hours !!]", hours=24) -> list:
+            widget = {"name": "hours", "type": "number", "default": 6, "value": hours}
+            return [_node("a"), {**_node("b"), "content": content, "metadata": {"widgets": [widget]}}]
+
+        def changed(*now) -> bool:
+            if now:
+                spec = {"dataflow": {"name": "Run", "nodes": nodes(*now), "edges": [_edge("a", "b")]}}
+                resp = client.put(f"/api/projects/{project_id}", data=json.dumps({"name": "Run", "spec": spec}), headers=_auth(token))
+                assert resp.status_code == 200, resp.get_data(as_text=True)
+            status, text = tools.execute_read_tool(
+                "node.runtime.read", user_key=_user_dir_key(user), project_id=project_id, target=None,
+                params={"nodeId": "b"}, reader=user)
+            assert status == "ok", text
+            return json.loads(text)["contentChangedSinceRun"]
+
+        project_id, _revision = _create(client, token, nodes(), [_edge("a", "b")])
+        _wait(_start(client, token, project_id).get_json()["id"])
+        assert "return input_0 * 24" in sandbox.bodies["b"]["code"]
+        written = nodes()[1]["content"]
+        assert changed() is False
+        assert changed(written, 12) is True
+        assert changed(written, 24) is False
+        assert changed(f"{written} * 2", 24) is True
+
     def test_each_step_names_the_circles_its_inputs_are_on(self, client, user_and_token, sandbox):
         """A node reads the edge on circle k as ``input_k``, so each step tells
         the sandbox which circles its inputs are on, as Play does."""

@@ -35,9 +35,10 @@ that lists, offers or reads a call takes that map (:data:`Contracts`).
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Iterable
 
@@ -2306,9 +2307,9 @@ def execute_read_tool(
             # it drew (``hook/useNodeState.ts``), and may hold an empty document.
             if ran is None and is_unwritten(content):
                 content = ""
-            current_sha = runtime_journal.normalized_code_sha256(str(content or ""))
             # Best-effort staleness signal: the run predates the current content.
-            record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha != current_sha
+            record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha not in _digests_now(
+                user_key, project_id, spec, node_id, str(content or ""))
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)
@@ -2324,6 +2325,20 @@ def execute_read_tool(
         return "error", agent_text.message("tools.unknown-read-tool", tool_id=repr(tool_id))
     except Exception as exc:  # tool failures are data, never run errors
         return "error", agent_text.message("tools.tool-failed", exc=exc)
+
+
+def _digests_now(user_key: str, project_id: str, spec: dict, node_id: str, content: str) -> Iterator[str]:
+    """What a run of *node_id* as it is now is known by, each as its journal
+    keeps it (``executedCodeSha256``): the digest of its *content*, which a
+    validation and a browser report, then of the code a run sends, where the
+    values of its chips are written in (``reopen.codes_sent_now``). So a new
+    value of a widget is a change, and a chip alone is none."""
+    from utk_curio.backend.app.execution.runtime_journal import normalized_code_sha256
+    from utk_curio.backend.app.runs.reopen import codes_sent_now
+
+    yield normalized_code_sha256(content)
+    with contextlib.suppress(Exception):  # a dataflow with a mistake in it sends nothing to compare
+        yield from map(normalized_code_sha256, codes_sent_now(user_key, project_id, spec, node_id))
 
 
 # web.fetch preview bound: enough to judge an API's shape, small enough to
