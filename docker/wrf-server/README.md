@@ -166,7 +166,7 @@ server touches nothing else that is in the folder. When less than 30 GB are free
 | A run is `failed`, and says that it ran out of memory | The model asked for more than 9 GB. Nothing is wrong with its settings but their size |
 | A run is `failed`, and its log speaks of `cfl` | The model became unstable. A shorter `time_step` in the run's settings helps |
 | A run is `failed`, and says that an hour could not be read | The disk was full, or the server had too little memory. `wrf start` reads the hours again, and nothing is computed anew |
-| `wrf` says that the queue does not answer | `docker logs wrf-queue` has the reason, and `up.sh` starts it again |
+| `wrf` says that the queue does not answer | When Slurm ends it comes back within seconds, and a run goes on meanwhile. When it stays silent, `docker logs wrf-queue` has the reason, and `up.sh` starts the queue anew. A run that goes is then lost |
 
 `docker logs wrf-service` tells what was asked, and what went wrong.
 

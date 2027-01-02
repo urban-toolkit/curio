@@ -70,6 +70,12 @@ fi
 (umask 077 && touch "$PLACE/secrets/keys")
 
 # --- The containers ---
+# A queue that runs and has not answered for 30 seconds does not come back by itself.
+if [ "$(docker container inspect -f '{{.State.Running}}' wrf-queue 2> /dev/null)" = true ] &&
+  ! docker exec wrf-queue timeout 30 sh -c 'until squeue -h; do sleep 1; done' > /dev/null 2>&1; then
+  echo "The queue runs and does not answer, so it is started anew. A run that went is lost."
+  docker restart wrf-queue > /dev/null
+fi
 anew() { # whether the queue's container would be made anew
   [ "$(docker inspect -f '{{.Image}}' wrf-queue)" != "$(docker image inspect -f '{{.Id}}' wrf-queue)" ] ||
     [ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' wrf-queue)" != "$(docker compose config --hash queue | cut -d' ' -f2)" ]
@@ -78,9 +84,9 @@ if docker inspect wrf-queue > /dev/null 2>&1 && [ -n "$(docker exec wrf-queue sq
   stop "A run goes, and this update starts the queue anew, which would end it. Come back when it is done, or end it with wrf stop."
 fi
 docker compose up --detach --quiet-pull
-UP=
-for _ in $(seq 60); do
-  docker exec wrf-queue sinfo -h -o %T 2> /dev/null | grep -Eq 'idle|mixed|allocated' &&
+UP='' END=$((SECONDS + 90))
+while [ "$SECONDS" -lt "$END" ]; do  # Slurm's own commands wait 10 seconds and more for a controller that is not there
+  docker exec wrf-queue timeout 20 sinfo -h -o %T 2> /dev/null | grep -Eq 'idle|mixed|allocated' &&
     docker exec wrf-service python3 /app/server.py tell '{"do": "list"}' > /dev/null 2>&1 && UP=yes && break
   sleep 1
 done

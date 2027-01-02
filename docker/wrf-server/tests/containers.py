@@ -259,8 +259,12 @@ def a_run(curio):
 
 
 def job_of(run_id):
-    """The newest job that the queue has of a run."""
-    return max((job for job in door("states").get("jobs", ()) if job["run"] == run_id), key=lambda job: job["job"], default={"job": None, "state": None, "why": None})
+    """The newest job that the queue has of a run, or one without a number when it has none or does not answer."""
+    try:
+        jobs = door("states").get("jobs", ())
+    except (OSError, ValueError):
+        jobs = ()
+    return max((job for job in jobs if job["run"] == run_id), key=lambda job: job["job"], default={"job": None, "state": None, "why": None})
 
 
 def release(run_id):
@@ -371,6 +375,46 @@ def out_of_memory(curio):
     until("and the queue, which outlived it, brings it to its end", 120, lambda: curio.ask(ensemble)["greedy"]["state"] == "done")
 
 
+def controller(signal):
+    """Send Slurm's controller a signal."""
+    run("docker", "exec", "wrf-queue", "pkill", f"-{signal}", "slurmctld")
+
+
+def a_queue_without_its_slurm(curio):
+    say("Slurm's controller ends while a run goes, and then it hangs")
+    pace(20)
+    ensemble = document(line("goes", 6), line("held", 7))
+    goes, held = (curio.ask(ensemble, send=True, node="9" * 16)[name]["id"] for name in ("goes", "held"))
+    until("the queue holds their jobs", 40, lambda: job_of(goes)["why"] == job_of(held)["why"] == "JobHeldUser")
+    number = re.search(r"(\d+)\s+goes", wrf().stdout)[1]
+    check("one starts", wrf("start", number).returncode == 0)
+    until("its first hour is there", 90, lambda: curio.ask(ensemble)["goes"]["files"])
+    job = job_of(goes)
+    controller("KILL")
+    until("the controller that was killed is back, and the run goes on in the same job", 40, lambda: job["state"] == "RUNNING" and job_of(goes) == job)
+    check("the other job is still on hold", job_of(held)["why"] == "JobHeldUser", job_of(held))
+    until("the run gets to its end", 180, lambda: curio.ask(ensemble)["goes"]["state"] == "done")
+    now = curio.ask(ensemble)
+    check("with every hour, and the other run is on hold", len(now["goes"]["files"]) == 4 and now["held"]["state"] == "on hold", now)
+    logs = run("docker", "logs", "wrf-queue")
+    check("the container's log has what Slurm wrote", "slurmctld: " in logs.stdout + logs.stderr, (logs.stdout + logs.stderr)[-1000:])
+    pace(1)
+
+    before = container("wrf-queue")
+    controller("STOP")
+    check("up.sh starts a queue anew that runs and does not answer", up().returncode == 0 and container("wrf-queue") != before)
+    until("which answers again, and has the other job on hold", 40, lambda: job_of(held)["why"] == "JobHeldUser")
+    check("the other run can go", wrf("drop", re.search(r"(\d+)\s+held", wrf().stdout)[1]).returncode == 0)
+
+
+def a_queue_that_cannot_start():
+    say("Slurm cannot start")
+    run("docker", "exec", "wrf-queue", "sh", "-c", "echo another > /var/spool/slurmctld/clustername")
+    controller("KILL")
+    done = up()
+    check("up.sh says so, with the reason that Slurm gives", done.returncode and "CLUSTER NAME MISMATCH" in done.stdout, done.stdout + done.stderr)
+
+
 def a_new_queue(curio):
     say("A queue that forgot its jobs")
     ensemble = document(line("waits", 3))
@@ -459,7 +503,9 @@ def main(what):
         a_folder_that_moves(curio)
         stopped_and_lost(curio)
         out_of_memory(curio)
+        a_queue_without_its_slurm(curio)
         a_new_queue(curio)
+        a_queue_that_cannot_start()
         check("what was in the folder before is as it was", all((PLACE / path).read_text() == text for path, text in theirs.items()))
     if wrong:
         print(wrf().stdout, *(run("docker", "logs", "--tail", "40", name).stdout for name in ("wrf-service", "wrf-queue")), sep="\n")
