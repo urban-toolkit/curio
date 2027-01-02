@@ -1388,25 +1388,27 @@ def plain_value(envelope):
     return data
 
 
-def read_artifact_value(name: str, **reads):
-    """The value the artifact *name* holds, read with *reads* as
+def read_artifact_value(name: str, *, account: str | None, **reads):
+    """The value the artifact *name* holds, read for *account* with *reads* as
     :func:`_read_envelope` reads one. Each table inside a dict or a list is its
     columns alone, with no rows. Raises :class:`InputReadError`, also when it
     holds more than :data:`INPUT_VALUE_MAX_BYTES`."""
-    return plain_value(_read_envelope(name, {"withoutRows": 1}, INPUT_VALUE_MAX_BYTES, **reads))
+    return plain_value(_read_envelope(name, {"withoutRows": 1}, INPUT_VALUE_MAX_BYTES, account=account, **reads))
 
 
 #: The most bytes of a setup that a run reads of its input.
 SETUP_MAX_BYTES = 256 * 1024
 
 
-def read_setup(name: str, **reads) -> dict:
+def read_setup(name: str, *, account: str | None, **reads) -> dict:
     """What the artifact *name* holds of a setup to ask a server about
-    (``server_runs.SETUP``), and nothing else of it, read with *reads* as
-    :func:`_read_envelope` reads one. Raises ``run_servers.NoAnswer``, whose
-    words the node says, when it cannot be read."""
+    (``server_runs.SETUP``), and nothing else of it, read for *account* with
+    *reads* as :func:`_read_envelope` reads one. Raises
+    ``run_servers.NoAnswer``, whose words the node says, when it cannot be
+    read."""
+    asks = {"only": ",".join(server_runs.SETUP), "maxRows": 1}
     try:
-        body = _read_envelope(name, {"only": ",".join(server_runs.SETUP), "maxRows": 1}, SETUP_MAX_BYTES, **reads)
+        body = _read_envelope(name, asks, SETUP_MAX_BYTES, account=account, **reads)
     except InputReadError as problem:
         raise run_servers.NoAnswer(f"Curio could not read the setup of the node above: {problem}.") from None
     return body["data"] if isinstance(body, dict) and isinstance(body.get("data"), dict) else {}
