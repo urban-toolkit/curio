@@ -1,73 +1,42 @@
 name: WRF server trial
 
-# Every scheme that WRF Settings offers, three hours of weather each, on the image that an earlier run of this workflow
-# built. The first run prepares the land and the weather, and the others take them. Nothing of Curio's is built or tested,
-# and this branch is not for main.
+# The commands that the owner of a server types, one after the other, on a machine of GitHub's: build the image, get the
+# data, start the queue, a run of three hours, a run of 48 hours, and a third one that takes the second one's weather data.
+# Nothing of Curio's is built or tested here, and this branch is not for main.
 on:
   push:
     branches: [tmp/wrf-server-trial]
 
 permissions:
   contents: read
-  actions: read
-
-env:
-  IMAGE_RUN: "53328966683"
 
 jobs:
-  prepare:
+  rehearsal:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: image-mended
-          run-id: ${{ env.IMAGE_RUN }}
-          github-token: ${{ github.token }}
-      - name: Place
+      - name: Room
         run: |
-          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
-          mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-      - run: bash "$HOME/wrf/setup/up.sh"
-      - run: bash "$HOME/wrf/setup/get_data.sh" 20220331 00 3
-      - run: bash wrf/trial.sh "$HOME/wrf" kessler
-      - name: What was prepared
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / /mnt; free -g; lscpu | grep -E 'Model name|^CPU\(s\)'
+          mkdir -p "$HOME/wrf" && cp -R wrf/setup "$HOME/wrf/setup"
+      - name: 4. Build the image and get the data
         run: |
-          cd "$HOME/wrf/runs/trial/kessler" && tar cf "$GITHUB_WORKSPACE/prepared.tar" prepared.json geo_em.* FILE:* met_em.*
-          ls -l "$GITHUB_WORKSPACE/prepared.tar"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: prepared
-          path: prepared.tar
-          retention-days: 3
-
-  schemes:
-    needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 330
-    strategy:
-      fail-fast: false
-      matrix:
-        runs:
-          - wsm3 eta-ferrier wsm6 goddard
-          - thompson bmj grell-freitas grell-3d
-          - grell-devenyi ysu myj mrf
-          - boulac mm5-old 5-layer
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with:
-          name: image-mended
-          run-id: ${{ env.IMAGE_RUN }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v7
-        with:
-          name: prepared
-      - name: Place
-        run: |
-          zstd -q -d -c image.tar.zst | docker load && rm image.tar.zst
-          mkdir -p "$HOME/wrf/runs" && cp -R wrf/setup "$HOME/wrf/setup" && cp -R wrf/trial-runs/trial "$HOME/wrf/runs/trial"
-          tar xf prepared.tar -C "$HOME/wrf/runs/trial/kessler"
-      - run: bash "$HOME/wrf/setup/up.sh"
-      - run: bash wrf/trial.sh "$HOME/wrf" ${{ matrix.runs }}
+          bash "$HOME/wrf/setup/get_data.sh" > data.txt 2>&1 & data=$!
+          docker build --build-arg JOBS=4 -t wrf:4.8.1 "$HOME/wrf/setup" > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          docker image ls wrf:4.8.1
+          docker run --rm wrf:4.8.1 grep -n 'sqs(k) = zero' /opt/WRF/phys/module_bl_mynnedmf_driver.f90
+          wait "$data" || { cat data.txt; exit 1; }
+          tail -3 data.txt; df -h / | tail -1
+      - name: 5. Start the queue
+        run: bash "$HOME/wrf/setup/up.sh"
+      - name: 6. The 3-hour run
+        run: bash wrf/rehearse.sh "$HOME/wrf" rio-2022/test_3h
+      - name: 7. The 48-hour run
+        run: bash wrf/rehearse.sh "$HOME/wrf" rio-2022/root
+      - name: 7. Its child takes the weather data
+        run: bash wrf/rehearse.sh "$HOME/wrf" rio-2022/bmj real
+      - name: What is on the disk
+        if: always()
+        run: du -sh "$HOME"/wrf/runs/*/* "$HOME"/wrf/gfs "$HOME"/wrf/land; df -h / | tail -1
