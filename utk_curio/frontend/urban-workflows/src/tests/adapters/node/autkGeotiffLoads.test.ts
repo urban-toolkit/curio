@@ -98,6 +98,7 @@ class mockAutkDb {
   getLayersMetadata() {
     return (this.layers.get(this.workspace) ?? []).map((name) => ({ name, type: "polygons", source: "geojson", columns: [] }));
   }
+  getTablesMetadata() { return this.getLayersMetadata(); }
   getLayer() { return Promise.resolve(JSON.parse(JSON.stringify(EXTENT))); }
   getWorkspaceConfiguration() { return { crs: "EPSG:3395", precisionGrid: 0.01 }; }
   loadGeoTiff(params: any) {
