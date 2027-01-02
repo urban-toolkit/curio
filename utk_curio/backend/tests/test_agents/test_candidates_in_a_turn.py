@@ -159,6 +159,7 @@ def _streams(client, headers, project, user, monkeypatch, written: str) -> tuple
     events = client.post(f"/api/agents/projects/{project}/attachments/{att}/run/stream", json={"message": "go"},
                          headers=headers).get_data(as_text=True).strip().split("\n\n")
     read = [dict(line.split(": ", 1) for line in event.splitlines() if ": " in line) for event in events]
+    assert read[-1]["event"] == "done", read[-1]
     return json.loads(read[-1]["data"]), [json.loads(one["data"])["text"] for one in read if one["event"] == "delta"]
 
 
