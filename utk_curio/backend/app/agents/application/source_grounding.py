@@ -123,16 +123,39 @@ SYNTHETIC_ASKS: tuple[re.Pattern, ...] = (
 #: the :data:`_NO_REACH` words before it: "No synthetic data", "do not use
 #: fake data", "without dummy data", "non-synthetic". A word ending in "n't"
 #: says no too.
-_NO_WORDS = frozenset({"no", "not", "never", "nor", "without", "non", "dont", "doesnt", "didnt", "cant", "wont"})
+_NO_WORDS = frozenset({
+    "no", "not", "never", "nor", "without", "non", "dont", "doesnt", "didnt", "cant", "wont", "cannot", "none",
+    "nothing", "neither", "avoid", "unacceptable", "forbidden",
+})
 #: The pairs of words that do the same: "instead of made-up numbers".
 _NO_PAIRS = (("instead", "of"), ("rather", "than"))
 _NO_REACH = 5
+#: The words that start over after a no said of something else ("No real data
+#: exists yet, so use synthetic data"); the verbs that do in a sentence that
+#: lists nothing with "or"; those a clause says something of its subject by;
+#: and those that say a no after the ask is of another thing, or say yes.
+_STARTS_OVER = frozenset({
+    "so", "but", "then", "just", "please", "instead", "therefore", "can", "could", "would", "will", "go", "let's",
+})
+_ASKING = frozenset({
+    "use", "make", "making", "generate", "create", "give", "fill", "add", "need", "want", "try", "build", "load", "take",
+    "invent", "inventing", "fabricate",
+})
+_SAYS_OF_IT = frozenset({
+    "is", "are", "was", "were", "will", "would", "can", "could", "should", "must", "may", "do", "does", "cannot",
+    "now", "instead",
+})
+_OF_ANOTHER = frozenset({
+    "that", "which", "who", "whose", "where", "when", "if", "because", "since", "as", "while", "until", "unless",
+    "though", "so", "but", "fine", "ok", "okay", "good", "enough", "instead",
+})
 #: The markers that also name a file of the user's: "the sample data I
 #: uploaded" is no ask for made-up data when an upload or an import is said
 #: right around it.
 _OWN_FILE_MARKERS = ("sample data", "example data")
 _BROUGHT_IN = frozenset({"upload", "uploads", "uploaded", "uploading", "import", "imports", "imported", "importing"})
 _CLAUSE_END_RE = re.compile(r"[.!?;:,\n]")
+_SENTENCE_END_RE = re.compile(r"[.!?;:\n]")
 _SAID_WORD_RE = re.compile(r"[a-z0-9]+(?:['’][a-z]+)?")
 
 #: Bounds — a source list is display metadata, never a document.
@@ -1573,7 +1596,7 @@ def picks_listed(confirmed: object, ctx: GroundingContext | None) -> object:
 
 def synthetic_requested(texts: list[str] | tuple[str, ...], params: dict | None = None) -> bool:
     """True when the USER asked for made-up data in their own words: a
-    marker or an ask of one of *texts* that no word before it says no to
+    marker or an ask of one of *texts* that its sentence does not say no to
     (:func:`_said_no_to`), and, for "sample data" or "example data", that
     names no file the user uploaded or imported (:func:`_brought_in`). A
     model's ``synthetic`` declaration counts for nothing: *params* is
@@ -1586,7 +1609,7 @@ def _asks_for_made_up_data(text: str) -> bool:
     lowered = text.lower()
     for marker in SYNTHETIC_MARKERS:
         for found in re.finditer(re.escape(marker), lowered):
-            if _said_no_to(lowered[:found.start()]):
+            if _said_no_to(lowered, *found.span()):
                 continue
             if marker in _OWN_FILE_MARKERS and _brought_in(lowered[:found.start()], lowered[found.end():]):
                 continue
@@ -1596,22 +1619,51 @@ def _asks_for_made_up_data(text: str) -> bool:
             # An ask's match may start with the punctuation that ends the
             # clause before it: the words before are read from its own.
             start = found.start() + len(found.group()) - len(found.group().lstrip(" \t\n.!?;:"))
-            if not _said_no_to(lowered[:start]):
+            if not _said_no_to(lowered, start, found.end()):
                 return True
     return False
 
 
-def _said_no_to(before: str) -> bool:
-    """Whether *before*, the lowercased text up to an ask, says no to it:
-    one of :data:`_NO_WORDS`, or a word ending in "n't", among the last
-    :data:`_NO_REACH` words of its clause, or a pair of :data:`_NO_PAIRS`
-    there. A no in an earlier clause says no to something else: "No real
-    data exists yet, so use synthetic data" asks."""
-    words = [w.replace("’", "'") for w in _SAID_WORD_RE.findall(_CLAUSE_END_RE.split(before)[-1])]
-    near = words[-_NO_REACH:]
-    if any(word in _NO_WORDS or word.endswith("n't") for word in near):
+def _words_said(text: str) -> list[str]:
+    return [word.replace("’", "'") for word in _SAID_WORD_RE.findall(text)]
+
+
+def _says_no(word: str) -> bool:
+    return word in _NO_WORDS or word.endswith("n't")
+
+
+def _said_no_to(text: str, start: int, end: int) -> bool:
+    """Whether the sentence of the ask at *start* to *end* of *text*,
+    lowercased, says no to it:
+
+    - before it: a word of :data:`_NO_WORDS`, or one ending in "n't", among the
+      last :data:`_NO_REACH` words of its clause, or a pair of
+      :data:`_NO_PAIRS` there, or any such word since the last "and";
+    - before the list it is in: "not estimated, made-up or synthetic". A no
+      said of something else is followed by a word that starts over, or asks:
+      "No real data exists yet, so use synthetic data" asks;
+    - after it, of it: "synthetic data is not acceptable".
+
+    One that can be read both ways is a no: rows made up for a person who
+    asked for real ones are worse than a question."""
+    before = _SENTENCE_END_RE.split(text[:start])[-1]
+    near = _words_said(before.split(",")[-1])[-_NO_REACH:]
+    if any(map(_says_no, near)) or any(pair in _NO_PAIRS for pair in zip(near, near[1:])):
         return True
-    return any(pair in _NO_PAIRS for pair in zip(near, near[1:]))
+    *earlier, clause = map(_words_said, re.split(r",|\band\b", before))
+    rest, *later = map(_words_said, _SENTENCE_END_RE.split(text[end:])[0].split(","))
+    first, after = _words_said(text[start:end])[:1], sum(later, rest)
+    noes = [at for at, word in enumerate(clause) if _says_no(word)]
+    if _STARTS_OVER.intersection(clause[noes[-1]:] if noes else clause + first):
+        return False
+    listed = bool({"or", "nor"}.intersection(clause + after))
+    if noes or any(map(_says_no, sum(earlier, []))) and (
+            listed or not (_ASKING.intersection(clause) or _SAYS_OF_IT.intersection(rest))):
+        return True
+    said = after if listed else rest
+    at = next((at for at, word in enumerate(said) if _says_no(word)), None)
+    return at is not None and not _ASKING.intersection(clause + first) and not _OF_ANOTHER.intersection(said[:at]) and (
+        said[at].endswith("n't") or bool(_SAYS_OF_IT.intersection(said[:at + 1])))
 
 
 def _brought_in(before: str, after: str) -> bool:
