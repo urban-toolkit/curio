@@ -143,7 +143,8 @@ def test_there_are_two_requests_and_no_other(place, port):
 
 @pytest.mark.parametrize("top, words", [
     ({"run_wrf.py": "import os"}, "'run_wrf.py' was unexpected"), ({"runs": [{"name": "../../door"}]}, "does not match"),
-    ({"namelist": {"fdda": {"gfdda_inname": "/setup/job.sh"}}}, "gfdda_inname is a text"), ({"namelist": {"time_control": {"restart": True}}}, "no setting of time_control"),
+    ({"namelist": {"fdda": {"gfdda_inname": "/setup/job.sh"}}}, "gfdda_inname is a text"),
+    ({"namelist": {"time_control": {"restart": True}}}, "no setting of time_control"),
 ])
 def test_what_names_a_program_a_file_or_a_folder_is_refused(place, port, top, words):
     status, said = port.ask(ensemble("root", **top))

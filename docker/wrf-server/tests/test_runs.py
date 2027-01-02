@@ -481,7 +481,8 @@ def test_a_forecast_in_trouble_holds_no_other_up(place, archive):
     place.work.look()
     for run in runs.values():
         place.start(run)
-    archive.files.update({f"/gfs.{day}/00/atmos/gfs.t00z.pgrb2.0p25.f{hour:03d}": content for day, content in (("20220331", b"cut off"), ("20220401", b"GRIB7777")) for hour in (0, 3)})
+    for day, content in (("20220331", b"cut off"), ("20220401", b"GRIB7777")):
+        archive.files.update({f"/gfs.{day}/00/atmos/gfs.t00z.pgrb2.0p25.f{hour:03d}": content for hour in (0, 3)})
     place.work.fetch()
     assert [(place.path / "gfs" / day / "00-3.ready").exists() for day in ("20220331", "20220401")] == [False, True]
 

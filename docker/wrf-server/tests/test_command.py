@@ -77,7 +77,8 @@ def test_no_control_character_of_an_answer_reaches_the_terminal(machine):
     assert (done.returncode, done.stdout) == (1, " [2Jno\n")
 
 
-@pytest.mark.parametrize("words", [("start",), ("start", "all"), ("start", "-1"), ("stop", "12;reboot"), ("drop", "--of"), ("explode", "1"), ("key",), ("start", "1" * 10)])
+@pytest.mark.parametrize("words", [("start",), ("start", "all"), ("start", "-1"), ("stop", "12;reboot"), ("drop", "--of"), ("explode", "1"), ("key",),
+                                   ("start", "1" * 10)])
 def test_what_it_does_not_know_it_asks_nobody(machine, words):
     done, asked = machine(*words, tell={"text": "yes"})
     assert done.returncode and asked == [] and "wrf start 12 13" in done.stderr

@@ -201,7 +201,8 @@ class Desk:
         if self.work.queue_says:
             lines.append(f"The queue does not answer: {self.work.queue_says}")
         for address, (times, last) in list(self.turned_away.items()):
-            lines.append(f"{address} was turned away {'once' if times == 1 else f'{times:,} times'}, last on {gmt(last)}. up.sh --allow names the addresses that may ask.")
+            often = "once" if times == 1 else f"{times:,} times"
+            lines.append(f"{address} was turned away {often}, last on {gmt(last)}. up.sh --allow names the addresses that may ask.")
         return "\n".join(lines)
 
 

@@ -79,10 +79,11 @@ def test_the_files_of_a_run_have_its_id_in_the_place_of_its_name_and_hold_no_pro
     ({"boundaryData": "ECMWF"}, "root: this server has boundary data of GFS alone."),
     ({"domains": {"boxes": [[-50, -27.5, -38, -17]], "cellSize": 2500}},
      "million cells, and this server takes 3 million. Make the boxes smaller or the cells larger."),
-    ({"period": {"start": "2022-03-31T00:00Z", "hours": 384}, "domains": {"boxes": [[-50, -27.5, -38, -17], [-47.2, -25, -40.6, -20.3], [-44.6, -23.6, -41.6, -21.9]], "cellSize": 18000},
-      "runs": [{"name": f"r{number}"} for number in range(40)]},
+    ({"period": {"start": "2022-03-31T00:00Z", "hours": 384}, "runs": [{"name": f"r{number}"} for number in range(40)],
+      "domains": {"boxes": [[-50, -27.5, -38, -17], [-47.2, -25, -40.6, -20.3], [-44.6, -23.6, -41.6, -21.9]], "cellSize": 18000}},
      "These runs would leave 46,200 files, and Curio takes 20,000 of one node. Ask for fewer runs, hours or domains."),
-    ({"period": {"start": "2022-03-31T00:00Z", "hours": 384}, "domains": {"boxes": [[-50, -27.5, -38, -17]], "cellSize": 9000}, "runs": [{"name": f"r{number}"} for number in range(12)]},
+    ({"period": {"start": "2022-03-31T00:00Z", "hours": 384}, "runs": [{"name": f"r{number}"} for number in range(12)],
+      "domains": {"boxes": [[-50, -27.5, -38, -17]], "cellSize": 9000}},
      "GB of files, and Curio takes 2 GB of one node. Ask for fewer runs, hours or domains."),
 ])
 def test_a_document_is_refused_in_words(checks, top, words):

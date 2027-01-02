@@ -234,7 +234,8 @@ def a_run(curio):
     check("asked again, they are not new", not any(one["new"] for one in curio.ask(ensemble, send=True).values()))
     root = said["root"]["id"]
     until("the queue holds their jobs", 40, lambda: [job["why"] for job in door("states")["jobs"]] == ["JobHeldUser"] * 2)
-    refused = [door(words) for words in (f"release {root}", f"submit {root} --hold", "submit ../../../etc", "states ", "", f"start {root}", f"stop {root};reboot")]
+    others = (f"release {root}", f"submit {root} --hold", "submit ../../../etc", "states ", "", f"start {root}", f"stop {root};reboot")
+    refused = [door(words) for words in others]
     check("the door takes no other request, and none that releases a job", all("refused" in one for one in refused), refused)
     check("and a run that it has a job for gets no second one", len(door(f"submit {root}")["jobs"]) == 2)
     time.sleep(5)
@@ -247,7 +248,8 @@ def a_run(curio):
     done = wrf("start", "1", "2")
     check("wrf start says when each starts", done.stdout == " 1    root   starts now\n 2    bmj   starts after 1, and takes its weather data\n", done.stdout + done.stderr)
     until("the run is done", 180, lambda: (now := curio.ask(ensemble))["root"]["state"] == "done" and now["root"])
-    check("a script in the folder of the run was not run", not (SHARED / root / "ran").exists() and "the run is whole" in wrf("log", "1").stdout, wrf("log", "1").stdout)
+    log = wrf("log", "1").stdout
+    check("a script in the folder of the run was not run", not (SHARED / root / "ran").exists() and "the run is whole" in log, log)
     until("so is the one after it", 180, lambda: curio.ask(ensemble)["bmj"]["state"] == "done")
     check("which took the weather data of the first", "taken from" in wrf("log", "2").stdout and "ungrib" in wrf("log", "2").stdout, wrf("log", "2").stdout)
     files = curio.ask(ensemble)["root"]["files"]
@@ -331,10 +333,12 @@ from rasterio.warp import transform_bounds
 for path in sorted(Path("/small").glob("*.tif")):
     with rasterio.open(path) as small:
         bands = dict(zip(small.descriptions, small.read()))
-        print(path.name, small.tags()["time"], small.width, small.height, " ".join(f"{name}={numpy.nanmin(band):.1f}..{numpy.nanmax(band):.1f}" for name, band in bands.items()))
+        print(path.name, small.tags()["time"], small.width, small.height,
+              " ".join(f"{name}={numpy.nanmin(band):.1f}..{numpy.nanmax(band):.1f}" for name, band in bands.items()))
         west, south, east, north = transform_bounds(small.crs, 4326, *small.bounds)
         assert -51 < west < east < -37 and -28.5 < south < north < -16, (west, south, east, north)
-        assert numpy.nanmin(bands["rain"]) == 0 and numpy.nanmax(bands["rain"]) < 200 and -10 < numpy.nanmin(bands["temperature"]) < numpy.nanmax(bands["temperature"]) < 45
+        assert numpy.nanmin(bands["rain"]) == 0 and numpy.nanmax(bands["rain"]) < 200
+        assert -10 < numpy.nanmin(bands["temperature"]) < numpy.nanmax(bands["temperature"]) < 45
         assert -25 < numpy.nanmean(bands["temperature_500"]) < 5 and 0 <= numpy.nanmin(bands["humidity_850"]) and numpy.nanmax(bands["humidity_850"]) <= 100
         assert numpy.nanmax(abs(bands["wind_east_300"])) < 120 and numpy.isfinite(bands["temperature"]).all()
 """
@@ -366,7 +370,7 @@ def model():
         return now["state"] in ("done", "failed", "stopped") and now
 
     ended = until("the run ends", 60 * 60, state)
-    check(f"each of {len(took)} asks was answered in two seconds while the model ran, as a dataflow that opens waits: {max(took, default=0):.2f} s at most", took and max(took) < 2)
+    check(f"each of {len(took)} asks was answered within two seconds while the model ran, {max(took, default=0):.2f} s at most", took and max(took) < 2)
     print(wrf("log", "1").stdout)
     check("it is done, with the files of four hours and three domains", ended and ended["state"] == "done" and len(ended["files"]) == 12, ended)
     small = MADE / "small"
