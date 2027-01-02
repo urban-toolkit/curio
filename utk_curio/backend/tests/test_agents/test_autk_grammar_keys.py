@@ -146,7 +146,9 @@ def test_a_document_is_told_only_the_files_sentences():
     shared = _shared()
     shapes = [
         re.compile("^" + re.sub(r"\\\{\w+\\\}", ".*", re.escape(template)) + "$")
-        for template in (shared["renamedKey"], shared["notRunYetKey"], shared["tilesOnTerrain"])
+        for template in (
+            shared["renamedKey"], shared["notRunYetKey"], shared["tilesOnTerrain"], shared["askedElsewhere"], shared["notConnected"],
+        )
     ]
     for case in json.loads(CASES_FILE.read_text(encoding="utf-8")).get("keys", []):
         said = contracts.autk_key_problem(case["spec"])
