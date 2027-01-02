@@ -37,6 +37,7 @@ from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import followed_names
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
+from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import doc_mapping
@@ -761,7 +762,8 @@ def _land_dataflow_plan(user_key: str, project_id: str, loop_ctx: dict, spec: di
     text, lines = _plan_landed_lines(live, steps.created, steps.edges, steps.removed_nodes, steps.removed_edges,
                                      steps.node_runs, steps.attached, steps.scenarios, steps.joined_with_new(),
                                      templates=templates,
-                                     took=[(steps.named(took), name) for name, took in steps.taken], fed=fed)
+                                     took=[(steps.named(took), name) for name, took in steps.taken], fed=fed,
+                                     sources=_sources_said(user_key, project_id, live, steps.created))
     left_undone = None
     if left is not None:
         what, gone = steps.left_undone(), steps.named(left.gone)
@@ -2620,10 +2622,34 @@ def _widgets_said(created_nodes: list) -> str:
     return " " + agent_text.message("change.plan-widgets", widgets="; ".join(held))
 
 
+def _sources_said(user_key: str, project_id: str, spec: dict, created_nodes: list) -> str:
+    """Where the rows of each data-loading node a plan just added come from,
+    for the model (``grounding.planned_sources``): what settles its source,
+    or that its Dataset Finder searches for one; then what to do with such a
+    node when the person described its rows, which no search finds. Nothing
+    when they cannot be read: the plan landed, and its result says the rest."""
+    try:
+        found = agents_grounding.planned_sources(user_key, project_id, spec, created_nodes)
+    except Exception:  # noqa: BLE001 - a plan that landed is never reported as failed
+        log.warning("The sources of the plan's data-loading nodes were not read", exc_info=True)
+        found = []
+    if not found:
+        return ""
+    searched = [str(node["id"]) for node, source in found if source is None]
+    said = " " + agent_text.message("change.plan-sources", sources="; ".join(
+        f"{str(node.get('title') or node['id'])!r}: {source or agent_text.message('change.plan-source-searched')}"
+        for node, source in found
+    ))
+    if searched:
+        said += " " + agent_text.message("change.plan-sources-described", nodes=", ".join(searched))
+    return said
+
+
 def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, remove_node_set: set,
                        removed_edge_ids: set, node_runs: dict, attached_results: list,
                        created_scenarios: list = (), joined_scenarios: list = (), *,
-                       templates: dict | None = None, took: list = (), fed: str = "") -> tuple[str, list[str]]:
+                       templates: dict | None = None, took: list = (), fed: str = "",
+                       sources: str = "") -> tuple[str, list[str]]:
     """What a landed plan did, for the model and for its card, on *spec*, the
     dataflow as it is once the plan landed: truthful for connections
     (dev/112), the topology verdict the agent needs to confirm a fix instead
@@ -2633,8 +2659,9 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
     the nodes, named, and the scenario's name), and, for the model alone,
     *fed*, what each scenario it saved or put nodes in feeds, and each other
     one that feeds other nodes than before the plan
-    (``plan_scenarios.fed_said``), and the widgets its new nodes hold
-    (:func:`_widgets_said`)."""
+    (``plan_scenarios.fed_said``), the widgets its new nodes hold
+    (:func:`_widgets_said`), and *sources*, where the rows of its
+    data-loading nodes come from (:func:`_sources_said`)."""
     removed_summary = _removal_phrase(len(remove_node_set), len(removed_edge_ids))
     topology = _topology_clause(spec, templates=templates)
     scenario_summary = (
@@ -2651,7 +2678,7 @@ def _plan_landed_lines(spec: dict, created_nodes: list, created_edges: list, rem
     text = (
         f"the plan added {count_label(len(created_nodes), 'node')} and "
         f"{count_label(len(created_edges), 'connection')}{removed_summary}.{scenario_summary}"
-        f"{' ' + fed if fed else ''}{_widgets_said(created_nodes)} {topology}"
+        f"{' ' + fed if fed else ''}{_widgets_said(created_nodes)}{sources} {topology}"
     )
     lines = [
         f"+{count_label(len(created_nodes), 'node')} · +{count_label(len(created_edges), 'connection')}"

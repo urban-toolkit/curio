@@ -1353,7 +1353,11 @@ class TestResearcher:
         # 2026-12-22: a chart linked directly marks its own selection in
         # "interacted" too, so a pool goes between views no longer for a chart
         # that colors its own selection by it (owner, 12-22).
-        "3cfb4c67cad5222f2a2f6c17b539390d2140a0f642f2b828288262c2e91b5b9f"
+        # 2027-01-01: the intent of a node whose rows the user described, and
+        # named no source of, says synthetic, and facts of the real world
+        # never do; a plan's result says where each loader's rows come from,
+        # and the next plan puts right one it left out (rules 5 and 7).
+        "fed1094a56bd24e1fd44ff7f7b4edac06b6121e9854482efa574d3930c8054d0"
     )
 
     def test_manifest_surface(self):
