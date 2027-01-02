@@ -67,7 +67,8 @@ def _kept(value: object, keys: Mapping[str, str] | None = None, *, cut: bool = T
 
 
 def _dtype_of(values: list) -> str:
-    """A column's dtype, named from what the preview actually holds."""
+    """A column's dtype, named from what the preview actually holds:
+    ``unknown`` when no row it read holds a value."""
     for value in values:
         if value is None:
             continue
@@ -118,13 +119,13 @@ def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, st
     features."""
     features = data.get("features")
     features = features if isinstance(features, list) else []
-    props = {}
-    for feature in features[:MAX_SAMPLE_ROWS]:
-        if isinstance(feature, dict) and isinstance(feature.get("properties"), dict):
-            props.update(feature["properties"])
-    names = [str(k) for k in list(props.keys())[:MAX_COLUMNS]]
+    props: dict[str, list] = {}
+    for feature in features:
+        for name, value in ((feature.get("properties") if isinstance(feature, dict) else None) or {}).items():
+            props.setdefault(str(name), []).append(value)
+    names = list(props)[:MAX_COLUMNS]
     shown = {name: _kept(name, keys, cut=False) for name in names}
-    columns = [{"name": shown[name], "dtype": _dtype_of([props.get(name)])} for name in names]
+    columns = [{"name": shown[name], "dtype": _dtype_of(props[name])} for name in names]
     columns.append({"name": "geometry", "dtype": "geometry"})
     sample = []
     for feature in features[:most]:
@@ -283,9 +284,9 @@ def leaves_out(schema: object) -> bool:
     return any(leaves_out(part) for part in schema.get("parts") or [])
 
 
-def _columns_in(schema: dict) -> list[dict]:
+def columns_in(schema: dict) -> list[dict]:
     """The columns a summary names, those of its parts, at any depth, among them."""
-    return [*(schema.get("columns") or []), *(each for part in schema.get("parts") or [] for each in _columns_in(part))]
+    return [*(schema.get("columns") or []), *(each for part in schema.get("parts") or [] for each in columns_in(part))]
 
 
 def _kinds_of(upstream_outputs: list | None) -> dict[str, set]:
@@ -294,7 +295,7 @@ def _kinds_of(upstream_outputs: list | None) -> dict[str, set]:
     schemas = [row.get("schema") for row in upstream_outputs or [] if isinstance(row, dict)]
     kinds: dict[str, set] = {}
     if not any(map(leaves_out, schemas)):
-        for column in (column for schema in schemas for column in _columns_in(schema)):
+        for column in (column for schema in schemas for column in columns_in(schema)):
             kinds.setdefault(column["name"], set()).add(column.get("dtype"))
     return kinds
 

@@ -129,8 +129,17 @@ def _sampled_rows(summary: dict | None) -> list[dict]:
     return [row for one in [summary, *parts] for row in one.get("sampleRows") or [] if isinstance(row, dict)]
 
 
+def _with_values(summary: dict | None) -> set[str]:
+    """The columns a row of the preview holds a value of, as their dtype says:
+    the rows a summary shows are the first few of those."""
+    return {column["name"] for column in upstream_schema.columns_in(summary or {})
+            if column.get("dtype") not in (None, "unknown", "geometry")}
+
+
 def null_columns(summary: dict | None) -> list[str]:
-    """Columns whose every SAMPLED value is null (memo dev/137).
+    """Columns whose every SAMPLED value is null (memo dev/137): in every row
+    the preview read, past those the summary shows, so a mean of four rows,
+    blank in the first three, is none.
 
     dev/133's own **F1**: a result can be non-empty and still contain nothing.
     The owner's `7a27b702` is the proof — a ``how="left"`` join on keys that
@@ -142,11 +151,11 @@ def null_columns(summary: dict | None) -> list[str]:
     what the evidence supports, and that is what the refusal says. A summary
     with no sample rows yields nothing — an unverifiable claim is never made.
     """
-    samples = _sampled_rows(summary)
+    samples, filled = _sampled_rows(summary), _with_values(summary)
     empty: list[str] = []
     for name in column_names(summary):
         seen = [row[name] for row in samples if name in row]
-        if seen and all(value is None for value in seen):
+        if seen and name not in filled and all(value is None for value in seen):
             empty.append(name)
     return empty
 
@@ -312,7 +321,7 @@ def created_null_columns(
         return []
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
     told = bool(inputs) and all(says_its_columns(schema) for schema in inputs)
-    blank = all(value is None for row in _sampled_rows(summary) for value in row.values())
+    blank = not _with_values(summary) and all(value is None for row in _sampled_rows(summary) for value in row.values())
     if blank and code is not None and not told:
         return nulls
     arrived_empty: set = set()

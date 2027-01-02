@@ -341,6 +341,30 @@ class TestNullColumnsAreEmptinessToo:
         frames = _three({"kind": "frame", "gps_lat": None, "t_s": 0.25})
         assert rs.created_null_columns(frames, survey, code=code) == its_doing
 
+    @pytest.mark.parametrize("held", ["dataframe", "geodataframe", "dict"])
+    def test_a_column_filled_from_its_fourth_row_on_is_not_blank(self, held):
+        """A mean of four rows has none for the first three, which is all a
+        summary shows of the five a preview reads. It was refused."""
+        from utk_curio.backend.app.agents.domain import upstream_schema as us
+
+        rows = {"day": [1, 2, 3, 4, 5], "mean": [None, None, None, 2.5, 3.5], "gaps": [None] * 5}
+        frame = {"dataType": "dataframe", "data": rows, "totalRows": 365}
+        points = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [
+            {"geometry": {"type": "Point"}, "properties": {name: values[at] for name, values in rows.items()}}
+            for at in range(5)]}}
+        summary = us.summarize({"dataframe": frame, "geodataframe": points,
+                                "dict": {"dataType": "dict", "data": {"daily": frame}}}[held])
+        code = 'daily = load()\ndaily["mean"] = daily["day"].rolling(4).mean()\ndaily["gaps"] = None\nreturn daily'
+        assert rs.null_columns(summary) == ["gaps"]
+        assert rs.created_null_columns(summary, None, code=code) == ["gaps"]
+
+    def test_rows_blank_in_the_first_three_alone_hold_something(self):
+        """A table lagged by three rows, which its code returns whole."""
+        from utk_curio.backend.app.agents.domain import upstream_schema as us
+
+        lagged = us.summarize({"dataType": "dataframe", "data": {"rain": [None, None, None, 1.0, 2.0]}})
+        assert rs.created_null_columns(lagged, None, code='return curio_load_data("data.a")') == []
+
     def test_no_sample_rows_means_no_claim(self):
         assert rs.null_columns(dict(self.JOINED, sampleRows=[])) == []
         assert rs.null_columns({"kind": "table", "rowCount": 5}) == []
