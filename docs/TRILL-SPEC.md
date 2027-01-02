@@ -60,9 +60,10 @@ handle resizes it, 250 by 40 when absent; the node opens back at `width` and
 `height`.
 
 `metadata.packageTemplateConfig` is what the node settings modal saved for the
-node: its title, description, editor mode, engine, which editor tabs it shows,
-and its ports. It is absent until the modal saves. It does not repeat the
-node's code, which is `content`, and its ports carry no ids.
+node: its title, description, summary, editor mode, engine, which editor tabs it
+shows, and its ports. It is absent until the modal saves. It does not repeat the
+node's code, which is `content`, and its ports carry no ids. Its `summary` is
+absent while the node says what its template does.
 
 `metadata.dataPool` holds a Data Pool's two conflict modes,
 `{insideChart, betweenCharts}`, each `OVERWRITE`, `MERGE_AND` or `MERGE_OR`.

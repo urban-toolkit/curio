@@ -40,11 +40,31 @@ environment but the models and the jobs, so ``CURIO_SEARCH_URL``, the URL its
 workers' web.search asks, and ``CURIO_EVAL_SEARCH``, the words its
 ``run.json`` names that search with, reach it as the workflow hands them to
 the container.
+
+Whole builds, which models make on a live Curio in a container of its own,
+take three steps of their own, on the runner with that image's Python:
+
+- ``endpoint --out <folder> --to <file>``: with the three variables above,
+  probes each model and writes the file a hosted Curio reads its models from
+  (``--llm-endpoint-file``), which only its owner reads, with those that
+  answered. A capture, which asks no model, never runs it.
+- ``build --scope <file> --out <folder> --backend <URL> --page <URL>``: has
+  ``agent_eval.py run`` drive that Curio, a process for each model that
+  answered, side by side, into ``results/<model>/``, or, for a capture, one
+  process that runs the dataflows Curio ships (``--shipped``). It holds
+  neither the key nor the base URL, and hands on neither.
+- ``builds-report --scope <file> --out <folder> --project <name>``: whatever
+  the builds came to, keeps the container's own logs under ``logs/``, scrubbed
+  as a runner's lines are, counts each build's tokens from its account's
+  ledger there, writes the report (``scripts/builds_report.py``), and removes
+  every file that holds the key, the base URL or its host, which fails the
+  run.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -71,6 +91,12 @@ SUMMARY_ARTIFACTS = {"text": "skill-evals-summary", "visual": "skill-evals-visua
 WORKFLOW = "skill-evals.yml"
 #: The name a capture's one run goes by, which asks no model (``skill_eval_runner._no_endpoint``).
 NO_MODEL = "no-model"
+#: The set of a scope of whole builds, and how many each model makes at once when CURIO_EVAL_JOBS does not say.
+BUILDS, BUILDS_JOBS = "builds", "2"
+#: What the steps of whole builds tell the next one: how each model's probe went, and how its builds ended.
+PROBES, EXITS = "probes.json", "exits.json"
+#: What API Settings calls the endpoint a build's Curio is given.
+ENDPOINT_NAME = "Evaluation"
 
 ENV_MODELS = "CURIO_EVAL_MODELS"
 ENV_JOBS = "CURIO_EVAL_JOBS"
@@ -79,6 +105,8 @@ ENV_API_KEY = "CURIO_EVAL_API_KEY"
 #: The benchmark's graders, which the workers read (``skill_eval_worker.ENV_GRADER``): one model, or a
 #: JSON list of them in order, the best first. Each model is graded by the first that is not itself.
 ENV_GRADER = "CURIO_EVAL_GRADER_MODEL"
+#: What ``agent_eval.py run`` asks for before it asks a model anything (``live.LIVE_ENV_FLAG``).
+LIVE = "CURIO_EVAL_LIVE"
 
 
 def _say(text: str) -> None:
@@ -232,22 +260,21 @@ def _limits() -> str:
     return f"memory limit {memory}, {os.cpu_count()} CPUs"
 
 
-def _runners(out: Path, jobs: dict[str, int], own: dict[str, dict], scrub) -> dict[str, int]:
-    """Run ``agent_eval.py skills --scope`` for each model of *own*, side by
-    side, with *jobs* workers and variables of its own; each one's exit code."""
+def _side_by_side(out: Path, calls: dict[str, tuple[list[str], dict]], scrub) -> dict[str, int]:
+    """Run ``agent_eval.py`` for each model of *calls*, side by side, with its
+    own arguments and environment, into ``results/<model>/``; each one's exit code."""
     sys.path.insert(0, str(HERE))
     import skill_evals_report as report
 
-    env = {key: value for key, value in os.environ.items() if key not in (ENV_MODELS, ENV_JOBS)}
     processes: dict[str, subprocess.Popen] = {}
     threads = []
-    for model, variables in own.items():
+    for model, (arguments, env) in calls.items():
         folder = out / "results" / report.slug(model)
         folder.mkdir(parents=True, exist_ok=True)
-        command = [sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "agent_eval.py"), "skills",
-                   "--scope", str(out / "scope.json"), "--jobs", str(jobs[model]), "--out", str(folder)]
+        command = [sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "agent_eval.py"), *arguments,
+                   "--out", str(folder)]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   encoding="utf-8", cwd=REPO_ROOT, env={**env, **variables})
+                                   encoding="utf-8", cwd=REPO_ROOT, env=env)
         processes[model] = process
         thread = threading.Thread(target=_stream, args=(process, report.slug(model), scrub), daemon=True)
         thread.start()
@@ -256,6 +283,20 @@ def _runners(out: Path, jobs: dict[str, int], own: dict[str, dict], scrub) -> di
     for thread in threads:
         thread.join()
     return exits
+
+
+def _environment(*without: str) -> dict:
+    """This process's environment without the variables *without* names."""
+    return {key: value for key, value in os.environ.items() if key not in without}
+
+
+def _runners(out: Path, jobs: dict[str, int], own: dict[str, dict], scrub) -> dict[str, int]:
+    """Run ``agent_eval.py skills --scope`` for each model of *own*, side by
+    side, with *jobs* workers and variables of its own; each one's exit code."""
+    env = _environment(ENV_MODELS, ENV_JOBS)
+    return _side_by_side(out, {
+        model: (["skills", "--scope", str(out / "scope.json"), "--jobs", str(jobs[model])], {**env, **variables})
+        for model, variables in own.items()}, scrub)
 
 
 def _ended(out: Path, runs: list, problems: list[str], passed: str) -> int:
@@ -286,6 +327,9 @@ def cmd_run(args) -> int:
     (out / "scope.json").write_text(json.dumps(scope, indent=2) + "\n", encoding="utf-8")
     if scope.get("error"):
         print(f"FAILED: the run's scope could not be read: {scope['error']}", file=sys.stderr)
+        return 1
+    if scope.get("set") == BUILDS:
+        print("FAILED: whole builds run in the workflow's own job for them, on a Curio in a container", file=sys.stderr)
         return 1
     run_url = os.environ.get("CURIO_EVAL_RUN_URL") or None
     if scope.get("capture"):
@@ -341,6 +385,160 @@ def cmd_run(args) -> int:
     return _ended(out, runs, problems, f" on {len(runs)} model(s), no file holds the endpoint")
 
 
+# --- whole builds ---------------------------------------------------------------------
+
+
+def _endpoint():
+    """The endpoint this step's environment names, or None when it names none."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    base_url, api_key = os.environ.get(ENV_BASE_URL, "").strip(), os.environ.get(ENV_API_KEY, "").strip()
+    return skill_evals.Endpoint(base_url=base_url, api_key=api_key, model="") if base_url and api_key else None
+
+
+def _scrubber(endpoint):
+    """What takes *endpoint*, when there is one, and every host out of a text."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+    from utk_curio.backend.app.agents.evaluation.report import scrub as scrub_text
+
+    secrets = endpoint.secrets() if endpoint else None
+    return lambda text: skill_evals.without_hosts(scrub_text(text, values=secrets))
+
+
+def cmd_endpoint(args) -> int:
+    sys.path.insert(0, str(REPO_ROOT))
+    endpoint, out = _endpoint(), Path(args.out)
+    if endpoint is None:
+        print(f"FAILED: {ENV_BASE_URL} and {ENV_API_KEY} are not set", file=sys.stderr)
+        return 1
+    try:
+        models = models_from(os.environ.get(ENV_MODELS, ""))
+    except ValueError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 1
+    scrub = _scrubber(endpoint)
+    with ThreadPoolExecutor(max_workers=max(1, len(models))) as pool:
+        probes = dict(zip(models, pool.map(lambda model: probe(model, endpoint.base_url, endpoint.api_key, scrub), models)))
+    for model, answer in probes.items():
+        _say(f"probe {model}: " + (f"answered in {answer['seconds']} s" if answer["ok"] else f"FAILED, {answer['error']}"))
+    out.mkdir(parents=True, exist_ok=True)
+    (out / PROBES).write_text(json.dumps(probes, indent=2) + "\n", encoding="utf-8")
+    answered = [model for model in models if probes[model]["ok"]]
+    if not answered:
+        print("FAILED: no model answered its probe", file=sys.stderr)
+        return 1
+    # Its owner's alone from the first byte on.
+    with os.fdopen(os.open(args.to, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as sink:
+        sink.write(f"[{ENDPOINT_NAME}]\nbase_url={endpoint.base_url}\napi_key={endpoint.api_key}\n"
+                   f"models={','.join(answered)}\n")
+    return 0
+
+
+def _builders(scope: dict, probes: dict, backend: str, page: str) -> dict[str, tuple[list[str], dict]]:
+    """The arguments and the environment of ``agent_eval.py`` for each model
+    that builds *scope*'s requests, or for a capture's one run, which asks none.
+    Neither holds the endpoint, whatever this step's environment does."""
+    held = _environment(ENV_MODELS, ENV_JOBS, ENV_BASE_URL, ENV_API_KEY, LIVE)
+    jobs = os.environ.get(ENV_JOBS, "").strip() or BUILDS_JOBS
+    shared = ["run", "--backend-url", backend, "--page", page, "--sign-up", "--tier", "T0,T1,T2,T3",
+              "--only", ",".join(scope["builds"])]
+    if scope.get("capture"):
+        return {NO_MODEL: ([*shared, "--shipped", "--jobs", str(jobs_for(jobs, NO_MODEL))], held)}
+    return {model: ([*shared, "--model", model, "--jobs", str(jobs_for(jobs, model))], {**held, LIVE: "1"})
+            for model, answer in probes.items() if answer.get("ok")}
+
+
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def cmd_build(args) -> int:
+    sys.path.insert(0, str(REPO_ROOT))
+    out, scope = Path(args.out), _read(Path(args.scope))
+    if scope.get("error") or scope.get("set") != BUILDS:
+        print(f"FAILED: the scope asks for no builds: {scope.get('error') or scope.get('measure')}", file=sys.stderr)
+        return 1
+    calls = _builders(scope, _read(out / PROBES), args.backend, args.page)
+    _say(f"{len(scope['builds'])} build(s) of {', '.join(calls)}")
+    exits = _side_by_side(out, calls, _scrubber(None))
+    (out / EXITS).write_text(json.dumps(exits, indent=2) + "\n", encoding="utf-8")
+    return 1 if any(exits.values()) else 0
+
+
+def _compose(project: str, *command: str) -> list[str]:
+    """The lines ``docker compose`` answers *command* with for *project*, its errors among them."""
+    return subprocess.run(["docker", "compose", "-p", project, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", cwd=REPO_ROOT).stdout.splitlines()
+
+
+def _keep_logs(out: Path, project: str, scrub) -> None:
+    """The log of *project*'s Curio and the messages it keeps in its state
+    folder, each line scrubbed, under ``logs/``."""
+    (out / "logs").mkdir(parents=True, exist_ok=True)
+    for name, command in (("container.txt", ["logs", "--no-color", "--no-log-prefix", "curio"]),
+                          ("messages.txt", ["exec", "-T", "curio", "cat", ".curio/messages.log"])):
+        (out / "logs" / name).write_text(
+            "".join(f"{scrub(line)}\n" for line in _compose(project, *command)), encoding="utf-8")
+
+
+def _count_every_token(out: Path, project: str) -> None:
+    """Give each build of *out* what its account used in all, as the account's
+    ledger on *project*'s Curio says (``agents/repositories/ledger.py``). Each
+    build has an account of its own, and the ledger holds every request made
+    for it, also those no chat keeps: the conversation's title, the checks of
+    what a model can do, and a run that was cut short."""
+    from utk_curio.backend.app.agents.repositories import ledger
+
+    accounts: dict[str, list] = {}
+    for line in _compose(project, "exec", "-T", "curio", "sh", "-c", "grep -H '' .curio/users/*/agents/ledger/*.jsonl"):
+        file, _, entry = line.partition(".jsonl:")
+        with contextlib.suppress(ValueError):
+            accounts.setdefault(file.rpartition("/")[0], []).append(json.loads(entry))
+    spent = {entry.get("reservationId"): entries for entries in accounts.values() for entry in entries}
+    for path in (out / "results").glob("*/*/*/build.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        entries = next((spent[run["executionId"]] for run in record.get("runs") or [] if run["executionId"] in spent), None)
+        if entries is not None:
+            record["usage"] = ledger._aggregate(entries)["usage"]
+            path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
+def cmd_builds_report(args) -> int:
+    sys.path.insert(0, str(REPO_ROOT))
+    sys.path.insert(0, str(HERE))
+    import builds_report
+
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    out, scope, endpoint = Path(args.out), _read(Path(args.scope)), _endpoint()
+    out.mkdir(parents=True, exist_ok=True)
+    if scope.get("error"):
+        print(f"FAILED: the run's scope could not be read: {scope['error']}", file=sys.stderr)
+        return 1
+    probes = _read(out / PROBES)
+    try:
+        _keep_logs(out, args.project, _scrubber(endpoint))
+        _count_every_token(out, args.project)
+        runs, problems = builds_report.build(
+            out, [NO_MODEL] if scope.get("capture") else list(probes), scope=scope, probes=probes,
+            exits=_read(out / EXITS), run_url=os.environ.get("CURIO_EVAL_RUN_URL") or None)
+    finally:
+        # Even when the report could not be written: the next steps upload what is here.
+        leaked = skill_evals.leaks(out, endpoint) if endpoint else []
+        for name in leaked:
+            (out / name).unlink()
+    if leaked:
+        problems.append(f"{len(leaked)} file(s) held the key, the base URL or its host, and are gone: {', '.join(leaked[:5])}")
+    if (out / "summary.md").is_file():
+        _say((out / "summary.md").read_text(encoding="utf-8"))
+    for problem in problems:
+        print(f"FAILED: {problem}", file=sys.stderr)
+    if not problems:
+        _say(f"passed: {sum(run.works for run in runs)} of {sum(len(run.asked) for run in runs)} work"
+             + ("" if endpoint else ", with no model asked"))
+    return 1 if problems else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -356,6 +554,21 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", required=True)
     run.add_argument("--previous", default=None)
     run.set_defaults(func=cmd_run)
+    endpoint = sub.add_parser("endpoint", help="probe each model and write the file a hosted Curio reads them from")
+    endpoint.add_argument("--out", required=True)
+    endpoint.add_argument("--to", required=True, help="the file, which must not be there yet")
+    endpoint.set_defaults(func=cmd_endpoint)
+    build = sub.add_parser("build", help="have each model that answered build the scope's requests")
+    build.add_argument("--scope", required=True)
+    build.add_argument("--out", required=True)
+    build.add_argument("--backend", required=True, help="the address of the Curio's backend")
+    build.add_argument("--page", required=True, help="the address of its page")
+    build.set_defaults(func=cmd_build)
+    builds = sub.add_parser("builds-report", help="keep the Curio's logs, write the report and scan what is kept")
+    builds.add_argument("--scope", required=True)
+    builds.add_argument("--out", required=True)
+    builds.add_argument("--project", required=True, help="the Curio's compose project")
+    builds.set_defaults(func=cmd_builds_report)
     args = parser.parse_args(argv)
     return args.func(args)
 

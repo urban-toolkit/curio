@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import React from "react";
 import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
@@ -380,6 +382,52 @@ describe("NodeTemplateConfigModal - port editor", () => {
     portSection("Input ports");
     expect(typeSelect("Input ports", 1, 1)).toHaveValue("DATAFRAME");
     expect(typeSelect("Input ports", 1, 2)).toHaveValue("GEODATAFRAME");
+  });
+});
+
+describe("NodeTemplateConfigModal - summary", () => {
+  const SAID = "Trips that start or end in each place";
+  const field = () => screen.queryByRole("textbox", { name: "Summary" });
+
+  test.each([
+    ["its template's", null, SAID],
+    ["its own, once it has one", { summary: "Trips by taxi" }, "Trips by taxi"],
+    ["nothing, once it was emptied", { summary: "" }, ""],
+  ])("the field holds what the node says it does: %s", (_whose, storedConfig, shown) => {
+    mockTryGetNodeDescriptor.mockReturnValue(descriptor({ summary: SAID }));
+    renderModal({ storedConfig });
+    expect(field()).toHaveValue(shown);
+    expect(field()).toHaveAccessibleDescription(/in at most 80 characters/);
+  });
+
+  test("Save as package node hands back a text only once it was changed", () => {
+    mockTryGetNodeDescriptor.mockReturnValue(descriptor({ summary: SAID }));
+    const { onSave } = renderModal();
+    save();
+    expect(onSave.mock.calls[0][0].summary).toBeUndefined();
+    fireEvent.change(field()!, { target: { value: "Trips by taxi" } });
+    save();
+    expect(onSave.mock.calls[1][0].summary).toBe("Trips by taxi");
+  });
+
+  test("the field takes as many characters as a manifest and a dataflow do", () => {
+    const schema = (name: string) =>
+      JSON.parse(fs.readFileSync(path.join(__dirname, "../../../../../../docs/schemas", name), "utf-8")).$defs;
+    renderModal();
+    const most = Number(field()!.getAttribute("maxlength"));
+    expect(schema("node-package.v4.json").template.properties.summary.maxLength).toBe(most);
+    expect(schema("trill.v1.json").nodeMetadata.properties.packageTemplateConfig.properties.summary.maxLength).toBe(most);
+  });
+
+  test.each([
+    ["a node that loads data, which says what it loads", { loadsDataset: true }, "acme.demo/kind"],
+    ["a chart or a map, which shows its output", { category: "vis_grammar" }, "acme.demo/kind"],
+    ["a note, which says its own words", {}, "curio.builtin/note"],
+  ])("no such field for %s zoomed out", (_which, over, nodeType) => {
+    mockTryGetNodeDescriptor.mockReturnValue(descriptor(over));
+    renderModal({ nodeType });
+    expect(screen.getByLabelText("Description")).toBeInTheDocument();
+    expect(field()).toBeNull();
   });
 });
 

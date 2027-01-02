@@ -40,13 +40,24 @@ and ``visual-capture`` (a picture of every view of each dataflow, with no model
 asked). No other value measures it: under ``auto``, a change to a skill's
 ``visual.json``, or to a dataflow that only it names, measures nothing.
 
+Four values ask for **whole builds**, the requests of ``docs/examples/prompts``
+each model builds a dataflow from on a live Curio: ``builds`` (every request
+that needs neither a GPU nor the open web, once), ``builds-smoke`` (five of
+them, of different kinds), ``builds:<name>,<name>`` (those named) and
+``builds-capture`` (the dataflows Curio ships for them, loaded, run and drawn,
+with no model asked).
+
 The scope is JSON: ``measure`` (the widest of the above it holds), ``why``
 (one line per reason) and ``measures``, each skill's measure as
 ``skill_evals.Measure`` reads it. One of the visual set also says ``"set":
-"visual"``, and ``blind`` or ``capture``. With ``--github`` it goes to the step's
+"visual"``, and ``blind`` or ``capture``. One of whole builds says ``"set":
+"builds"``, its requests (``builds``), those it leaves out with what each needs
+(``uncovered``), and ``capture``. With ``--github`` it goes to the step's
 ``skill_evals`` output, compact, or empty when it measures nothing, and its
-reasons to the job summary. A scope that cannot be read holds ``error``, and
-the run fails saying it.
+reasons to the job summary; whole builds that a model makes write a second
+output, ``asks=models``, without which the workflow hands nothing the
+endpoint. A scope that cannot be read holds ``error``, and the run fails
+saying it.
 
     python3 scripts/ci_skill_eval_scope.py --github
     python3 scripts/ci_skill_eval_scope.py --base 5f7e14ba09 --head HEAD
@@ -94,6 +105,13 @@ EVALS_FILE, VISUAL_FILE = "evals.json", "visual.json"
 #: The scopes of the visual set: what each measures of a skill that holds it, and what else it says of its runs.
 VISUAL = {"visual": (CASES, {}), "visual-smoke": (ONCE, {}), "visual-blind": (ONCE, {"blind": True}),
           "visual-capture": (ONCE, {"capture": True})}
+#: What the scopes of whole builds start with, and the one that asks no model.
+BUILDS, BUILDS_CAPTURE = "builds", "builds-capture"
+#: The requests of ``builds-smoke``: a chart, a map, widgets, files and several inputs.
+BUILDS_SMOKE = ("03-vega-lite-linked-temporal-charts", "11-autark-pbf-loading", "filter-rows-with-widgets",
+                "20-storage-folder-of-csv-files", "multi-input")
+#: What a request may need that no build is given (``capability.needs``): a GPU, or the open web.
+BEYOND = ("gpu", "external-network")
 
 #: The measures from the narrowest, so the widest a scope holds names it.
 ORDER = ("none", "smoke", "changed", "core", "full")
@@ -342,9 +360,46 @@ def from_changes(changes: Iterable[Change], *, root: Path, old_text: Callable[[s
     return {"version": 1, "measure": widest if measures else "none", "why": why, "measures": measures}
 
 
+def requests(root: Path) -> dict[str, list[str]]:
+    """Every request in *root* a model can build a dataflow from, by its name:
+    what it needs that no build is given (:data:`BEYOND`)."""
+    found = {}
+    for pattern in ("*.prompt.json", "dataflows/*.prompt.json"):
+        for path in sorted((root / "docs" / "examples" / "prompts").glob(pattern)):
+            request = json.loads(path.read_text(encoding="utf-8"))
+            found[request["fixtureId"]] = [need for need in BEYOND if need in request["capability"].get("needs", [])]
+    return found
+
+
+def of_builds(value: str, *, root: Path) -> dict:
+    """The scope of whole builds *value* asks for. ValueError for a request
+    that is not there, or that needs what no build is given."""
+    every = requests(root)
+    covered = [name for name, beyond in every.items() if not beyond]
+    asked = {BUILDS: covered, BUILDS_CAPTURE: covered, "builds-smoke": list(BUILDS_SMOKE)}.get(value)
+    if asked is None:
+        names, separator, listed = value.partition(":")
+        asked = list(dict.fromkeys(name.strip() for name in listed.split(",") if name.strip()))
+        if names != BUILDS or not separator or not asked:
+            raise ValueError(f"{value!r} asks for no builds: name them as builds:<name>,<name>")
+    wrong = [f"{name} is no request of docs/examples/prompts" if name not in every
+             else f"{name} needs {' and '.join(every[name])}" for name in asked if name not in covered]
+    if wrong:
+        raise ValueError("; ".join(wrong))
+    left_out = {name: ", ".join(beyond) for name, beyond in every.items() if beyond}
+    return {"version": 1, "measure": value.partition(":")[0], "set": BUILDS,
+            **({"capture": True} if value == BUILDS_CAPTURE else {}),
+            "why": [f"the dispatch asked for {value}",
+                    f"{len(asked)} of the {len(covered)} requests that need neither a GPU nor the open web",
+                    f"{len(left_out)} more need one of the two, and are not covered"],
+            "measures": {}, "builds": asked, "uncovered": left_out}
+
+
 def from_input(value: str, *, root: Path) -> dict | None:
     """The scope a dispatch's ``skill_evals`` input asks for, or None for ``auto``."""
     value = (value or "auto").strip()
+    if value.startswith(BUILDS):
+        return of_builds(value, root=root)
     evals = skills_with_evals(root)
     if value == "auto":
         return None
@@ -465,15 +520,17 @@ class _TooMany(Exception):
 
 
 def _github(scope: dict) -> None:
-    measured = scope.get("measures") or scope.get("error")
+    measured = scope.get("measures") or scope.get("builds") or scope.get("error")
     value = json.dumps(scope, separators=(",", ":")) if measured else ""
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as sink:
         sink.write(f"skill_evals={value}\n")
+        if scope.get("builds") and not scope.get("capture"):
+            sink.write("asks=models\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
+        held = f"{len(scope['builds'])} build(s)" if scope.get("builds") else f"{len(scope.get('measures') or {})} skill(s)"
         lines = ["## Skill evaluations", "",
-                 f"What this run measures: **{scope.get('measure', 'error')}**, "
-                 f"{len(scope.get('measures') or {})} skill(s).", ""]
+                 f"What this run measures: **{scope.get('measure', 'error')}**, {held}.", ""]
         lines += [f"- {line}" for line in scope.get("why") or []]
         if scope.get("error"):
             lines.append(f"- the scope could not be read: {scope['error']}")

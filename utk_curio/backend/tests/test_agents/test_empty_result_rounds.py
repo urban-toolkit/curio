@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from utk_curio.backend.app.agents.application.solve import rounds as services_mod
 from utk_curio.backend.tests.test_agents.test_verified_rounds import CA, KEY, _Exec, _rounds
 
@@ -484,3 +486,204 @@ class TestADatasetsOwnEmptyColumnsAreNotItsLoadersDoing:
         )
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass"
+
+
+#: The Chicago Loop's layers, four files in one dataset, its trees among them.
+LOOP = "data.curio.chicago-loop-layers"
+LOOP_FILES = REPO / "datasets" / f"{LOOP}@1" / "data"
+
+
+class TestABlankColumnALoaderOnlyReadCameWithItsData:
+    """Solve refused the loader of the Chicago Loop's trees ten times: their
+    ``genus``, ``species`` and ``leaf_type`` are empty in the source, which is
+    one file of several, whose first rows no check reads. A loader answers for
+    the columns its code writes, or may have emptied, and for rows that hold
+    nothing at all."""
+
+    def _trees(self) -> list[dict]:
+        rows = _first_rows_of(LOOP_FILES / "trees.parquet")
+        # The premise: the source itself holds the three empty there.
+        assert all(row[name] is None for row in rows for name in ("genus", "species", "leaf_type")), rows
+        assert all(row["osm_id"] for row in rows), rows
+        return rows
+
+    def _round(self, app, code: str, rows: list[dict]):
+        return _a_loader_round(
+            app, code, dataset_id=LOOP, path=LOOP_FILES / "bundle.json", fmt="bundle", output=_described(rows),
+        )
+
+    def test_the_chicago_loops_trees_pass(self, app, tmp_curio):
+        loader = f'trees = curio_load_data("{LOOP}", part="trees.parquet")\n\nreturn trees'
+        events, outcome, inputs = self._round(app, loader, self._trees())
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass" and outcome["candidate"] == loader
+
+    def test_a_column_the_loader_itself_leaves_empty_is_refused_alone(self, app, tmp_curio):
+        loader = (f'trees = curio_load_data("{LOOP}", part="trees.parquet")\n'
+                  'trees["height"] = None\n\nreturn trees')
+        events, outcome, inputs = self._round(app, loader, [dict(row, height=None) for row in self._trees()])
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of height is NULL" in first["detail"], first["detail"]
+
+    def test_a_loaders_left_join_that_matched_nothing_is_refused(self, app, tmp_curio):
+        loader = (f'tracts = curio_load_data("{LOOP}", part="tracts.geojson")\n'
+                  f'trees = curio_load_data("{LOOP}", part="trees.parquet").drop(columns="geometry")\n'
+                  'return tracts.merge(trees, left_on="FIPS", right_on="osm_id", how="left")')
+        joined = [
+            {"FIPS": f"1703108390{n}", "osm_id": None, "genus": None, "species": None, "leaf_type": None}
+            for n in range(3)
+        ]
+        events, outcome, inputs = self._round(app, loader, joined)
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of osm_id, genus, species, leaf_type is NULL" in first["detail"], first["detail"]
+
+    def test_rows_that_are_empty_in_every_column_are_refused_whatever_their_source_holds(
+        self, app, tmp_curio, tmp_path,
+    ):
+        data = tmp_path / "blank.csv"
+        data.write_text("name,count\n,\n,\n,\nLoop,1\n", encoding="utf-8")
+        loader = 'import pandas as pd\nreturn pd.read_csv(curio_data_path("imported.xblank"))'
+        output = {
+            "kind": "table", "rowCount": 4,
+            "columns": [{"name": "name", "dtype": "unknown"}, {"name": "count", "dtype": "unknown"}],
+            "sampleRows": [{"name": None, "count": None}] * 3,
+        }
+        events, outcome, inputs = _a_loader_round(
+            app, loader, dataset_id="imported.xblank", path=data, fmt="csv", output=output,
+        )
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of name, count is NULL" in first["detail"], first["detail"]
+
+
+class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
+    """Solve this node hands its rounds no rows of the node's inputs, so each
+    column that arrived empty counted against the node. Its own run made the
+    inputs, which say what they hold."""
+
+    LOADER = {"id": "up", "type": CA, "goal": "load the trees", "content": "return load_the_trees()"}
+
+    def _solve_this_node(self, app, code: str, *, species_above, made: dict | None = None):
+        """One round of a node below a loader, from the code it holds; the
+        loader's output holds *species_above* in every row, the node's none,
+        and the columns it *made*."""
+        node = {"id": "n1", "type": CA, "goal": "trees of the Loop", "content": code}
+        spec = {"dataflow": {
+            "nodes": [dict(self.LOADER), node], "name": "wf", "task": "trees",
+            "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
+        }}
+
+        class _Exec2(_Exec):
+            def __call__(self, endpoint, payload):
+                self.calls.append(payload)
+                above = "load_the_trees" in payload["code"]
+                return {"stdout": [], "stderr": "",
+                        "output": {"path": "art-up" if above else "art-n1", "dataType": "dataframe"}}
+
+        def _summary(artifact_id: str):
+            held = {"species": species_above} if artifact_id == "art-up" else {"species": None, **(made or {})}
+            return {"kind": "table", "rowCount": 2, "columns": [{"name": name} for name in ("osm_id", *held)],
+                    "sampleRows": [{"osm_id": 1, **held}, {"osm_id": 2, **held}]}
+
+        return _rounds(
+            app, node, replies=[], exec_fn=_Exec2(), start_from_current=True, spec=spec, result_summary_fn=_summary,
+        )
+
+    def test_a_column_that_arrived_blank_passes(self, app, tmp_curio):
+        code = "return input_0[input_0.osm_id > 0]"
+        events, outcome, inputs = self._solve_this_node(app, code, species_above=None)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+        assert outcome["verdict"] == "pass" and outcome["candidate"] == code
+
+    def test_a_packages_own_code_passes_on_the_error_column_of_photos_that_did_not_fail(self, app, tmp_curio):
+        """Image Segmentation's, which a whole build wrote ten times over and
+        never kept: refused for its blank ``segment_error``."""
+        code = "return segment_images(input_0, curio_derived_file)"
+        made = {"sky_pct": 31.5, "overlay_url": "a.png", "segment_error": None}
+        events, outcome, inputs = self._solve_this_node(app, code, species_above=None, made=made)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+
+    def test_a_left_join_that_blanks_a_column_its_input_fills_is_refused(self, app, tmp_curio):
+        code = 'return input_0[["osm_id"]].merge(input_0, left_on="osm_id", right_on="species", how="left")'
+        events, outcome, inputs = self._solve_this_node(app, code, species_above="Acer rubrum")
+        first = outcome["attempts"][0]
+        assert first["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of species is NULL" in first["detail"], first["detail"]
+
+
+class TestABlankColumnOfAnInputTooLargeToDescribe:
+    """What an Autark node loads is one list of layers, more than a preview
+    holds, so nothing says what a layer's columns held. Of an OpenStreetMap
+    layer most are blank in its first rows: code that hands them on emptied
+    none, and code that brings two tables together may have."""
+
+    CITY = json.dumps({"data": [{
+        "type": "osm", "outputTableName": "table_osm", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
+        "queryArea": {"bbox": [-74.0125, 40.7032, -74.005, 40.7085]}, "autoLoadLayers": {"layers": ["roads"]},
+    }]})
+    HANDS_ON = 'streets = curio_layer(input_0, "table_osm_roads")\nreturn streets[["osm_id", "name"]]'
+    JOINS = HANDS_ON.replace("return streets", "return input_1.merge(streets, on='osm_id', how='left')")
+
+    def _round(self, app, code: str, *, handed: bool):
+        """One round of a node below such a load, its inputs' rows *handed*
+        to the loop, as a Solve of a plan does, or read by it, as Solve this
+        node leaves it to."""
+        node = {"id": "n1", "type": CA, "goal": "name the streets", "content": code}
+        spec = {"dataflow": {
+            "nodes": [{"id": "up", "type": "curio.builtin/autk-grammar", "goal": "the city", "content": self.CITY}, node],
+            "name": "wf", "task": "streets",
+            "edges": [{"id": "e1", "source": "up", "target": "n1", "sourceHandle": "out", "targetHandle": "in"}],
+        }}
+        result = {"kind": "table", "rowCount": 3, "columns": [{"name": "osm_id"}, {"name": "name"}],
+                  "sampleRows": [{"osm_id": n, "name": None} for n in range(3)]}
+
+        class _Exec2(_Exec):
+            def __call__(self, endpoint, payload):
+                above = endpoint == "/execJs"  # the load, which the page's compiler writes
+                return {"stdout": [], "stderr": "", "output": {
+                    "path": "art-up" if above else "art-n1", "dataType": "list" if above else "dataframe"}}
+
+        rows = [{"upstreamNodeId": "up", "goal": "the city", "circle": 0, "outputDataType": "list"}]
+        return _rounds(
+            app, node, replies=[], exec_fn=_Exec2(), start_from_current=True, spec=spec,
+            result_summary_fn=lambda artifact: result if artifact == "art-n1" else None,
+            **({"extra_inputs": {"upstreamOutputs": rows}} if handed else {}),
+        )[1]
+
+    @pytest.mark.parametrize("handed", [True, False])
+    def test_code_that_hands_a_layer_on_passes(self, app, tmp_curio, handed):
+        outcome = self._round(app, self.HANDS_ON, handed=handed)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
+
+    @pytest.mark.parametrize("handed", [True, False])
+    def test_a_left_join_that_matched_nothing_is_refused(self, app, tmp_curio, handed):
+        outcome = self._round(app, self.JOINS, handed=handed)
+        assert outcome["attempts"][0]["kind"] == "empty-result", outcome["attempts"]
+        assert "every sampled value of name is NULL" in outcome["attempts"][0]["detail"]
+
+    def test_beside_a_table_each_column_is_asked_of_what_may_have_held_it(self):
+        """Of the load's columns the code answers; of the table's, which its
+        summary says it held values under, the node does, as it did."""
+        from utk_curio.backend.app.agents.domain import result_shape
+
+        table = {"kind": "table", "rowCount": 3, "columns": [{"name": "osm_id"}, {"name": "score"}],
+                 "sampleRows": [{"osm_id": 1, "score": 0.5}]}
+        result = {"kind": "geotable", "rowCount": 3, "columns": [{"name": n} for n in ("osm_id", "name", "score")],
+                  "sampleRows": [{"osm_id": 1, "name": None, "score": None}]}
+        code = 'return scored(curio_layer(input_0, "table_osm_roads"), input_1)'
+        rows = [{"schema": None}, {"schema": table}]
+        assert result_shape.created_null_columns(result, rows, code=code) == ["score"]
+
+    @pytest.mark.parametrize("schema, says", [
+        (None, False), ({"kind": "list"}, False), ({"kind": "parts", "parts": [{"kind": "dict"}]}, False),
+        ({"kind": "raster"}, True), ({"kind": "int"}, True), (BOUNDARIES, True),
+        ({"kind": "parts", "parts": [BOUNDARIES]}, True), ({"kind": "list", "texts": ["a"], "count": 1}, True),
+    ])
+    def test_an_input_that_has_no_columns_says_so(self, schema, says):
+        """A raster brings none, so the means a zonal node leaves blank are
+        its own doing, as before."""
+        from utk_curio.backend.app.agents.domain import result_shape
+
+        assert result_shape.says_its_columns(schema) is says

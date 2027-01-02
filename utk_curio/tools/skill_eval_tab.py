@@ -9,18 +9,25 @@ dataflow is open, signed in as the run's account, while its question is
 asked. Nothing here is imported for a run of the text set, and Playwright only
 where a browser is started.
 
-    python utk_curio/tools/skill_eval_tab.py
+``agent_eval.py run`` opens what it built in such a tab too, one for the whole
+process, at the address of the Curio it drives, and presses Run all there
+(:meth:`Tab.run_all`).
 
-opens the built page in that Chrome and fails unless its WebGPU adapter is a
-real GPU: the Skill evaluations workflow asks it before the first question.
+    python utk_curio/tools/skill_eval_tab.py [--page URL]
+
+opens the built page, or the one at URL, in that Chrome and fails unless its
+WebGPU adapter is a real GPU: the Skill evaluations workflow asks it before the
+first question, and before the first build.
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import os
 import queue
+import re
 import secrets
 import socket
 import subprocess
@@ -53,9 +60,11 @@ ENDPOINT = (skill_evals.ENV_BASE_URL, skill_evals.ENV_API_KEY)
 STARTS_S, OPENS_S = 180, 180
 #: How long a browser may take to start, and a tab to close or to be pictured, in seconds.
 LAUNCHES_S, ENDS_S = 60, 20
-#: How often the tab is looked at while its dataflow opens, in milliseconds,
-#: and how many looks in a row must find it open: a view can draw again as an
-#: input comes in.
+#: How long a tab's Run all may take, in seconds.
+RUNS_S = 1200
+#: How often the tab is looked at while its dataflow opens or runs, in
+#: milliseconds, and how many looks in a row must find it open, or its run
+#: ended: a view can draw again as an input comes in.
 LOOK_MS, STILL = 250, 4
 
 
@@ -180,23 +189,30 @@ def serve(app) -> str:
 
 #: The dataflow as the tab holds it: the role its room gives the tab, whether
 #: the canvas is bound to the dataflow's doc, and each node, whether it is on
-#: the page, its input and what its last draw or run came to. Of an input it
+#: the page, its input, what its last draw or run came to, with the ``kind`` of
+#: a view that had nothing to draw (``renderCauses.json``), and, when it shows
+#: nothing, what it says in its place (``NodeEmptyState.tsx``). Of an input it
 #: tells what a node's summary reads (``nodeRuntimeSummary.ts``), no rows.
 _CANVAS_JS = """() => {
     const brief = (value) => Array.isArray(value) ? value.map(brief)
         : value && typeof value === 'object' ? { dataType: value.dataType, dataset: value.dataset, path: value.path }
         : value;
-    const said = ({ code, outputType, dataType, content } = {}) =>
-        ({ code, outputType, dataType, content: code === 'error' ? String(content ?? '') : undefined });
+    const said = ({ code, outputType, dataType, kind, content } = {}) =>
+        ({ code, outputType, dataType, kind, content: code === 'error' ? String(content ?? '') : undefined });
+    const shown = (node) => document.querySelector(`.react-flow__node[data-id="${CSS.escape(node.id)}"]`);
     return {
         role: document.querySelector('[data-curio-room-role]')?.getAttribute('data-curio-room-role') ?? null,
         bound: !!window.__curio_awareness,
         nodes: Object.fromEntries((window.__curio_reactFlow?.getNodes() ?? []).map((node) => [node.id, {
-            shown: !!document.querySelector(`.react-flow__node[data-id="${CSS.escape(node.id)}"]`),
+            shown: !!shown(node), empty: shown(node)?.querySelector('[data-curio-node-empty]')?.textContent,
             input: brief(node.data?.input), output: said(node.data?.output ?? undefined),
         }])),
     };
 }"""
+#: The whole dataflow in sight, clear of the page's bar and its palettes (``MainCanvas.tsx``), for a picture of it.
+_WHOLE_JS = "() => window.__curio_fitViewWithMenuOffset?.({ padding: 0.05 })"
+#: The one button that runs every node, whose name says whether a run goes (``RunAllButton.tsx``).
+_RUN_ALL = re.compile("^(Run all nodes|Cancel run)$")
 
 
 def _waits_for(canvas: Mapping | None, nodes: Mapping, views: Iterable) -> str | None:
@@ -252,17 +268,25 @@ class Tab:
         ``output``. Raises :class:`Fault` when it does not come to that."""
         return self._ask(LAUNCHES_S + OPENS_S, _Chrome.open, project_id, token, dict(nodes), list(views))
 
+    def run_all(self) -> dict:
+        """Press Run all in the open dataflow and wait for the run's end, when
+        every chart, map and pool has drawn what it was given: each node's
+        state then, as :meth:`open` gives it. Raises :class:`Fault` when it
+        does not come to that; what a node failed with is in its state."""
+        return self._ask(RUNS_S + ENDS_S, _Chrome.run_all)
+
     def close(self, *, browser: bool = False) -> None:
         """Close the tab, and the *browser* with it when asked, so the next
         one opens in a new one. Raises :class:`Fault` for a tab that does not
         close, whose browser is ended all the same."""
         self._ask(ENDS_S, _Chrome.close, browser)
 
-    def picture(self, path: Path) -> list[str]:
-        """Keep the tab as it looks now at *path*, a PNG, and return the last
-        lines its console said of what failed. Nothing for a tab that is gone."""
+    def picture(self, path: Path, *, whole: bool = False) -> list[str]:
+        """Keep the tab as it looks now, or with the *whole* dataflow in its
+        window, at *path*, a PNG, and return the last lines its console said
+        of what failed. Nothing for a tab that is gone."""
         with contextlib.suppress(Fault):
-            self._ask(ENDS_S, _Chrome.picture, path)
+            self._ask(ENDS_S, _Chrome.picture, path, whole)
         return self._chrome.said[-5:]
 
     def adapter(self) -> Mapping | None:
@@ -365,6 +389,22 @@ class _Chrome:
             with contextlib.suppress(PlaywrightError):
                 self._page.wait_for_timeout(LOOK_MS)
 
+    def run_all(self) -> dict:
+        from playwright.sync_api import Error as PlaywrightError
+
+        try:
+            button = self._page.get_by_role("button", name=_RUN_ALL)
+            button.click(timeout=ENDS_S * 1000)
+            until, ended_for = time.monotonic() + RUNS_S, 0
+            while ended_for < STILL:
+                self._page.wait_for_timeout(LOOK_MS)
+                ended_for = 0 if button.get_attribute("data-run-active") == "true" else ended_for + 1
+                if time.monotonic() > until:
+                    raise Fault(f"the tab's Run all still went after {RUNS_S} s")
+            return self._page.evaluate(_CANVAS_JS)["nodes"]
+        except PlaywrightError as error:
+            raise Fault(f"the tab did not run the dataflow: {error}") from error
+
     def close(self, browser: bool) -> None:
         with contextlib.suppress(Exception):  # of a driver that is gone nothing more is asked
             from playwright.sync_api import Error as PlaywrightError
@@ -378,10 +418,18 @@ class _Chrome:
         if browser:
             self._browser = self._playwright = None
 
-    def picture(self, path: Path) -> None:
+    def picture(self, path: Path, whole: bool) -> None:
+        from utk_curio.backend.tests._support.map_canvases import map_canvases_painted
+
         if self._page is not None:
             with contextlib.suppress(Exception):
+                if whole:
+                    self._page.evaluate(_WHOLE_JS)
+                    self._page.wait_for_timeout(LOOK_MS * STILL)
+                # Once as it is, so a page that paints no map in still leaves a picture.
                 self._page.screenshot(path=str(path))
+                with map_canvases_painted(self._page):
+                    self._page.screenshot(path=str(path))
 
     def adapter(self) -> Mapping | None:
         page = self._new_page()
@@ -423,14 +471,18 @@ def no_real_gpu(adapter: Mapping | None) -> str | None:
     return None if adapter["gives"] else f"Chrome's WebGPU adapter gives no device: {adapter['info']}"
 
 
-def main() -> int:
-    server = page_server(REPO_ROOT)
-    tab = Tab(server.address, "")
-    # Nothing reads its log, which would stop it once the pipe is full.
-    threading.Thread(target=lambda: [None for _ in server.process.stdout], daemon=True).start()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Fail unless Chrome draws the page on a real GPU.")
+    parser.add_argument("--page", help="the address of a running Curio's page (default: the built page of this checkout)")
+    page = parser.parse_args(argv).page
+    server = None if page else page_server(REPO_ROOT)
+    tab = Tab(page or server.address, "")
+    if server:
+        # Nothing reads its log, which would stop it once the pipe is full.
+        threading.Thread(target=lambda: [None for _ in server.process.stdout], daemon=True).start()
 
     try:
-        if not server.answers():
+        if server and not server.answers():
             print("FAILED: the built page's server did not answer", file=sys.stderr)
             return 1
         found = tab.adapter()
@@ -440,7 +492,8 @@ def main() -> int:
     finally:
         with contextlib.suppress(Fault):
             tab.close(browser=True)
-        server.close()
+        if server:
+            server.close()
     print(f"FAILED: {problem}" if problem else f"OK: Chrome draws on {found['info']}")
     return 1 if problem else 0
 

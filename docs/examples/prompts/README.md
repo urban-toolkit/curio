@@ -23,6 +23,14 @@ of node code, a plan-grammar token, or a JSON object.
 Human node-kind names are allowed. "Load it with `Data Loading` and chart it in
 Vega-Lite" is how the walkthroughs read and how a person asks.
 
+## Running them
+
+`agent_eval run` gives them to the Dataflow Builder of a running Curio, and says
+of each dataflow it built how close it is to the example and, once Chrome opened
+it, whether it works ([Evaluation](../../ARCHITECTURE.md#evaluation)). The Skill
+evaluations workflow does the same on GitHub, with the `builds` values of its
+`scope` ([EXTENDING](../../EXTENDING.md#evaluating-a-skill)).
+
 ## Writing or editing a prompt
 
 1. Read the example and its walkthrough. `python scripts/example_fixture_skeleton.py
@@ -48,6 +56,7 @@ Vega-Lite" is how the walkthroughs read and how a person asks.
 | `expected` | The example, normalized: canonical template ids, roles, edges with `kind` and input circle `slot`, and the sources the code reads. The suite recomputes it and compares, so it is never edited by hand. |
 | `required` | The dependencies, copied from the example's own `dataflow.datasets` and `dataflow.packages`, plus `paths` for a committed file the prompt names. |
 | `intents` | Per-node meaning checks: words the reconstructed node's intent must mention, and the output kind Solve should record. |
+| `execution.drawsNothing` | The example's charts and maps that have nothing to draw on purpose and say so, with a written reason. Each other one has to draw for the dataflow to work. Where the prompt asks to see that (`asked`), a build may hold as many. |
 | `capability.needs` | What this fixture needs beyond plain offline reconstruction. Two of them are package routes: `package-enlist:templates` (the plan cannot name the template until the package is enlisted, as in examples 09 and 10) and `package-enlist:dependencies` (every node is a built-in template, but the code imports libraries an installed package's manifest owns). Neither is a reason to author a new package. |
-| `capability.skip` | Every exclusion, with a written reason. |
+| `capability.skip` | Every exclusion, with a written reason. A live run builds only the fixtures that need neither a GPU (`gpu`) nor the open web (`external-network`), and names the others with this reason. |
 | `split` | `train`, `validation` or `heldout`: the split `agent_eval export` writes a fixture under. |

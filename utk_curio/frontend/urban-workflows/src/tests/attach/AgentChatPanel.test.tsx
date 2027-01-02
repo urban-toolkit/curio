@@ -2605,6 +2605,19 @@ describe("AgentChatPanel — dev/115 the per-node Solve row", () => {
     );
   });
 
+  it.each([
+    [{ unchanged: true }, "Verified: the node's document loaded its data; no change needed."],
+    [{ written: true }, "Solved: the document loaded its data and was written to the node."],
+  ])("says of an Autark document that the server loaded its data: %j", async (how, said) => {
+    const onSolveNode = jest.fn().mockResolvedValue({
+      verdict: "pass", rounds: 1, evidence: { documentValidated: "autk-grammar" }, ...how,
+    });
+    renderPanel({ attachment: nodeAttachment, targetName: "City", onSolveNode });
+    const row = screen.getByRole("group", { name: "Solve this node" });
+    fireEvent.click(within(row).getByRole("button", { name: "Solve this node" }));
+    await waitFor(() => expect(within(row).getByRole("status")).toHaveTextContent(said));
+  });
+
   it("a live per-node job shows Solving with the background copy and the narration", () => {
     renderPanel({
       attachment: { ...nodeAttachment, liveJob: { executionId: "e2", kind: "solve-node", status: "running", startedAt: 1 } },

@@ -551,6 +551,18 @@ None of its new nodes holds a widget.
 
 Its new nodes hold these widgets and no others: {widgets}.
 
+## change.plan-sources
+
+Where the rows of its new data-loading nodes come from: {sources}.
+
+## change.plan-source-searched
+
+nothing says yet, so its {{agent.name:agent.curio.dataset-finder}} searches for real data, which the user picks
+
+## change.plan-sources-described
+
+Of those searched for ({nodes}): when the user described a node's rows for you to make and named no source of them, no search finds them, so write a plan now that removes that node and adds it again, with its connections and the word synthetic in its intent. When its rows are facts of the real world, leave the node as it is, however few they are.
+
 ## change.changed-meanwhile
 
 node {node_id} took other code while you worked, so it keeps that code and nothing changed: read it again and write from what it holds now
@@ -1406,6 +1418,10 @@ the document has nothing for Autark to run; it must be {shape}
 ## document.autk-map-no-layers
 
 "{where}.{layers}" is empty, and a map with no layers and no basemap renders nothing
+
+## document.autk-tables-not-there
+
+its maps and plots draw none of the tables that are there ({there}). Draw those, and give each map or plot the "workspace" its tables are in: it reads the default one when it names none. It draws {asked}
 
 ## document.autk-shape-fallback
 

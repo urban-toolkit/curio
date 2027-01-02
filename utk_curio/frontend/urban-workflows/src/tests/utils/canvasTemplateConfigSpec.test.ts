@@ -25,6 +25,7 @@ const FULL: CanvasTemplateConfig = {
     engine: "python",
     editor: "code",
     description: "Drops parcels without a zoning code",
+    summary: "The parcels with a zoning code",
     hasCode: true,
     hasWidgets: false,
     hasGrammar: false,

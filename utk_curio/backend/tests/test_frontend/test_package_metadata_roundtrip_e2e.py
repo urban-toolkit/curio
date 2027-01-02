@@ -76,6 +76,8 @@ from .utils import (
     api_json,
     choose_in_node_menu,
     click_package_summary_action,
+    frame_node,
+    node_locator,
     open_tools_palette,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -93,6 +95,7 @@ NODE_CODE = "MARKER_PKG_CONFIG_ROUNDTRIP = 7 * 6\nreturn [MARKER_PKG_CONFIG_ROUN
 # Kind-level configuration, typed into the Node settings modal.
 KIND_LABEL = "Configured Kind"
 KIND_DESCRIPTION = "Kind description typed into the Node settings modal."
+KIND_SUMMARY = "The answer, typed into Node settings"
 
 # The seeded node is curio.builtin/python-computation, whose descriptor ships
 # exactly one input and one output port, both "[1,n]" over six types. So the
@@ -329,6 +332,7 @@ def _configure_kind(page) -> None:
     """Fill in every Node settings field that is meant to reach the manifest."""
     page.locator("#kind-config-label").fill(KIND_LABEL)
     page.locator("#kind-config-description").fill(KIND_DESCRIPTION)
+    page.get_by_role("textbox", name="Summary").fill(KIND_SUMMARY)
 
     expect(_port_control(page, "Input ports port 1 type 1")).to_have_count(1)
     _set_port_row(page, "Input ports", 1, "DATAFRAME", "1")
@@ -739,5 +743,10 @@ def test_node_settings_configuration_reaches_the_saved_package(
     tpl = templates[0]
     assert tpl["label"] == KIND_LABEL, tpl["label"]
     assert tpl["description"] == KIND_DESCRIPTION, tpl["description"]
+    assert tpl["summary"] == KIND_SUMMARY, tpl["summary"]
     assert tpl["inputPorts"] == EXPECTED_INPUT_PORTS, tpl["inputPorts"]
     assert tpl["outputPorts"] == EXPECTED_OUTPUT_PORTS, tpl["outputPorts"]
+
+    # The canvas's node is of the new kind, and says it does what was typed.
+    frame_node(page, NODE_ID, zoom=0.4)
+    expect(node_locator(page, NODE_ID).locator("[data-curio-summary-does]")).to_have_text(KIND_SUMMARY)

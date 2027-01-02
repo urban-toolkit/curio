@@ -6,6 +6,8 @@
  * A copy of Data Loading saved into a package of your own declares it too, so
  * it stays a loader; a copy of any other node declares nothing. Saving into
  * an installed package keeps the flag of the templates already there.
+ *
+ * What a copy's own node says of itself goes along too: its icons and its `summary`.
  */
 import type { NodeDescriptor } from "../../registry/types";
 import type { PackagePayload, PackageTemplatePayload } from "../../services/packages";
@@ -42,9 +44,9 @@ function builtinDescriptor(templateId: string, fields: Record<string, unknown>):
   } as unknown as Partial<NodeDescriptor>;
 }
 
-function savedTemplates(target: Parameters<typeof buildSaveAsInstallDraft>[0]["target"]) {
+function savedTemplates(target: Parameters<typeof buildSaveAsInstallDraft>[0]["target"], data: object = {}) {
   const draft = buildSaveAsInstallDraft({
-    canvasNode: { id: "n1", position: { x: 0, y: 0 }, data: { nodeType: mockDesc.id } } as any,
+    canvasNode: { id: "n1", position: { x: 0, y: 0 }, data: { nodeType: mockDesc.id, ...data } } as any,
     target,
   });
   expect(draft).not.toBeNull();
@@ -62,6 +64,25 @@ test("a copy of Data Loading keeps the icon of each type of data", () => {
   mockDesc = builtinDescriptor("data-loading", { category: "data", loadsDataset: true, dataIconRefs });
   const [template] = savedTemplates({ kind: "new" });
   expect(template.dataIconRefs).toEqual(dataIconRefs);
+});
+
+test("a copy of a node says it does what the node does", () => {
+  const summary = "Trips that start or end in each place";
+  mockDesc = builtinDescriptor("match-trips", { inputPorts: [DATAFRAME], summary });
+  const [template] = savedTemplates({ kind: "new" });
+  expect(template.summary).toBe(summary);
+  mockDesc = builtinDescriptor("python-computation", { inputPorts: [DATAFRAME] });
+  expect(savedTemplates({ kind: "new" })[0]).not.toHaveProperty("summary");
+});
+
+test.each([
+  ["its own text, over its template's", " Trips by taxi ", "Trips by taxi"],
+  ["nothing, where Node settings emptied it", "", undefined],
+  ["its template's, where Node settings left it", undefined, "Trips that start or end in each place"],
+])("a copy of a node says %s", (_what, summary, saved) => {
+  mockDesc = builtinDescriptor("match-trips", { inputPorts: [DATAFRAME], summary: "Trips that start or end in each place" });
+  const [template] = savedTemplates({ kind: "new" }, { packageTemplateConfig: { description: "Trips", summary } });
+  expect([template.description, template.summary]).toEqual(["Trips", saved]);
 });
 
 test("a copy of a node whose template declares no loader declares nothing", () => {

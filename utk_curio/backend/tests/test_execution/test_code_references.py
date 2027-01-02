@@ -625,7 +625,19 @@ class TestTheRunner:
         assert report["ok"] is True
         endpoint, payload = rec.calls[0]
         assert endpoint == "/execJs"
-        assert "return true;" in payload["code"]
+        # And nothing else: the seed a Python node's code starts with is Python,
+        # which no JavaScript node runs, so Solve could build none.
+        assert payload["code"].strip() == "return true;"
+
+    def test_a_javascript_nodes_import_starts_its_line(self, tmp_curio):
+        """The sandbox makes an ``import`` dynamic only where it starts its
+        line (``worker.run_js_script``), so Solve's run of a node that imports
+        a library sends its code as its play does, with no line indented."""
+        rec = _RecordingExec()
+        code = "import * as turf from '@turf/turf';\nreturn turf.version;"
+        spec = _spec([_node("j", code, [], "curio.builtin/js-computation")])
+        assert runner.run_through_node(KEY, PID, spec, "j", exec_fn=rec)["ok"] is True
+        assert rec.calls[0][1]["code"] == code
 
     def test_an_old_marker_fails_the_node_without_the_sandbox(self, tmp_curio):
         rec = _RecordingExec()

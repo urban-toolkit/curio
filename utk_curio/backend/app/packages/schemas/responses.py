@@ -84,6 +84,8 @@ def package_payload(manifest: PackageManifest, *, package_mtime_path: Path | Non
                 "loadsDataset": tpl.loads_dataset,
                 # The icon of each type of data such a node can load.
                 "dataIconRefs": tpl.data_icon_refs,
+                # What a node of this template says it does, zoomed out.
+                "summary": tpl.summary,
                 # Whether a node of this template shows only its controls on
                 # its Widgets tab, and opens there (NodeEditor reads it).
                 "opensOnControls": tpl.opens_on_controls,

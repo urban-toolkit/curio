@@ -656,6 +656,11 @@
           "description": "Sort key in the palette (lower = earlier). Omit to use the default 1000+offset (third-party packages sort after built-ins)."
         },
         "description": { "type": "string" },
+        "summary": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "What a node of this template does, in a few plain words. On a canvas zoomed out under 50%, its nodes show it under their name, in the place of their first settings and of what they give. A node that declares loadsDataset says what it loads instead."
+        },
         "editor": {
           "type": "string",
           "enum": ["code", "widgets", "grammar", "none"],
