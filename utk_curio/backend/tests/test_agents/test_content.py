@@ -690,6 +690,14 @@ class TestProposalPart:
         assert len(part["summary"]) == 200
         assert part["pins"] == {"nodeId": "n1", "contentSha256": "abc"}
 
+    def test_what_a_delegations_card_says_is_cut_on_a_word_and_says_so(self):
+        part = content.make_delegation_part(
+            capability="package.build", coord="agent.test.writer@1", name="Writer", category="node", attachment_id=None,
+            status="failed", summary="packaging failed: " + "a long reason " * 30,
+        )
+        assert part["summary"].startswith("packaging failed: a long") and part["summary"].endswith(("long…", "reason…", "a…"))
+        assert 190 <= len(part["summary"]) <= 200
+
     def test_creation_pins_carry_node_type_only(self):
         # dev/48: node.create pins no digest — the id is server-minted at
         # apply; the template is re-validated there instead.
@@ -946,6 +954,20 @@ class TestCandidatesWhereverTheyStand:
 
         assert visible.split() == ["A.", "B."]
         assert parts == [*content.parse_parts(json.dumps(asked)), *content.parse_parts(json.dumps(CANDIDATES))]
+
+
+    @pytest.mark.parametrize("before, kept", [(CARDS, CARDS), ({**CARDS, **PROMPTS}, CARDS), (PROMPTS, None), (CANDIDATES, CANDIDATES)],
+                             ids=["a-card", "a-card-and-prompts", "prompts", "a-list"])
+    def test_what_a_reply_shows_right_before_its_request_leaves_its_words(self, before, kept):
+        """A card stayed in them as JSON, such as the one a Dataset Finder
+        hands off with, and so did prompts. A card comes after the request."""
+        asked = content.parse_parts(json.dumps(REQUEST))
+
+        assert content.extract_content(f"A.\n\n{_tail(before)}\n\n{_tail(REQUEST)}") == (
+            "A.", [*asked, *(content.parse_parts(json.dumps(kept)) if kept else [])])
+        # One request a reply: another before it stays where the turn reads it.
+        twice = f"A.\n\n{_tail(DELEGATION)}"
+        assert content.extract_content(f"{twice}\n\n{_tail(REQUEST)}") == (twice, asked)
 
 
 class TestPromptsWithWordsAfterThem:

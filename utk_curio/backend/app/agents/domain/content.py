@@ -2038,7 +2038,11 @@ def _split_parts(reply: str) -> tuple[str, list[dict]]:
             merged.extend(block_parts)
         return stripped.strip(), merged[:MAX_PARTS]
     if parts and parts[0].get("type") in _REQUEST_TYPES:
-        return visible, parts
+        # A card that ends what stands before the request comes after it.
+        before, shown = _split_parts(visible)
+        if any(part["type"] in (*_REQUEST_TYPES, "dataflowPlan") for part in shown):
+            return visible, parts
+        return before, [*parts, *(part for part in shown if part["type"] in CARD_TYPES)]
     if len(candidates) == 1:
         match, request_parts = candidates[0]
         stripped = (visible[: match.start()] + visible[match.end():]).strip()
@@ -2302,7 +2306,7 @@ def make_delegation_part(
         "category": str(category or "")[:24],
         "attachmentId": attachment_id if isinstance(attachment_id, str) else None,
         "status": "ok" if status == "ok" else "failed",
-        "summary": str(summary or "")[:_DELEGATION_SUMMARY_MAX_CHARS],
+        "summary": labels.fit(summary, _DELEGATION_SUMMARY_MAX_CHARS),
     }
     if model:
         part["model"] = str(model)[:200]

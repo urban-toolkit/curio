@@ -696,7 +696,7 @@ def _delegation_part_for(resolution, capability: str, status: str, text: str,
         category=getattr(manifest, "category", "") or "",
         attachment_id=home_attachment_id,
         status=status,
-        summary=(text or "")[:200],
+        summary=text or "",
         model=str(pins.get("model") or ""),
         llm_label=str((pins.get("llm") or {}).get("label") or ""),
     )
