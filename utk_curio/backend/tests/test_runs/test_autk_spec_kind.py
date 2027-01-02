@@ -112,6 +112,30 @@ def test_a_data_section_reads_the_tables_of_its_input_the_canvas_finds(case):
     assert reads_input_tables(node) == bool(case["reads"])
 
 
+def test_a_load_hands_on_what_it_makes_and_the_tables_of_its_input_it_changes():
+    """What a map below a load may name (``tables_arriving``): the pieces of
+    street and the corners its sources make, and the table of its input a
+    ``nearby`` source writes its columns onto, as it does a ``join``'s."""
+    from utk_curio.backend.app.execution import autk_spec_kind
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+
+    document = {"data": [
+        {"type": "streets", "dataRef": "input_0", "outputTableName": "pieces"},
+        {"type": "nearby", "dataRef": "input_1", "joinDataRef": "input_2", "distance": 20, "sum": ["calls"]},
+        {"type": "corners", "dataRef": "pieces", "outputTableName": "corners"},
+    ]}
+    graph = parse_workflow_dict({"dataflow": {
+        "nodes": [
+            {"id": "load", "type": "curio.builtin/autk-grammar", "content": json.dumps(document)},
+            {"id": "map", "type": "curio.builtin/autk-grammar", "content": "{}"},
+        ],
+        "edges": [{"id": "e", "source": "load", "target": "map"}],
+    }})
+    arriving = autk_spec_kind.tables_arriving(graph, "map", lambda node: True)
+    assert arriving is not None
+    assert arriving.names == {(None, "pieces"), (None, "corners"), (None, "input_1")}
+
+
 def test_a_chip_that_stands_for_a_table_names_one_of_the_input():
     """A chip standing on its own in a document names what the input carries,
     read before it is resolved: a node whose heatmap bins one runs on its input."""

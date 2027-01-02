@@ -737,7 +737,7 @@ export function autkNeedsInput(spec: any): boolean {
 
 /**
  * The tables of the input the document's data section reads, by key: each a
- * heatmap or a join of the section reads that none of its own sources loads
+ * source of the section reads that none of its own sources loads
  * (`sectionInputTables`). The node finds them among its input's tables by the
  * names it reads its input by, as it finds a map's.
  */
@@ -1539,7 +1539,7 @@ export function autkSourcesFrom(
 
   // The alias is added only when the document reads it, as the Vega-Lite node
   // attaches geometry only when the spec draws it: in a map, a plot or a pass,
-  // or in a heatmap or a join of its data section. The first table autk-db
+  // or in a source of its data section. The first table autk-db
   // loads bounds the others (`tablesToLoad`). An input's name goes first, but
   // that of a single table beside layers drawn in a Map Editor, which keeps the
   // place it had with none drawn, and any in a compute step, which loads none

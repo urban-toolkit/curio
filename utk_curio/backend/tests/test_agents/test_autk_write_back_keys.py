@@ -62,6 +62,18 @@ REFUSED = [
         'writeBack, so autk-db holds "blocks" without that pass\'s result. Set writeBack: true on the pass.',
         id="a-source-after-compute-reading-a-table-no-pass-kept",
     ),
+    *(pytest.param(
+        {"data": [{**source, "after": "compute"}],
+         "compute": [{"type": "clusters", "dataRef": "input_0", "outputColumnName": "block", "outputTableName": "blocks"}],
+         "map": {"layerRefs": [{"dataRef": "input_0"}]}},
+        f'Data source 0 ({source["type"]}) runs after compute and reads "blocks", which compute pass 0 writes without '
+        'writeBack, so autk-db holds "blocks" without that pass\'s result. Set writeBack: true on the pass.',
+        id=f"a-{source['type']}-source-after-compute-reading-a-table-no-pass-kept",
+    ) for source in (
+        {"type": "streets", "dataRef": "blocks", "outputTableName": "pieces"},
+        {"type": "nearby", "dataRef": "input_0", "joinDataRef": "blocks", "distance": 20, "sum": ["calls"]},
+        {"type": "corners", "dataRef": "blocks", "outputTableName": "corners"},
+    )),
     pytest.param(
         {"data": [{"type": "heatmap", "outputTableName": "heat", "joinDataRef": "input_0",
                    "near": {"distance": 500}, "grid": {"rows": 2, "columns": 2},

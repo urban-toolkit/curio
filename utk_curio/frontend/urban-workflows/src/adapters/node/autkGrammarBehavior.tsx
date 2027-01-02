@@ -1753,11 +1753,11 @@ export const useAutkGrammarBehavior = (
         const specDataSources: any[] = loadedSources(spec);
         const afterPasses: any[] = sourcesAfterPasses(spec);
 
-        // The tables of the node's input its data section's heatmaps, joins,
-        // updates and drops read (sectionInputTables): none for a section that
-        // reads only what its own sources load. Of them, those a join writes
-        // its columns onto or an update changes (sectionChangedTables), which
-        // the section's load hands back as its own.
+        // The tables of the node's input its data section's sources read
+        // (sectionInputTables): none for a section that reads only what its
+        // own sources load. Of them, those a source of it changes
+        // (sectionChangedTables), which the section's load hands back as its
+        // own.
         const sectionInputs = sectionInputTables(specDataSources);
         const changedTables = new Set(sectionChangedTables(specDataSources));
         const joinedInputs = new Set(sectionInputs
@@ -1900,8 +1900,8 @@ export const useAutkGrammarBehavior = (
             showToast(rasterPass, 'error');
             return;
         }
-        // The tables of the input its data section's heatmaps and joins read
-        // are found among the input's, by key, before anything loads. With no
+        // The tables of the input its data section's sources read are found
+        // among the input's, by key, before anything loads. With no
         // input, or with an input that names one it cannot give (a frame with
         // no geometry), nothing arrived to read, and the upstream is what must
         // change, as for a compute step fed nothing. A table the input does

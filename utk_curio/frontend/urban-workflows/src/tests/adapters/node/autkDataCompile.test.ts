@@ -93,6 +93,14 @@ describe("requestedLayerTables", () => {
             { type: "join", outputTableName: "zones" },
         ])).toEqual(["zones"]);
     });
+
+    it("names the pieces a streets source cuts and the corners of one, and none for a nearby source, which changes a table", () => {
+        expect(requestedLayerTables([
+            { type: "streets", dataRef: "input_0", outputTableName: "pieces", workspace: "east" },
+            { type: "nearby", dataRef: "pieces", joinDataRef: "input_1", distance: 20, sum: ["calls"], workspace: "east" },
+            { type: "corners", dataRef: "pieces", outputTableName: "corners", workspace: "east" },
+        ])).toEqual(["east/pieces", "east/corners"]);
+    });
 });
 
 describe("resolveDataSourceUrls", () => {

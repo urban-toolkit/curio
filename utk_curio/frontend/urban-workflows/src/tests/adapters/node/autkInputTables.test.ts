@@ -4,7 +4,8 @@
  * input everywhere (`input_<k>`, or a layer's own name). Both loaders load each
  * such table into the section's database just before the first entry that
  * reads it, in that entry's workspace, and hand on what the section loads and
- * makes, an input table only when a join wrote its columns onto it.
+ * makes, an input table only when a source changed it: a join or a nearby
+ * source that wrote its columns onto it.
  *
  * The sandbox's loader is the JavaScript `compileDataSpecToAutkDbJs` writes,
  * run here as the sandbox runs it: its imports dropped, autk-db stood in, and
@@ -40,6 +41,12 @@ const mockCreateDataAdapter = jest.fn((...args: any[]) => {
     // As autk-grammar 5.7.0's adapter builds a heatmap: autk-db's buildHeatmap, with
     // the grammar's joinDataRef as autk-db's tableJoinName, in its workspace.
     resolveSource: jest.fn(async (db: any, source: any) => {
+      // What is near each row, written onto the table itself, as a join of this database writes its column.
+      if (source.type === "nearby") {
+        await jest.requireActual("@urban-toolkit/autk-grammar/data").enterWorkspace(db, source.workspace);
+        await db.spatialQuery({ tableRootName: source.dataRef, tableJoinName: source.joinDataRef });
+        return db;
+      }
       if (source.type !== "heatmap") return grammar.resolveSource(db, source);
       await jest.requireActual("@urban-toolkit/autk-grammar/data").enterWorkspace(db, source.workspace);
       await db.buildHeatmap({
@@ -302,6 +309,19 @@ describe("a join with an input table", () => {
   });
 });
 
+test("an input table a nearby source writes its columns onto is what it made, and is handed on alone", async () => {
+  const section = [{ type: "nearby", dataRef: "input_0", joinDataRef: "input_1", distance: 20, sum: ["i"] }];
+  const fromSandbox = await sandboxLoad(section, { input_0: points("blocks", 2), input_1: points("calls", 5) });
+  expect(names(fromSandbox)).toEqual(["input_0"]);
+  expect(fromSandbox[0].geojson.features.map((f: any) => f.properties.joined)).toEqual([5, 5]);
+
+  const fromBrowser = await loadSpecLayers(
+    { data: section }, [inputTable("input_0", points("blocks", 2)), inputTable("input_1", points("calls", 5))],
+  );
+  expect(fromBrowser.map((table) => table.name)).toEqual(["input_0"]);
+  expect(fromBrowser[0].geojson.features.map((f: any) => f.properties.joined)).toEqual([5, 5]);
+});
+
 describe("a table neither the data section loads nor the input carries", () => {
   const SAID = 'The heatmap "density" bins "roads", a table its data section does not load '
     + "and the node's input does not carry.";
@@ -323,6 +343,17 @@ describe("a table neither the data section loads nor the input carries", () => {
       + "not load and the node's input does not carry.";
     await expect(sandboxLoad(section, { input_0: points("labels") })).rejects.toThrow(said);
     await expect(loadSpecLayers({ data: section }, [inputTable("labels", points("labels"))])).rejects.toThrow(said);
+    expect(mockCalls).toEqual([]);
+  });
+
+  test.each([
+    [{ type: "nearby", dataRef: "input_0", joinDataRef: "calls", distance: 20, sum: ["i"] }, 'The nearby source of "input_0" reads "calls"'],
+    [{ type: "streets", dataRef: "ways", outputTableName: "pieces" }, 'The streets source "pieces" cuts "ways"'],
+    [{ type: "corners", dataRef: "blocks", outputTableName: "corners" }, 'The corners source "corners" reads "blocks"'],
+  ])("a source of street tables names it: %j", async (source, reads) => {
+    const said = `${reads}, a table its data section does not load and the node's input does not carry.`;
+    await expect(sandboxLoad([source], { input_0: points("labels") })).rejects.toThrow(said);
+    await expect(loadSpecLayers({ data: [source] }, [inputTable("input_0", points("labels"))])).rejects.toThrow(said);
     expect(mockCalls).toEqual([]);
   });
 

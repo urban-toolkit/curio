@@ -173,8 +173,8 @@ def _made_tables(sources) -> set[Table]:
     """The tables a data section's sources load and make, as
     ``requestedLayerTables`` names them: an OSM load's layers
     ``<outputTableName>_<layer>`` and tag sets ``<outputTableName>_<name>_<type>``,
-    and any other source's ``outputTableName``. A join, an update and a drop
-    make none."""
+    and any other source's ``outputTableName``. A join, a nearby source, an
+    update and a drop make none."""
     tables: set[Table] = set()
     for source in _listed(sources):
         out, workspace = source.get("outputTableName"), _workspace_of(source)
@@ -200,9 +200,19 @@ def _loaded_tables(sources: list) -> set[str]:
     return {_table_key(*table) for table in _made_tables(sources) | named}
 
 
-#: The tables each kind of source reads by name: a heatmap bins one, a join
-#: joins two, and an update or a drop changes one.
-_READS = {"heatmap": ("joinDataRef",), "join": ("dataRef", "joinDataRef"), "update": ("dataRef",), "drop": ("dataRef",)}
+#: The fields each kind of source names the tables it reads in, in the order
+#: it reads them, as ``READS`` of ``autkDataCompile.ts`` lists them: a heatmap
+#: bins one, a join and a nearby source write onto one what they take of
+#: another, a streets source cuts one and a corners source finds the corners
+#: of one, and an update or a drop changes one.
+_READS = {
+    "heatmap": ("joinDataRef",), "join": ("dataRef", "joinDataRef"), "nearby": ("dataRef", "joinDataRef"),
+    "streets": ("dataRef",), "corners": ("dataRef",), "update": ("dataRef",), "drop": ("dataRef",),
+}
+
+#: The sources that change a table another source made, or one of the node's
+#: input, which the node then hands on as they made it.
+_CHANGE = ("join", "nearby", "update")
 
 
 def _in_phase_order(sources: list) -> list:
@@ -215,11 +225,10 @@ def _in_phase_order(sources: list) -> list:
 
 def section_input_tables(spec) -> list[str]:
     """The keys of the tables a document's data section reads from the node's
-    input, in the order it first reads them: each table a heatmap bins
-    (``joinDataRef``), a join reads (``dataRef``, ``joinDataRef``) or an update
-    or a drop changes (``dataRef``), in the entry's workspace, that none of the
-    section's own sources loads. The section is read in the order autk-grammar
-    runs it (``_in_phase_order``)."""
+    input, in the order it first reads them: each table a source reads by name
+    (``_READS``), in the entry's workspace, that none of the section's own
+    sources loads. The section is read in the order autk-grammar runs it
+    (``_in_phase_order``)."""
     sources = spec.get("data") if isinstance(spec, dict) else None
     if not isinstance(sources, list):
         return []
@@ -343,8 +352,8 @@ def tables_handed_on(graph, source: str, is_autark, below: tuple = ()) -> set[Ta
     *below* lists, by their names, read in its document and those above it;
     None when those do not say, as for a node that runs code, which names its
     own. *is_autark* tells a node that holds an Autark document. One that only
-    loads data hands on what it loads, and the tables of its input a join or an
-    update of it changes; one that computes, or draws and loads, hands its
+    loads data hands on what it loads, and the tables of its input a source of
+    it changes (``_CHANGE``); one that computes, or draws and loads, hands its
     input on beside what it makes; any other node with no code, a Data Pool or
     a chart, hands on its input as it came."""
     node = next((node for node in graph.nodes if node.id == source), None)
@@ -358,7 +367,7 @@ def tables_handed_on(graph, source: str, is_autark, below: tuple = ()) -> set[Ta
         except ValueError:
             return None
         if classify_autk_spec(spec) == "data":
-            changed = [each for each in _listed(spec["data"]) if each.get("type") in ("join", "update")]
+            changed = [each for each in _listed(spec["data"]) if each.get("type") in _CHANGE]
             return _made_tables(spec["data"]) | {
                 (_workspace_of(each), str(each.get("dataRef"))) for each in changed}
         if classify_autk_spec(spec) == "unknown":

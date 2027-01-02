@@ -782,13 +782,14 @@ AUTK_GRAMMAR_REFUSES: dict[str, str] = dict(_AUTK_GRAMMAR["grammarRefuses"])
 
 def _tables_read_after(source: dict) -> list:
     """The tables a source reads by name, as autk-grammar's ``dataPhases``
-    reads them: a join's two, a heatmap's, and an update's or a drop's."""
+    reads them: a join's two and a nearby source's, a heatmap's, and a streets
+    or a corners source's, an update's or a drop's."""
     kind = source.get("type")
-    if kind == "join":
+    if kind in ("join", "nearby"):
         return [source.get("dataRef"), source.get("joinDataRef")]
     if kind == "heatmap":
         return [source.get("joinDataRef")]
-    if kind in ("update", "drop"):
+    if kind in ("streets", "corners", "update", "drop"):
         return [source.get("dataRef")]
     return []
 

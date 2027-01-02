@@ -1,5 +1,5 @@
 {
-  "description": "The tables of the node's input a document's data section reads: each table a heatmap bins (joinDataRef), a join reads (dataRef, joinDataRef), or an update or a drop changes (dataRef), by its key in the entry's workspace, that none of the section's own sources loads (an OSM area's layers and tag sets among them), each once, in the order the section first reads them, read in the order autk-grammar runs it: its sources after compute (`after`) after the others. sectionInputTables in autkDataCompile.ts and section_input_tables in execution/autk_spec_kind.py both run these.",
+  "description": "The tables of the node's input a document's data section reads: each table a heatmap bins (joinDataRef), a join or a nearby source reads (dataRef, joinDataRef), a streets source cuts or a corners source reads (dataRef), or an update or a drop changes (dataRef), by its key in the entry's workspace, that none of the section's own sources loads (an OSM area's layers and tag sets among them), each once, in the order the section first reads them, read in the order autk-grammar runs it: its sources after compute (`after`) after the others. sectionInputTables in autkDataCompile.ts and section_input_tables in execution/autk_spec_kind.py both run these.",
   "cases": [
     {
       "name": "a section of its own sources reads no input table",
@@ -86,6 +86,25 @@
         { "type": "drop", "dataRef": "input_1", "workspace": "east" }
       ] },
       "reads": ["input_0", "east/input_1"]
+    },
+    {
+      "name": "a streets source cuts a table of the input, and the pieces it makes are the section's",
+      "spec": { "data": [
+        { "type": "streets", "dataRef": "input_0", "outputTableName": "pieces", "density": 10 },
+        { "type": "nearby", "dataRef": "pieces", "joinDataRef": "input_1", "distance": 20, "sum": ["complaints"] },
+        { "type": "corners", "dataRef": "pieces", "outputTableName": "corners", "mean": ["complaints"] },
+        { "type": "heatmap", "joinDataRef": "corners", "outputTableName": "density", "near": { "distance": 200 }, "grid": { "rows": 2, "columns": 2 } }
+      ] },
+      "reads": ["input_0", "input_1"]
+    },
+    {
+      "name": "a nearby source reads both its tables, the input's once each, and a corners source its pieces",
+      "spec": { "data": [
+        { "type": "nearby", "dataRef": "input_1", "joinDataRef": "input_0", "nearest": 3, "mean": ["value"] },
+        { "type": "nearby", "dataRef": "input_1", "joinDataRef": "input_0", "distance": 20, "sum": ["value"] },
+        { "type": "corners", "dataRef": "blocks", "outputTableName": "corners", "workspace": "east" }
+      ] },
+      "reads": ["input_1", "input_0", "east/blocks"]
     },
     {
       "name": "an OSM area's tag sets are the section's tables",

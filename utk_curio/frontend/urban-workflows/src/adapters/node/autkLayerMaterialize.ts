@@ -22,6 +22,7 @@ import { framesFromPayload } from '../../utils/grammarInput';
 import { keepRun } from '../../utils/nodeRunRequest';
 import { decodeRasterEnvelope } from '../../utils/raster/rasterWire';
 import {
+    CHANGING_SOURCES,
     GRAMMAR_RASTER_SOURCES,
     PLAIN_TABLE_SOURCES,
     autkTableKey,
@@ -311,10 +312,6 @@ export async function grammarRaster(
     };
 }
 
-// The source types whose failure leaves no table missing: each changes or
-// drops a table another source made. The load fails on any of their errors.
-const CHANGING_SOURCES = ['join', 'update', 'drop'];
-
 // Load a data-only grammar spec's sources with autk-grammar's own data adapter
 // (from its `./data` entry), as the grammar's run loads them and as the
 // sandbox's loader does (compileDataSpecToAutkDbJs), and return the resulting
@@ -328,12 +325,12 @@ const CHANGING_SOURCES = ['join', 'update', 'drop'];
 // when that is not the default one, in that workspace's CRS. Sources that
 // write a key autk-grammar 5 renamed, or one a node does not run yet
 // (contracts/autkGrammar), load nothing: the load fails, naming the key. The
-// tables of the node's input the section's heatmaps, joins, updates and drops
-// read (sectionInputTables) come from *input*, the node's input as it reads it
+// tables of the node's input the section's sources read (sectionInputTables)
+// come from *input*, the node's input as it reads it
 // (utils/autkInput `autkSourcesFrom`), found by key: each loads just before the
 // first entry that reads it, one the input does not carry fails the load
-// before anything loads, and none comes back unless a join wrote its columns
-// onto it or an update changed it (handedOn), as in the sandbox's loader. An
+// before anything loads, and none comes back unless a source changed it
+// (handedOn), as in the sandbox's loader. An
 // OpenStreetMap table a view of the node reads with `osmElements`
 // (*options.elements*, by key) is read as one feature per OpenStreetMap element.
 // The sources load in the order autk-grammar runs them (inPhaseOrder), those

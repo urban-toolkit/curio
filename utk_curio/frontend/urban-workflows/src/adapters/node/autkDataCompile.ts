@@ -167,10 +167,14 @@ export function resolveDataSourceUrls(spec: any, base: string): any {
 export const GRAMMAR_RASTER_SOURCES = ['heatmap', 'geotiff'];
 
 // The source types that make a table of their own `outputTableName`, an
-// OpenStreetMap area's aside: a CSV, JSON or GeoJSON table, a raster, and a
-// SQL query's table. A join, an update and a drop make none: they change or
-// drop a table another source made.
-const TABLE_SOURCES = ['geojson', 'csv', 'json', 'sql', ...GRAMMAR_RASTER_SOURCES];
+// OpenStreetMap area's aside: a CSV, JSON or GeoJSON table, a raster, a SQL
+// query's table, the pieces a `streets` source cuts and the corners a
+// `corners` one finds. Those of CHANGING_SOURCES make none.
+const TABLE_SOURCES = ['geojson', 'csv', 'json', 'sql', 'streets', 'corners', ...GRAMMAR_RASTER_SOURCES];
+
+// The source types that change a table another source made, or drop it, so
+// one that fails leaves no table missing: both loaders fail on its error.
+export const CHANGING_SOURCES = ['join', 'nearby', 'update', 'drop'];
 
 // The tables an OpenStreetMap area loads: one per layer of its
 // `autoLoadLayers`, `<outputTableName>_<layer>`, and one per tag set,
@@ -256,60 +260,67 @@ export function requestedLayerTables(dataSources: any[]): string[] {
             const at = names.indexOf(autkTableKey(workspace, rest.dataRef));
             if (at >= 0) names.splice(at, 1);
         }
-        // A join and an update are skipped on purpose: each rewrites a table
-        // another source already created rather than adding a layer of its
-        // own, so expecting one would report a phantom miss.
+        // A join, a nearby source and an update are skipped on purpose: each
+        // rewrites a table another source already created rather than adding a
+        // layer of its own, so expecting one would report a phantom miss.
     }
     return names;
 }
 
-// A table a data section's heatmap, join, update or drop reads: its name, the
-// workspace of the entry that reads it, its key there (autkTableKey), the
-// entry's place in the section, and the words that name the entry when the
-// table is missing. A heatmap bins its `joinDataRef`; a join reads its
-// `dataRef`, the table that receives the joined columns, and its
-// `joinDataRef`, the table joined onto it; an update changes the rows of its
-// `dataRef`, and a drop drops it.
+// A table an entry of a data section reads: its name, the workspace of the
+// entry, its key there (autkTableKey), the entry's place in the section, and
+// the words that name the entry when the table is missing (readerOf).
 type SectionRead = { at: number; name: string; workspace?: string; key: string; reader: string };
 
-// The tables a data source reads by name, in its own workspace, as sectionReads
-// finds them: a heatmap's `joinDataRef`, a join's `dataRef` and `joinDataRef`,
-// and an update's or a drop's `dataRef`. A SQL query is not read for its tables.
+// The fields each kind of data source names the tables it reads in, in the
+// order it reads them: a heatmap bins its `joinDataRef`; a join writes the
+// columns of its `joinDataRef` onto its `dataRef`, and a nearby source what it
+// takes of the points of its `joinDataRef`; a streets source cuts its
+// `dataRef`, and a corners source finds the corners of it; an update changes
+// its `dataRef`, and a drop drops it. A SQL query is not read for its tables.
+// `_READS` in execution/autk_spec_kind.py is its twin.
+const READS = new Map<string, ReadonlyArray<'dataRef' | 'joinDataRef'>>([
+    ['heatmap', ['joinDataRef']],
+    ['join', ['dataRef', 'joinDataRef']],
+    ['nearby', ['dataRef', 'joinDataRef']],
+    ['streets', ['dataRef']],
+    ['corners', ['dataRef']],
+    ['update', ['dataRef']],
+    ['drop', ['dataRef']],
+]);
+
+// The tables a data source reads by name (READS), in its own workspace.
 export function tablesReadBy(source: any): string[] {
-    const named = (table: unknown): table is string => typeof table === 'string' && table !== '';
-    if (source?.type === 'heatmap') return [source.joinDataRef].filter(named);
-    if (source?.type === 'join') return [source.dataRef, source.joinDataRef].filter(named);
-    if (source?.type === 'update' || source?.type === 'drop') return [source.dataRef].filter(named);
-    return [];
+    return (READS.get(source?.type) ?? []).map((field) => source[field])
+        .filter((table) => typeof table === 'string' && table !== '');
+}
+
+// What a data source that reads tables does, in the words that stand before the
+// name of one that is missing.
+function readerOf(source: any): string {
+    const named = (table: unknown) => `"${autkTableKey(autkWorkspaceOf(source), String(table))}"`;
+    switch (source.type) {
+        case 'heatmap': return `The heatmap ${named(source.outputTableName)} bins`;
+        case 'join': return `The join of ${named(source.joinDataRef)} onto ${named(source.dataRef)} reads`;
+        case 'nearby': return `The nearby source of ${named(source.dataRef)} reads`;
+        case 'streets': return `The streets source ${named(source.outputTableName)} cuts`;
+        case 'corners': return `The corners source ${named(source.outputTableName)} reads`;
+        case 'update': return 'The update changes';
+        default: return 'The drop drops';
+    }
 }
 
 function sectionReads(dataSources: any[]): SectionRead[] {
     const sources: any[] = Array.isArray(dataSources) ? dataSources : [];
-    const named = (table: unknown): table is string => typeof table === 'string' && table !== '';
-    const reads: SectionRead[] = [];
-    sources.forEach((source, at) => {
+    return sources.flatMap((source, at) => {
         const workspace = autkWorkspaceOf(source);
-        const read = (name: string, reader: string) => reads.push({
-            at, name, ...(workspace ? { workspace } : {}), key: autkTableKey(workspace, name), reader,
-        });
-        if (source?.type === 'heatmap' && named(source.joinDataRef)) {
-            read(source.joinDataRef, `The heatmap "${autkTableKey(workspace, source.outputTableName)}" bins`);
-        } else if (source?.type === 'join') {
-            const reader = `The join of "${autkTableKey(workspace, source.joinDataRef)}" onto `
-                + `"${autkTableKey(workspace, source.dataRef)}" reads`;
-            for (const table of [source.dataRef, source.joinDataRef]) {
-                if (named(table)) read(table, reader);
-            }
-        } else if (source?.type === 'update' && named(source.dataRef)) {
-            read(source.dataRef, 'The update changes');
-        } else if (source?.type === 'drop' && named(source.dataRef)) {
-            read(source.dataRef, 'The drop drops');
-        }
+        return tablesReadBy(source).map((name) => ({
+            at, name, ...(workspace ? { workspace } : {}), key: autkTableKey(workspace, name), reader: readerOf(source),
+        }));
     });
-    return reads;
 }
 
-// Why a data section's heatmap or join cannot run, or null: it reads a table
+// Why a source of a data section cannot run, or null: it reads a table
 // one of the section's own sources loads only after it. Both loaders fail with
 // these words before they load anything (the sandbox's code throws them, as
 // computed here). A table no source of the section loads is one the node's
@@ -341,13 +352,13 @@ export function sectionOwnTables(dataSources: any[]): Set<string> {
     ]);
 }
 
-// A table of the node's input that a data section's heatmap or join reads: its
+// A table of the node's input that a source of a data section reads: its
 // name and the workspace of the entry that reads it first, `before`, that
 // entry's place, where both loaders load it into the section's database, and
 // what the load fails with when the input does not carry it.
 export type SectionInputTable = { name: string; workspace?: string; before: number; missing: string };
 
-// The tables a data section's heatmaps, joins, updates and drops read that
+// The tables the sources of a data section read (tablesReadBy) that
 // none of its own sources loads, which the node's input carries, each once, by
 // key, in the order the section first reads them. A section's own are the
 // tables its sources load and make (requestedLayerTables) and every name a
@@ -377,14 +388,14 @@ export function sectionInputTables(dataSources: any[]): SectionInputTable[] {
     return tables;
 }
 
-// The keys of the tables a data section's joins write their columns onto and
-// its updates change (their `dataRef`): an input table one of them names is
-// what the join or the update made of it, so the section hands it on
+// The keys of the tables a data section's joins and nearby sources write their
+// columns onto and its updates change (their `dataRef`): an input table one of
+// them names is what that source made of it, so the section hands it on
 // (handedOn).
 export function sectionChangedTables(dataSources: any[]): string[] {
     const sources: any[] = Array.isArray(dataSources) ? dataSources : [];
     return Array.from(new Set(sources
-        .filter((source) => (source?.type === 'join' || source?.type === 'update')
+        .filter((source) => ['join', 'nearby', 'update'].includes(source?.type)
             && typeof source.dataRef === 'string' && source.dataRef !== '')
         .map((source) => autkTableKey(autkWorkspaceOf(source), source.dataRef))));
 }
@@ -402,8 +413,8 @@ export function sectionChangedTables(dataSources: any[]): string[] {
 // `input_<k>` also names an input of one named layer, unless a table already
 // has that name. One input of frames side by side is read as the node reads it:
 // each frame on a circle of its own, by its place. Tables are told apart by
-// key, in the workspace each names. A raster is no table a heatmap bins or a
-// join reads. A table the inputs do not carry fails with its `missing` words,
+// key, in the workspace each names. A raster is no table a source
+// reads. A table the inputs do not carry fails with its `missing` words,
 // before anything is loaded. Returns each table's name, workspace, layer type,
 // rows and `before`. Both loaders' sandbox code embeds this function's source
 // (compileDataSpecToAutkDbJs), so the body avoids what loadableFeatures and
@@ -587,8 +598,7 @@ export function withInputTables(sources: any[], carried: Array<{ before: number;
 
 // The tables a data section hands on, by key, as a load that is not read back
 // names them: those its own sources load and make (requestedLayerTables), then
-// each table of the input a join of it wrote its columns onto or an update of
-// it changed (handedOn).
+// each table of the input a source of it changed (sectionChangedTables).
 export function sectionTablesHandedOn(dataSources: any[]): string[] {
     const sources: any[] = Array.isArray(dataSources) ? dataSources : [];
     const changed = sectionChangedTables(sources);
@@ -600,8 +610,8 @@ export function sectionTablesHandedOn(dataSources: any[]): string[] {
 
 // Whether a data section hands on the table of *key*: every table it loads and
 // makes, but an input table it loaded (*inputKeys*), which the node's input
-// already brings, unless a join wrote its columns onto it or an update changed
-// it (*changed*). Both loaders go through this one function
+// already brings, unless a source of the section changed it (*changed*,
+// sectionChangedTables). Both loaders go through this one function
 // (compileDataSpecToAutkDbJs embeds its source), so the body avoids what
 // loadableFeatures avoids.
 export function handedOn(key: string, inputKeys: string[], changed: string[]): boolean {
@@ -1048,8 +1058,8 @@ for (const __plain of __plainTables) __have.add(${key});`,
 // up first, and every source is loaded as autk-grammar's run loads one,
 // through the grammar's own data adapter (`resolveSource`), which enters the
 // source's workspace and leaves it current. A heatmap's or a GeoTIFF's raster
-// table is read back at once. A section whose heatmaps, joins, updates or
-// drops read tables of the node's input (sectionInputTables) finds them in
+// table is read back at once. A section whose sources read tables of the
+// node's input (sectionInputTables) finds them in
 // the inputs the sandbox gives the run, `__inputs` (sandbox/util/js_wrapper.mjs),
 // which the node's run in the browser and a run on the server both send, and
 // loads each just before the first entry that reads it; one that reads none
@@ -1079,21 +1089,20 @@ export function compileDataSpecToAutkDbJs(
 // sources after compute load after the others, as __sources holds them.
 dataPhases({ data: __sources });
 ` : '';
-    const tableCheck = sectionReads(sources).length > 0 ? `// A heatmap, a join, an update or a drop that reads a table this section
-// loads only after it fails before anything loads, with the words the host
-// gives it (sectionTableProblem).
+    const tableCheck = sectionReads(sources).length > 0 ? `// A source that reads a table this section loads only after it fails before
+// anything loads, with the words the host gives it (sectionTableProblem).
 const __tableProblem = ${JSON.stringify(sectionTableProblem(sources))};
 if (__tableProblem) throw new Error(__tableProblem);
 ` : '';
     const wanted = sectionInputTables(sources);
-    const inputTables = wanted.length > 0 ? `// The tables of the node's input this section's heatmaps, joins, updates and
-// drops read, found in the inputs the sandbox gives the run before anything
+    const inputTables = wanted.length > 0 ? `// The tables of the node's input this section's sources read, found in the
+// inputs the sandbox gives the run before anything
 // loads (inputTablesFrom, as the host defines it): one the input does not
 // carry fails with the words the host gives it, and so does one in a system
 // Autark cannot place (layerSystem). Each is loaded, with ids autk-db takes
 // (withDistinctIds), just before the first entry that reads it, in that entry's
-// workspace (withInputTables), and handed on only when a join wrote its columns
-// onto it or an update changed it (handedOn).
+// workspace (withInputTables), and handed on only when a source changed it
+// (handedOn).
 const __inputTables = ${JSON.stringify(wanted)};
 const __inputTablesFrom = ${inputTablesFrom.toString()};
 const __systemCode = ${systemCode.toString()};
@@ -1139,9 +1148,8 @@ const __elements = ${JSON.stringify(options.elements ?? [])};
 // place rather than being restated inside this emitted string.
 const __expectedTables = ${JSON.stringify(requestedLayerTables(sources))};
 const __loadErrors = [];
-// The failures of the sources that change a table another source made (a join,
-// an update, a drop), which leave no table missing; see the throw after the
-// contract check.
+// The failures of the sources that change a table another source made, or drop
+// it, which leave no table missing; see the throw after the contract check.
 const __changeErrors = [];
 const __joinErrors = [];
 // withOsmIds, withOsmNumbers and layerEpsg, as the host defines them (autkDataCompile.ts).
@@ -1154,7 +1162,7 @@ ${phaseCheck}${tableCheck}${inputTables}${handOnCheck}// autk-grammar's own data
 // envelope it is handed on in (rasterEnvelope), as the host defines them.
 const __adapter = createDataAdapter();
 const __grammarSources = ${JSON.stringify(GRAMMAR_RASTER_SOURCES)};
-const __changingSources = ['join', 'update', 'drop'];
+const __changingSources = ${JSON.stringify(CHANGING_SOURCES)};
 const __withRasterGrid = ${withRasterGrid.toString()};
 const __rasterEnvelope = ${rasterEnvelope.toString()};
 // The raster tables the data section made, each in its envelope.
@@ -1208,7 +1216,7 @@ if (__joinErrors.length > 0) {
   throw new Error('spatial join failed - ' + __joinErrors.join('; '));
 }
 if (__changeErrors.length > 0) {
-  // So does an update or a drop: it fails in the grammar's words.
+  // So does any other source that changes a table: it fails in the grammar's words.
   throw new Error(__changeErrors.join('; '));
 }
 const __flattenToMultiPolygon = (geom) => {
