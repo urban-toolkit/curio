@@ -3,15 +3,15 @@
 CPU jobs run on GitHub-hosted ``ubuntu-latest`` while the organization's
 hosted runners have room, on the self-hosted arcade pool (``[self-hosted,
 arcade, cpu]``) after that, and on the utk-desktop runners when arcade is full
-too, utk-desktop-03 first, then -02, then -01 (``CPU_DESKTOPS``), all but
-build-image (``NOT_ON_DESKTOPS``), which waits on arcade then. The GPU job
-(test-gpu) runs on the arcade GPU pool (arcade-gpu-01..04, ``[self-hosted,
-arcade, gpu]``) while it has a free runner, then on utk-gpu (``[self-hosted,
-utk, gpu]``), and on utk-desktop-03, then -01 (``GPU_DESKTOPS``) when utk-gpu
-is busy too, where it runs as many workers as the desktop holds
-(scripts/ci_memory_budget.py). utk-desktop-02 takes CPU jobs only. GitHub
-sends a job to any idle runner that has its labels, so a job picked for a
-desktop asks for it by name (``[self-hosted, utk-desktop-03]``), which keeps
+too, utk-desktop-03 first, then -01 (``DESKTOPS``), all but build-image
+(``NOT_ON_DESKTOPS``), which waits on arcade then. The GPU job (test-gpu) runs
+on the arcade GPU pool (arcade-gpu-01..04, ``[self-hosted, arcade, gpu]``)
+while it has a free runner, then on utk-gpu (``[self-hosted, utk, gpu]``), and
+on the desktops, in the same order, when utk-gpu is busy too, where it runs as
+many workers as the desktop holds (scripts/ci_memory_budget.py). No job goes to
+utk-desktop-02, whose memory the weather model needs (docker/wrf-server/).
+GitHub sends a job to any idle runner that has its labels, so a job picked for
+a desktop asks for it by name (``[self-hosted, utk-desktop-03]``), which keeps
 the order. A desktop runs one job of either kind, so each desktop's room counts
 the jobs of both. A self-hosted runner's labels are its machine (arcade, utk,
 utk-desktop-01 to -03; every desktop also carries utk-desktop) and its kind
@@ -47,9 +47,10 @@ run hosted.
 
 ``CURIO_CI_POOL`` = ``hosted``, ``arcade`` or ``desktop`` sends every CPU job
 there, and ``CURIO_CI_GPU_POOL`` = ``arcade``, ``utk`` or ``desktop`` the GPU
-job, ``desktop`` to any desktop that can take it (``[self-hosted,
-utk-desktop]``, with ``gpu`` for the GPU job); ``auto`` (or unset) picks. They come from the dispatch form, or the repository variables of the
-same names when the form says ``auto``.
+job, ``desktop`` to either of ``DESKTOPS`` (``[self-hosted, utk-desktop,
+gpu]``: utk-desktop-02 carries cpu); ``auto`` (or unset) picks. They come from
+the dispatch form, or the repository variables of the same names when the form
+says ``auto``.
 
     python scripts/ci_pick_runners.py --hosted-reserved 2 --gpu test-gpu build-image jest ci-report
     python scripts/ci_pick_runners.py --this-run-except build-image --hosted-reserved 2 test-isolated ...
@@ -71,17 +72,16 @@ RUNS_ON = {
     "hosted": "ubuntu-latest",
     "arcade-gpu": ["self-hosted", "arcade", "gpu"],
     "utk": ["self-hosted", "utk", "gpu"],
-    # One desktop, by its name: a pick fills them in CPU_DESKTOPS' order.
+    # One desktop, by its name: a pick fills them in DESKTOPS' order.
     "utk-desktop-03": ["self-hosted", "utk-desktop-03"],
-    "utk-desktop-02": ["self-hosted", "utk-desktop-02"],
     "utk-desktop-01": ["self-hosted", "utk-desktop-01"],
-    # Any desktop, for a dispatch that sends every job to the desktops.
-    "desktop": ["self-hosted", "utk-desktop"],
-    "desktop-gpu": ["self-hosted", "utk-desktop", "gpu"],
+    # Either of them, for a dispatch that sends every job to the desktops. CPU
+    # jobs ask for gpu too: utk-desktop-02 carries utk-desktop and cpu.
+    "desktop": ["self-hosted", "utk-desktop", "gpu"],
 }
 CPU_POOLS = ("arcade", "hosted", "desktop")
 #: The GPU pools a dispatch can name, and the place each one is.
-GPU_POOLS = {"arcade": "arcade-gpu", "utk": "utk", "desktop": "desktop-gpu"}
+GPU_POOLS = {"arcade": "arcade-gpu", "utk": "utk", "desktop": "desktop"}
 
 #: Runners in the arcade CPU pool (arcade-cpu-01..40).
 CPU_RUNNERS = 40
@@ -89,15 +89,12 @@ CPU_RUNNERS = 40
 GPU_RUNNERS = 4
 #: utk-gpu, one runner.
 UTK_RUNNERS = 1
-#: The utk-desktop runners, each one job at a time, in the order CPU jobs take
-#: them (owner, 11-07).
-CPU_DESKTOPS = ("utk-desktop-03", "utk-desktop-02", "utk-desktop-01")
-#: Those of them that also take the GPU job, the ones that carry gpu, in the
-#: order it takes them (owner, 11-07): utk-desktop-03 (30 GB, an RTX 4080),
-#: then utk-desktop-01 (30 GB, an RTX 3070). utk-desktop-02's 12 GB hold one
-#: worker, and test-gpu took 47 min there against 20 on utk-desktop-01, so it
-#: carries cpu, not gpu (owner, 11-04).
-GPU_DESKTOPS = ("utk-desktop-03", "utk-desktop-01")
+#: The utk-desktop runners that take jobs, each one of either kind at a time, in
+#: the order the jobs take them (owner, 11-07): utk-desktop-03 (30 GB, an RTX
+#: 4080), then utk-desktop-01 (30 GB, an RTX 3070). Not utk-desktop-02: its
+#: 12 GB hold the weather model that dev and flow send runs to
+#: (docker/wrf-server/), and no job beside it (owner, 01-02).
+DESKTOPS = ("utk-desktop-03", "utk-desktop-01")
 #: CPU jobs that never take a desktop: past hosted and arcade they wait on
 #: arcade. build-image's buildx reads the image's layer cache from GitHub's
 #: Actions cache on every build, and utk-desktop-02 fetched its 4.28 GB layer
@@ -125,7 +122,8 @@ def pool_of(job: dict) -> str | None:
 
     A queued job has no runner yet, so the labels it asks for place it: a
     self-hosted pool's are its RUNS_ON. A job on a desktop counts against that
-    desktop; one queued for any desktop, against ``desktop`` or ``desktop-gpu``.
+    desktop; one queued for either, against ``desktop``; and one on a desktop
+    that is not in DESKTOPS, as an older branch can send one, against none.
     """
     labels = {label.lower() for label in job.get("labels") or []}
     runner = (job.get("runner_name") or "").lower()
@@ -133,14 +131,14 @@ def pool_of(job: dict) -> str | None:
     def asks(place: str) -> bool:
         return set(RUNS_ON[place]) <= labels
 
-    if runner in CPU_DESKTOPS:
+    if runner in DESKTOPS:
         return runner
-    for desktop in CPU_DESKTOPS:
+    if runner.startswith("utk-desktop"):
+        return None
+    for desktop in DESKTOPS:
         if asks(desktop):
             return desktop
-    if asks("desktop-gpu"):
-        return "desktop-gpu"
-    if runner.startswith("utk-desktop") or asks("desktop"):
+    if asks("desktop"):
         return "desktop"
     if runner.startswith("arcade-cpu") or asks("arcade"):
         return "arcade"
@@ -180,34 +178,25 @@ def busy(jobs: list[dict], now: datetime) -> dict:
     counts["arcade_gpu_stuck"] = oldest_queued["arcade-gpu"] > STUCK_AFTER_S and running["arcade-gpu"] < GPU_RUNNERS
     counts["hosted_full"] = oldest_queued["hosted"] > HOSTED_FULL_AFTER_S
     # A desktop that runs nothing while a job it could take waits too long is
-    # asleep or off: one asked for by name, or one for any desktop (any GPU
-    # desktop for the GPU job).
+    # asleep or off: one asked for by name, or one for either desktop.
     counts["desktops_off"] = tuple(
-        desktop for desktop in CPU_DESKTOPS
+        desktop for desktop in DESKTOPS
         if not running[desktop]
-        and (oldest_queued[desktop] > STUCK_AFTER_S
-             or oldest_queued["desktop"] > STUCK_AFTER_S
-             or (desktop in GPU_DESKTOPS and oldest_queued["desktop-gpu"] > STUCK_AFTER_S)))
+        and (oldest_queued[desktop] > STUCK_AFTER_S or oldest_queued["desktop"] > STUCK_AFTER_S))
     return counts
 
 
-def free_desktops(counts: dict) -> tuple[list[str], list[str]]:
-    """The free desktops for CPU jobs, in CPU_DESKTOPS' order, and for the GPU
-    job, in GPU_DESKTOPS'.
+def free_desktops(counts: dict) -> list[str]:
+    """The free desktops, in DESKTOPS' order.
 
     A desktop is free when no job runs on it or waits for it by name and it is
-    taking jobs. A job queued for any desktop (a dispatch's) takes whichever
+    taking jobs. A job queued for either desktop (a dispatch's) takes whichever
     frees first, which no pick can know, so each is taken to hold the first
-    free one it can take.
+    free one.
     """
-    free = [desktop for desktop in CPU_DESKTOPS
+    free = [desktop for desktop in DESKTOPS
             if not counts[desktop] and desktop not in counts["desktops_off"]]
-    for place, order in (("desktop-gpu", GPU_DESKTOPS), ("desktop", CPU_DESKTOPS)):
-        for _ in range(counts[place]):
-            held = next((desktop for desktop in order if desktop in free), None)
-            if held:
-                free.remove(held)
-    return free, [desktop for desktop in GPU_DESKTOPS if desktop in free]
+    return free[counts["desktop"]:]
 
 
 def assign_cpu(keys: list[str], free_hosted: int, pool: str = "auto",
@@ -312,12 +301,12 @@ def pick(cpu_keys: list[str], gpu_keys: list[str], pool: str, gpu_pool: str, fet
 
     free = max(HOSTED_SLOTS - counts["hosted"] - hosted_reserved, 0)
     arcade_free = max(CPU_RUNNERS - counts["arcade"], 0)
-    desktops, gpu_desktops = free_desktops(counts)
+    desktops = free_desktops(counts)
     if counts["desktops_off"]:
         how.append(f"No job goes to {', '.join(counts['desktops_off'])}: a job it could take has waited "
                    f"over {STUCK_AFTER_S} s while it ran nothing")
     after_hosted = (f"then arcade, {arcade_free} of {CPU_RUNNERS} free, "
-                    f"then the desktops in the order {', '.join(CPU_DESKTOPS)}, "
+                    f"then the desktops in the order {', '.join(DESKTOPS)}, "
                     f"free: {', '.join(desktops) or 'none'}")
     if pool in CPU_POOLS:
         how.append(f"CPU jobs on {pool}")
@@ -344,9 +333,9 @@ def pick(cpu_keys: list[str], gpu_keys: list[str], pool: str, gpu_pool: str, fet
                 how.append(f"GPU jobs skip arcade: an arcade GPU job has waited over {STUCK_AFTER_S} s")
             how.append(f"GPU jobs: arcade first, {gpu_free} of {GPU_RUNNERS} arcade GPU runners free, "
                        f"then utk, {utk_free} of {UTK_RUNNERS} free, "
-                       f"then the desktops in the order {', '.join(GPU_DESKTOPS)}, "
-                       f"free: {', '.join(gpu_desktops) or 'none'}")
-    gpu_chosen = assign_gpu(gpu_keys, gpu_free, gpu_pool, utk_free, gpu_desktops)
+                       f"then the desktops in the order {', '.join(DESKTOPS)}, "
+                       f"free: {', '.join(desktops) or 'none'}")
+    gpu_chosen = assign_gpu(gpu_keys, gpu_free, gpu_pool, utk_free, desktops)
     # A GPU job sent to a desktop holds a desktop a CPU job could have had.
     desktops = [desktop for desktop in desktops if desktop not in gpu_chosen.values()]
     return {**assign_cpu(cpu_keys, free, pool, arcade_free, desktops), **gpu_chosen}, how

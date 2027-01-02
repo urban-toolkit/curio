@@ -3,10 +3,10 @@
 ``scripts/ci_pick_runners.py`` runs as the first job of the Full stack build, and
 again as build-image's last step for the jobs that wait on the image. It
 writes the ``runs-on`` of the CPU jobs (GitHub-hosted first, then arcade, then
-utk-desktop-03, -02 and -01 in that order) and the GPU job (the arcade GPU pool
-first, then utk, then utk-desktop-03, then -01, never utk-desktop-02). A wrong answer sends jobs to a pool
-that is full or down, and a crash would stop the whole run, so these feed it
-job lists shaped like the GitHub jobs API's.
+utk-desktop-03 and -01 in that order) and the GPU job (the arcade GPU pool
+first, then utk, then the same desktops), never utk-desktop-02. A wrong answer
+sends jobs to a pool that is full or down, and a crash would stop the whole
+run, so these feed it job lists shaped like the GitHub jobs API's.
 """
 from __future__ import annotations
 
@@ -58,11 +58,8 @@ def _utk(status="in_progress", age_s=0):
     return _job(status, ["self-hosted", "utk", "gpu"], "utk-gpu" if status == "in_progress" else None, age_s)
 
 
-def _desktop(status="in_progress", age_s=0, runner="utk-desktop-02"):
-    return _job(status, ["self-hosted", "utk-desktop"], runner if status == "in_progress" else None, age_s)
-
-
-def _desktop_gpu(status="in_progress", age_s=0, runner="utk-desktop-01"):
+def _desktop(status="in_progress", age_s=0, runner="utk-desktop-01"):
+    """A dispatch's job for either desktop."""
     return _job(status, ["self-hosted", "utk-desktop", "gpu"], runner if status == "in_progress" else None, age_s)
 
 
@@ -220,9 +217,9 @@ def test_cpu_jobs_past_hosted_and_arcade_take_the_free_desktops_in_order_and_the
 def test_build_image_never_takes_a_desktop_and_waits_on_arcade_instead():
     # build-image fetches the image's layer cache from GitHub's Actions cache,
     # which took utk-desktop-02 past build-image's 45 minute limit (11-06).
-    free = list(picker.CPU_DESKTOPS)
+    free = list(picker.DESKTOPS)
     chosen = picker.assign_cpu(CPU, 0, free_arcade=0, free_desktops=free)
-    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-03", "utk-desktop-02", "utk-desktop-01", "arcade"]
+    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-03", "utk-desktop-01", "arcade", "arcade"]
     # Hosted and arcade still come first for it, as for every job.
     assert picker.assign_cpu(["build-image"], 1, free_arcade=0, free_desktops=free) == {"build-image": "hosted"}
     assert picker.assign_cpu(["build-image"], 0, free_arcade=1, free_desktops=free) == {"build-image": "arcade"}
@@ -237,16 +234,17 @@ def test_the_gpu_job_goes_to_a_desktop_only_when_arcade_and_utk_are_busy():
     assert picker.assign_gpu(GPU, 0, free_utk=0, free_desktops=[]) == {"test-gpu": "utk"}
 
 
-def test_the_desktops_order_and_test_gpu_never_on_utk_desktop_02():
-    # CPU jobs take utk-desktop-03, -02, then -01, and the GPU job -03, then -01
-    # (owner, 11-07). utk-desktop-02 carries cpu, not gpu.
-    assert picker.CPU_DESKTOPS == ("utk-desktop-03", "utk-desktop-02", "utk-desktop-01")
-    assert picker.GPU_DESKTOPS == ("utk-desktop-03", "utk-desktop-01")
+def test_the_desktops_order_and_no_job_on_utk_desktop_02():
+    # Jobs of both kinds take utk-desktop-03, then -01 (owner, 11-07).
+    assert picker.DESKTOPS == ("utk-desktop-03", "utk-desktop-01")
+    # utk-desktop-02 runs the weather model (owner, 01-02): no place asks for labels that it has.
+    of_02 = {"self-hosted", "linux", "x64", "utk-desktop", "utk-desktop-02", "cpu"}
+    assert [place for place, runs_on in picker.RUNS_ON.items() if isinstance(runs_on, list) and set(runs_on) <= of_02] == []
     # GitHub sends a job to any idle runner that has its labels, so a job picked
     # for a desktop asks for that desktop by name. test-gpu's concurrency group
     # (docker-compose.yml) is named by the second label, the machine, so runs on
     # different GPU runners never wait for or evict each other.
-    for desktop in picker.CPU_DESKTOPS:
+    for desktop in picker.DESKTOPS:
         assert picker.RUNS_ON[desktop] == ["self-hosted", desktop]
     assert [picker.RUNS_ON[place] for place in picker.GPU_POOLS.values()] == [
         ["self-hosted", "arcade", "gpu"], ["self-hosted", "utk", "gpu"], ["self-hosted", "utk-desktop", "gpu"]]
@@ -254,49 +252,50 @@ def test_the_desktops_order_and_test_gpu_never_on_utk_desktop_02():
 
 def test_forced_desktop_pools_take_every_job():
     assert set(picker.assign_cpu(CPU, 20, "desktop").values()) == {"desktop"}
-    assert picker.assign_gpu(GPU, picker.GPU_RUNNERS, "desktop") == {"test-gpu": "desktop-gpu"}
+    assert picker.assign_gpu(GPU, picker.GPU_RUNNERS, "desktop") == {"test-gpu": "desktop"}
 
 
 def test_desktop_jobs_are_counted_against_their_desktop_not_arcade():
-    jobs = [_on("utk-desktop-03"), _on("utk-desktop-02", "queued"),
-            # A dispatch's job for any desktop: once it runs, its runner places it.
-            _desktop(runner="utk-desktop-01"), _desktop_gpu(runner="utk-desktop-03"),
+    jobs = [_on("utk-desktop-03"), _on("utk-desktop-01", "queued"),
+            # A dispatch's job for either desktop: once it runs, its runner places it.
+            _desktop(runner="utk-desktop-01"), _desktop(runner="utk-desktop-03"),
             # A job's labels can be missing; the runner's name still places it.
-            _job("in_progress", [], "utk-desktop-02")]
+            _job("in_progress", [], "utk-desktop-03")]
     counts = picker.busy(jobs, NOW)
-    assert [counts[desktop] for desktop in picker.CPU_DESKTOPS] == [2, 2, 1]
-    assert (counts["desktop"], counts["desktop-gpu"], counts["arcade"], counts["utk"]) == (0, 0, 0, 0)
+    assert [counts[desktop] for desktop in picker.DESKTOPS] == [3, 2]
+    assert (counts["desktop"], counts["arcade"], counts["utk"]) == (0, 0, 0)
     assert counts["desktops_off"] == ()
-    # Queued for any desktop, a dispatch's job counts against all of them.
-    counts = picker.busy([_desktop("queued"), _desktop_gpu("queued")], NOW)
-    assert (counts["desktop"], counts["desktop-gpu"]) == (1, 1)
+    # Queued for either desktop, a dispatch's job counts against both of them.
+    assert picker.busy([_desktop("queued"), _desktop("queued")], NOW)["desktop"] == 2
 
 
-def test_each_desktop_takes_one_job_and_only_03_and_01_the_gpu_job():
+def test_a_job_that_an_older_branch_sends_to_utk_desktop_02_holds_no_desktop_of_ours():
+    late = picker.STUCK_AFTER_S + 60
+    jobs = [_on("utk-desktop-02"), _on("utk-desktop-02", "queued", age_s=late),
+            _job("in_progress", ["self-hosted", "utk-desktop"], "utk-desktop-02"), _job("in_progress", [], "utk-desktop-02")]
+    counts = picker.busy(jobs, NOW)
+    assert {place: counts[place] for place in picker.RUNS_ON if counts[place]} == {} and counts["desktops_off"] == ()
+    assert picker.free_desktops(counts) == ["utk-desktop-03", "utk-desktop-01"]
+
+
+def test_each_desktop_takes_one_job_of_either_kind():
     def room(jobs):
         return picker.free_desktops(picker.busy(jobs, NOW))
 
-    assert room([]) == (["utk-desktop-03", "utk-desktop-02", "utk-desktop-01"], ["utk-desktop-03", "utk-desktop-01"])
-    # A job on utk-desktop-03, of either kind, leaves -02 and -01 for CPU jobs
-    # and -01 for the GPU job; one queued for it by name holds it as well.
-    assert room([_on("utk-desktop-03")]) == (["utk-desktop-02", "utk-desktop-01"], ["utk-desktop-01"])
-    assert room([_on("utk-desktop-03", "queued")]) == (["utk-desktop-02", "utk-desktop-01"], ["utk-desktop-01"])
-    # A CPU job on utk-desktop-02 leaves the GPU job both of its desktops.
-    assert room([_on("utk-desktop-02")]) == (["utk-desktop-03", "utk-desktop-01"],
-                                             ["utk-desktop-03", "utk-desktop-01"])
-    # Jobs on -03 and -01 leave -02, for a CPU job only; three hold them all.
-    assert room([_on("utk-desktop-03"), _on("utk-desktop-01")]) == (["utk-desktop-02"], [])
-    assert room([_on(desktop) for desktop in picker.CPU_DESKTOPS]) == ([], [])
+    assert room([]) == ["utk-desktop-03", "utk-desktop-01"]
+    # A job on utk-desktop-03 leaves -01; one queued for it by name holds it as well.
+    assert room([_on("utk-desktop-03")]) == ["utk-desktop-01"]
+    assert room([_on("utk-desktop-03", "queued")]) == ["utk-desktop-01"]
+    assert room([_on("utk-desktop-01")]) == ["utk-desktop-03"]
+    assert room([_on(desktop) for desktop in picker.DESKTOPS]) == []
     # A dispatch's job running on a desktop holds that desktop.
-    assert room([_desktop_gpu(runner="utk-desktop-01")]) == (["utk-desktop-03", "utk-desktop-02"],
-                                                             ["utk-desktop-03"])
-    # One queued for any desktop has none yet: it is taken to hold the first
-    # free one it can take, in its kind's order.
-    assert room([_desktop("queued")]) == (["utk-desktop-02", "utk-desktop-01"], ["utk-desktop-01"])
-    assert room([_desktop_gpu("queued")]) == (["utk-desktop-02", "utk-desktop-01"], ["utk-desktop-01"])
-    assert room([_on("utk-desktop-03"), _desktop_gpu("queued")]) == (["utk-desktop-02"], [])
-    assert room([_desktop_gpu("queued"), _desktop("queued")]) == (["utk-desktop-01"], ["utk-desktop-01"])
-    assert room([_desktop("queued")] * 3) == ([], [])
+    assert room([_desktop(runner="utk-desktop-01")]) == ["utk-desktop-03"]
+    # One queued for either has none yet: it is taken to hold the first free one.
+    assert room([_desktop("queued")]) == ["utk-desktop-01"]
+    assert room([_on("utk-desktop-03"), _desktop("queued")]) == []
+    assert room([_on("utk-desktop-01"), _desktop("queued")]) == []
+    assert room([_desktop("queued")] * 2) == []
+    assert room([_desktop("queued")] * 3) == []
 
 
 def test_a_desktop_is_off_only_while_a_job_it_could_take_waits_too_long_and_it_runs_nothing():
@@ -310,27 +309,26 @@ def test_a_desktop_is_off_only_while_a_job_it_could_take_waits_too_long_and_it_r
     assert off([_on("utk-desktop-03", "queued", age_s=picker.STUCK_AFTER_S - 60)]) == ()
     # -03 runs a job: the queued one is just waiting its turn.
     assert off([_on("utk-desktop-03"), _on("utk-desktop-03", "queued", age_s=late)]) == ()
-    # Queued that long for any desktop: each one that runs nothing should have taken it.
-    assert off([_on("utk-desktop-03"), _desktop("queued", age_s=late)]) == ("utk-desktop-02", "utk-desktop-01")
-    assert off([_on(desktop) for desktop in picker.CPU_DESKTOPS] + [_desktop("queued", age_s=late)]) == ()
-    # For any GPU desktop: only -03 and -01 could take it, whatever -02 runs.
-    assert off([_desktop_gpu("queued", age_s=late)]) == ("utk-desktop-03", "utk-desktop-01")
-    assert off([_on("utk-desktop-03"), _on("utk-desktop-01"), _desktop_gpu("queued", age_s=late)]) == ()
-    # An off desktop is not free; utk-desktop-02 still takes CPU jobs.
-    assert picker.free_desktops(picker.busy([_desktop_gpu("queued", age_s=late)], NOW)) == (["utk-desktop-02"], [])
+    # Queued that long for either desktop: each one that runs nothing should have taken it.
+    assert off([_desktop("queued", age_s=late)]) == ("utk-desktop-03", "utk-desktop-01")
+    assert off([_on("utk-desktop-03"), _desktop("queued", age_s=late)]) == ("utk-desktop-01",)
+    assert off([_on(desktop) for desktop in picker.DESKTOPS] + [_desktop("queued", age_s=late)]) == ()
+    # An off desktop is not free; the other still takes jobs.
+    assert picker.free_desktops(picker.busy([_on("utk-desktop-03", "queued", age_s=late)], NOW)) == ["utk-desktop-01"]
+    assert picker.free_desktops(picker.busy([_desktop("queued", age_s=late)], NOW)) == []
 
 
 def test_with_hosted_and_arcade_full_the_desktops_take_the_next_jobs_in_order():
     jobs = _full_hosted_and_arcade() + [_arcade_gpu() for _ in range(picker.GPU_RUNNERS)] + [_utk()]
     chosen, how = picker.pick(CPU, GPU, "auto", "auto", lambda: jobs)
     # arcade's GPU runners and utk-gpu are busy, so test-gpu takes
-    # utk-desktop-03, and -02 then -01 take the first two CPU jobs but
-    # build-image, which never takes a desktop; the rest wait on arcade.
+    # utk-desktop-03, and -01 takes the first CPU job but build-image, which
+    # never takes a desktop; the rest wait on arcade.
     assert chosen["test-gpu"] == "utk-desktop-03"
-    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-02", "utk-desktop-01", "arcade", "arcade"]
+    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-01", "arcade", "arcade", "arcade"]
     assert any(line.startswith("CPU jobs") and "hosted limit" in line
-               and "in the order utk-desktop-03, utk-desktop-02, utk-desktop-01, "
-                   "free: utk-desktop-03, utk-desktop-02, utk-desktop-01" in line for line in how)
+               and "in the order utk-desktop-03, utk-desktop-01, free: utk-desktop-03, utk-desktop-01" in line
+               for line in how)
     assert any(line.startswith("GPU jobs")
                and "in the order utk-desktop-03, utk-desktop-01, free: utk-desktop-03, utk-desktop-01" in line
                for line in how)
@@ -338,11 +336,11 @@ def test_with_hosted_and_arcade_full_the_desktops_take_the_next_jobs_in_order():
 
 def test_with_no_gpu_job_on_a_desktop_cpu_jobs_take_utk_desktop_03_first():
     chosen, _ = picker.pick(CPU, [], "auto", "auto", _full_hosted_and_arcade)
-    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-03", "utk-desktop-02", "utk-desktop-01", "arcade"]
-    # With -03 running a job, they take -02, then -01.
+    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-03", "utk-desktop-01", "arcade", "arcade"]
+    # With -03 running a job, they take -01.
     jobs = _full_hosted_and_arcade() + [_on("utk-desktop-03")]
     chosen, _ = picker.pick(CPU, [], "auto", "auto", lambda: jobs)
-    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-02", "utk-desktop-01", "arcade", "arcade"]
+    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-01", "arcade", "arcade", "arcade"]
 
 
 def test_with_utk_desktop_03_busy_the_gpu_job_takes_utk_desktop_01():
@@ -352,14 +350,13 @@ def test_with_utk_desktop_03_busy_the_gpu_job_takes_utk_desktop_01():
     assert any(line.startswith("GPU jobs") and line.endswith("free: utk-desktop-01") for line in how)
 
 
-def test_with_both_gpu_desktops_busy_the_gpu_job_waits_on_utk_and_never_takes_utk_desktop_02():
-    jobs = ([_arcade_gpu() for _ in range(picker.GPU_RUNNERS)] + [_utk()]
-            + [_on("utk-desktop-03"), _desktop_gpu(runner="utk-desktop-01")])
+def test_with_both_desktops_busy_the_gpu_job_waits_on_utk_and_cpu_jobs_on_arcade():
+    jobs = (_full_hosted_and_arcade() + [_arcade_gpu() for _ in range(picker.GPU_RUNNERS)] + [_utk()]
+            + [_on("utk-desktop-03"), _desktop(runner="utk-desktop-01")])
     chosen, how = picker.pick(CPU, GPU, "auto", "auto", lambda: jobs)
-    assert chosen["test-gpu"] == "utk"
+    assert chosen["test-gpu"] == "utk" and {chosen[k] for k in CPU} == {"arcade"}
     assert any(line.startswith("GPU jobs") and line.endswith("free: none") for line in how)
-    # utk-desktop-02 runs nothing, and is free for a CPU job only.
-    assert any(line.startswith("CPU jobs") and line.endswith("free: utk-desktop-02") for line in how)
+    assert any(line.startswith("CPU jobs") and line.endswith("free: none") for line in how)
 
 
 def test_with_utk_gpu_free_the_gpu_job_goes_there_and_not_to_a_desktop():
@@ -372,13 +369,13 @@ def test_a_desktop_not_taking_jobs_gets_none_and_the_others_still_do():
     late = picker.STUCK_AFTER_S + 60
     jobs = _full_hosted_and_arcade() + [_on("utk-desktop-03", "queued", age_s=late)]
     chosen, how = picker.pick(CPU, [], "auto", "auto", lambda: jobs)
-    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-02", "utk-desktop-01", "arcade", "arcade"]
+    assert [chosen[k] for k in CPU] == ["arcade", "utk-desktop-01", "arcade", "arcade", "arcade"]
     assert any(line.startswith("No job goes to utk-desktop-03:") for line in how)
-    # A job for any desktop queued that long while none runs a job: none takes one.
+    # A job for either desktop queued that long while none runs a job: none takes one.
     jobs = _full_hosted_and_arcade() + [_desktop("queued", age_s=late)]
     chosen, how = picker.pick(CPU, [], "auto", "auto", lambda: jobs)
     assert {chosen[k] for k in CPU} == {"arcade"}
-    assert any(line.startswith("No job goes to utk-desktop-03, utk-desktop-02, utk-desktop-01:") for line in how)
+    assert any(line.startswith("No job goes to utk-desktop-03, utk-desktop-01:") for line in how)
 
 
 def test_main_writes_the_desktops_runs_on_values(tmp_path, monkeypatch):
@@ -388,8 +385,7 @@ def test_main_writes_the_desktops_runs_on_values(tmp_path, monkeypatch):
     monkeypatch.setenv("CURIO_CI_GPU_POOL", "Desktop")
     assert picker.main(["ci_pick_runners.py", "--gpu", "test-gpu", *CPU]) == 0
     runners = json.loads(out.read_text().strip().removeprefix("runners="))
-    assert runners == {"test-gpu": ["self-hosted", "utk-desktop", "gpu"],
-                       **{k: ["self-hosted", "utk-desktop"] for k in CPU}}
+    assert runners == {key: ["self-hosted", "utk-desktop", "gpu"] for key in [*GPU, *CPU]}
 
 
 def test_main_writes_a_desktop_s_name_for_each_job_picked_for_it(tmp_path, monkeypatch):
@@ -403,8 +399,8 @@ def test_main_writes_a_desktop_s_name_for_each_job_picked_for_it(tmp_path, monke
     assert picker.main(["ci_pick_runners.py", "--gpu", "test-gpu", "jest", "e2e-desktop-1"]) == 0
     runners = json.loads((tmp_path / "out").read_text().strip().removeprefix("runners="))
     assert runners == {"test-gpu": ["self-hosted", "utk-desktop-03"],
-                       "jest": ["self-hosted", "utk-desktop-02"],
-                       "e2e-desktop-1": ["self-hosted", "utk-desktop-01"]}
+                       "jest": ["self-hosted", "utk-desktop-01"],
+                       "e2e-desktop-1": ["self-hosted", "arcade", "cpu"]}
 
 
 def test_main_writes_runs_on_values_for_every_key(tmp_path, monkeypatch):
