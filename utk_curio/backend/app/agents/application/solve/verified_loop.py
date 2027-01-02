@@ -35,6 +35,7 @@ import queue as _queue
 import re
 import threading
 import time
+from dataclasses import replace
 
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import delegation
@@ -1364,6 +1365,7 @@ class VerifiedRounds:
         node = next((n for n in spec.nodes if n.id == self.node_id), None)
         if node is None:
             return candidate, None
+        node = replace(node, may_stay_empty=workflow_spec.may_stay_empty(node.raw_type, self.available))
         known = self._tables_arriving()
         held = {slot: {"dataType": kind} for slot, kind in zip(spec.input_slots(self.node_id), known.kinds if known else ()) if kind}
         try:

@@ -54,6 +54,8 @@ type WidgetsEditorProps = {
     onReadInputs?: (on: boolean) => void;
     /** Wired circles that hold no value yet: a run waits for them. */
     emptyInputs?: number[];
+    /** The circles of an Autark node that may stay empty (`ReferenceScope`). */
+    mayStayEmpty?: readonly number[];
     /** The node's selection tags, `[!! selection name !!]`, saved at metadata.selections. */
     selections?: SelectionTag[];
     onSelectionsChange?: (selections: SelectionTag[]) => void;
@@ -94,6 +96,7 @@ function WidgetsEditor({
     inputs = NO_INPUTS,
     onReadInputs,
     emptyInputs = NO_SLOTS,
+    mayStayEmpty = NO_SLOTS,
     selections = NO_SELECTIONS,
     onSelectionsChange = keepSelections,
     views = NO_VIEWS,
@@ -108,8 +111,8 @@ function WidgetsEditor({
     const markersDirtyBypass = useRef(false);
     const [editing, setEditing] = useState<Editing>(null);
     const scope = useMemo(
-        () => ({ widgets, inputs, selections }),
-        [widgets, inputs, selections],
+        () => ({ widgets, inputs, selections, mayStayEmpty }),
+        [widgets, inputs, selections, mayStayEmpty],
     );
     const shown = useMemo(() => widgets.map((widget) => withMenu(widget, inputs)), [widgets, inputs]);
     // Only what runs as Python reads a menu.

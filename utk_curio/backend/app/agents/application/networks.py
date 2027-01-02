@@ -148,7 +148,8 @@ def document_views(workflow, node) -> Optional[list]:
     def resolved(data_type: str) -> Optional[list]:
         code, _problems = code_references_and_problems(
             text, node.widgets, "json", slots, node.selections, input_scenarios=workflow.input_scenarios(node.id),
-            picked={slot: {"dataType": data_type} for slot in slots}, widgets_tab=node.widgets_tab)
+            picked={slot: {"dataType": data_type} for slot in slots}, widgets_tab=node.widgets_tab,
+            may_stay_empty=node.may_stay_empty)
         return read(code)
 
     written = read(text)

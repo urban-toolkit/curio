@@ -1,4 +1,5 @@
 import {
+  circlesThatMayStayEmpty,
   circleValue,
   compactedHandles,
   emptyWiredSlots,
@@ -87,6 +88,13 @@ describe('circles', () => {
     expect(inputCapacity([{ cardinality: '1' }])).toBe(1);
     expect(inputCapacity([{ cardinality: '1' }, { cardinality: '1' }])).toBe(2);
     expect(inputCapacity([])).toBe(0);
+  });
+
+  test('a port that takes one edge or none is a circle that may stay empty, by its place', () => {
+    expect(circlesThatMayStayEmpty([{ cardinality: '1' }, { cardinality: '[0,1]' }, { cardinality: '[1,1]' }, { cardinality: ' [ 0, 1 ] ' }])).toEqual([1, 3]);
+    // A port that grows a circle per edge has none without one.
+    for (const cardinality of ['[0,n]', 'n', '[0,2]', undefined]) expect(circlesThatMayStayEmpty([{ cardinality }])).toEqual([]);
+    expect(circlesThatMayStayEmpty(undefined)).toEqual([]);
   });
 
   test('one port taking more than one edge grows its circles; named ports do not', () => {

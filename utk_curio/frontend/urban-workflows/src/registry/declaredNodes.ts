@@ -16,6 +16,7 @@
  */
 import { NodeType } from '../constants';
 import type { CanvasRole } from '../providers/collab/participants';
+import { circlesThatMayStayEmpty } from '../utils/inputSlots';
 import { getBehavior, isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
 import type { ByTabs, DocumentRun } from './types';
@@ -61,6 +62,17 @@ const AUTK_GRAMMAR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.AUTK_GRAM
 /** Whether a node of *nodeType* is the Autark node, or a package's that behaves as it. */
 export function isAutarkNodeType(nodeType: string | null | undefined): boolean {
   return declaresBehavior(nodeType, AUTK_GRAMMAR_BEHAVIORS, AUTK_GRAMMAR_NODE_TYPES);
+}
+
+/**
+ * The circles of an Autark node that may stay empty (utils/inputSlots
+ * `circlesThatMayStayEmpty`), of which its document can ask for a layer that
+ * is not there. None for any other node, whose code or spec reads each input
+ * it names. The backend reads them off the roster (`_may_stay_empty` in
+ * `execution/workflow_spec.py`).
+ */
+export function autkCirclesThatMayStayEmpty(nodeType: string | null | undefined): number[] {
+  return nodeType && isAutarkNodeType(nodeType) ? circlesThatMayStayEmpty(tryGetNodeDescriptor(nodeType)?.inputPorts) : [];
 }
 
 const SIMPLE_VIEW_BEHAVIORS: ReadonlySet<string> = new Set(['simple-vis']);

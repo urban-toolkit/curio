@@ -46,6 +46,18 @@ def input_capacity(port_count: int, cardinality: str | None = None) -> int | Non
     return port_count
 
 
+def circles_that_may_stay_empty(template) -> list[int]:
+    """The circles of *template*, one of an Autark document, that may stay
+    empty: of each of its ports that takes one edge or none (``"[0,1]"``),
+    port k on circle k. Its document can ask for a layer of one that is not
+    there; the code or the spec of any other node reads each input it names.
+    ``autkCirclesThatMayStayEmpty`` in ``registry/declaredNodes.ts`` is the
+    page's twin."""
+    if getattr(template, "behavior", None) != "autk-grammar":
+        return []
+    return [circle for circle, port in enumerate(template.input_ports) if parse_cardinality(port.cardinality) == (0, 1)]
+
+
 def _input_arity(template) -> tuple[list[dict], int | None]:
     """Per-port ``{types, min, max}`` rows + the template's incoming-edge
     capacity (``input_capacity``): one port's declared maximum, one edge per
@@ -260,6 +272,7 @@ def _template_entry(package_id: str, template) -> dict:
         "contentKind": template_content_kind(template),
         "inputs": inputs,
         "maxIncomingEdges": max_incoming,
+        **({"mayStayEmpty": empty} if (empty := circles_that_may_stay_empty(template)) else {}),
         # #662: the widgets a node of this template starts with, by name, which
         # an agent's plan sets (the roster line names them).
         **({"widgets": [w["name"] for w in template.widgets]} if template.widgets else {}),
@@ -349,7 +362,8 @@ def roster_templates(user_key: str, project_id: str) -> dict | None:
     classify against. ``None`` when the roster is unreachable (callers fall
     back to the legacy tables). A template with a Widgets tab carries
     ``hasWidgets``, by which a run tells a node with none so
-    (``workflow_spec._widgets_tab``)."""
+    (``workflow_spec._widgets_tab``), and one of an Autark document
+    ``mayStayEmpty``, its circles that may (``workflow_spec.may_stay_empty``)."""
     try:
         return {
             t["id"]: {
@@ -360,6 +374,7 @@ def roster_templates(user_key: str, project_id: str) -> dict | None:
                 **({"grammar": t["grammar"]} if t.get("grammar") else {}),
                 **({"runs": t["runs"]} if t.get("runs") else {}),
                 **({"hasWidgets": True} if t.get("hasWidgets") else {}),
+                **({"mayStayEmpty": t["mayStayEmpty"]} if t.get("mayStayEmpty") else {}),
                 **{key: True for key in TEMPLATE_FLAGS if t.get(key)},
             }
             for t in available_templates(user_key, project_id)

@@ -71,6 +71,7 @@ import {
   type PreviewRaster,
   type PreviewTable,
 } from "../../../utils/references/inputScope";
+import { layerAskedFor } from "../../../contracts/autkGrammar";
 import { rasterBandsText, rasterCaption, rasterCutText, rasterSizeText } from "../../../utils/raster/rasterDescription";
 import { INPUT_FIELD, stackInputs, type StackEntry } from "../../../utils/scenarios/stackedInputs";
 import {
@@ -613,12 +614,18 @@ function inputParts(slot: number | null, scope: ReferenceScope, language: CodeLa
   };
 }
 
+/** The one of *layers* that a chip names *layer*, or asks for by its kind (`*roads`). */
+function layerRead<T extends { name: string }>(layers: readonly T[], layer: string): T | undefined {
+  const name = layerAskedFor(layer, layers.map((one) => one.name));
+  return layers.find((one) => one.name === name);
+}
+
 /** The table of *preview* a column or layer chip reads: the one frame it
  * holds, or its layer *layer*. */
 function tableFor(preview: InputPreview | undefined, layer?: string): PreviewTable | undefined {
   if (preview?.kind === "frame") return preview.table;
   if (preview?.kind === "layers" && layer !== undefined) {
-    const found = preview.layers.find((one) => one.name === layer);
+    const found = layerRead(preview.layers, layer);
     return found && "table" in found ? found.table : undefined;
   }
   return undefined;
@@ -630,7 +637,7 @@ function tableFor(preview: InputPreview | undefined, layer?: string): PreviewTab
 function rasterFor(preview: InputPreview | undefined, layer: string): PreviewRaster | null | undefined {
   if (preview?.kind === "raster") return preview.raster ?? null;
   if (preview?.kind === "layers") {
-    const found = preview.layers.find((one) => one.name === layer);
+    const found = layerRead(preview.layers, layer);
     return found && "raster" in found ? found.raster : undefined;
   }
   return undefined;

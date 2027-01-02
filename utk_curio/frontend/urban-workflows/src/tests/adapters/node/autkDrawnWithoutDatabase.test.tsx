@@ -372,6 +372,63 @@ describe("a map that draws marks of its streets", () => {
     });
 });
 
+describe("a map that asks an input for a city's layers", () => {
+    const FROM_CITY = { path: "city", dataType: "list" };
+    const SURFACE = area(0);
+    const PARK = { type: "Polygon", coordinates: [[[-87.66, 41.841], [-87.65, 41.841], [-87.65, 41.842], [-87.66, 41.842], [-87.66, 41.841]]] };
+    /** A city of layers, each of one row, or of none. */
+    const cityOf = (...tables: Array<[name: string, type: string, geometry: object | null]>) => ({
+        dataType: "list", data: tables.map(([name, type, geometry]) => ({ name, type, geojson: collection(...(geometry ? [row(0, geometry)] : [])) })),
+    });
+    const asks = (input: string, ...kinds: string[]) => kinds.map((kind) => ({ dataRef: `${input}:*${kind}` }));
+    /** The streets over the layers of a city that may not be there, as the chips of such a document write it. */
+    const over = (layerRefs: object[]) => ({ map: { layerRefs: [...layerRefs, { dataRef: "input_0", title: "Streets", mark: { width: 4 } }] } });
+    const ASKS = over(asks("input_1?", "surface", "parks", "water", "roads"));
+    const drawnOf = async (input: unknown, spec: object) => {
+        const node = mount(input, spec);
+        await node.play();
+        return { said: node.lastOutput(), layers: mapsMade.length > 0 ? layersOf(mapsMade[0]) : null };
+    };
+    const both = { dataType: "outputs", data: [FROM_STREETS, FROM_CITY] };
+
+    test.each([
+        ["whatever the city is called, and not the water it lacks", "town_", ["surface", "parks", "roads"]],
+        ["of a load nobody named", "table_osm_", ["surface", "parks", "water", "roads"]],
+        ["by the plain names of a download", "", ["surface", "roads"]],
+    ])("draws them %s", async (_name, prefix, kinds) => {
+        const shapes: Record<string, object> = { surface: SURFACE, parks: PARK, water: PARK, roads: line(0) };
+        inputsByPath.current.city = cityOf(...kinds.map((kind): [string, string, object] => [`${prefix}${kind}`, kind, shapes[kind]]));
+        expect(await drawnOf(both, ASKS)).toEqual({ said: DREW, layers: [...kinds.map((kind) => `${prefix}${kind}`), "Streets"] });
+        expect(mockMade).toEqual([]);
+    });
+
+    test("leaves out one with no row, as one that is not there", async () => {
+        inputsByPath.current.city = cityOf(["town_surface", "surface", SURFACE], ["town_water", "water", null]);
+        expect(await drawnOf(both, ASKS)).toEqual({ said: DREW, layers: ["town_surface", "Streets"] });
+    });
+
+    test("draws the streets alone with no city connected, and says nothing of it", async () => {
+        expect(await drawnOf(FROM_STREETS, over(asks("input_?", "surface", "parks", "water", "roads")))).toEqual({ said: DREW, layers: ["Streets"] });
+    });
+
+    test("says so when it draws nothing of what is connected, with the layers that are there", async () => {
+        inputsByPath.current.city = cityOf(["lots", "polygons", PARK], ["trees", "points", { type: "Point", coordinates: [-87.655, 41.8415] }], ["town_roads", "roads", null]);
+        expect(await drawnOf(both, ASKS)).toEqual({
+            said: { code: "success", content: "The map draws nothing of input_1, which has no surface, parks, water, roads. Its layers are lots, trees." },
+            layers: ["Streets"],
+        });
+    });
+
+    test("fails when an input that may not lack a layer has none, in the words of a layer asked for by its name", async () => {
+        inputsByPath.current.city = cityOf(["town_surface", "surface", SURFACE], ["town_parks", "parks", PARK]);
+        const { said, layers } = await drawnOf(both, over(asks("input_1", "surface", "roads")));
+        const why = "[!! input_1:*roads !!]: input_1 has no layer *roads. Its layers are town_surface, town_parks.";
+        expect(said).toMatchObject({ code: "error", content: why });
+        expect(showToast).toHaveBeenCalledWith(why, "error");
+        expect(layers).toBeNull();
+    });
+});
+
 describe("a document autk-db is needed for", () => {
     test.each([
         ["lines over areas, which it cuts to them", LOTS_AND_LINES, layers("input_0", "input_1"), ["input_0", "input_1"]],

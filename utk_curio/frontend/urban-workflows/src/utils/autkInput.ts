@@ -27,7 +27,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces, sunTable, writesRaster } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces, sunTable, writesRaster, type InputLayer } from "../contracts/autkGrammar";
 import {
   AUTK_DEFAULT_WORKSPACE,
   autkTableKey,
@@ -804,6 +804,20 @@ export function isAllItsInputBrings(frame: GrammarFrame, frames: readonly Gramma
 export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], name: string = autkTableName(frame)): string[] {
   const also = frame.name && isAllItsInputBrings(frame, frames) ? [inputTableName(frame.circle)] : [];
   return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
+}
+
+/**
+ * The named layers that input *circle* brings among *frames* in *workspace*,
+ * the default one when none is given, each with whether it has a row: what a
+ * map that asks the input for a layer is given (contracts/autkGrammar
+ * `withLayersFound`).
+ */
+export function layersOfInput(frames: readonly GrammarFrame[], circle: number, workspace?: string): InputLayer[] {
+  const hasRows = ({ dataType, payload }: GrammarFrame): boolean => (dataType === "geodataframe"
+    ? asList((payload as any)?.features).length > 0
+    : dataType === "raster" || toRows({ data: payload }).length > 0);
+  return frames.filter((frame) => frame.circle === circle && autkWorkspaceOf(frame) === workspace && frame.name)
+    .map((frame) => ({ name: frame.name!, rows: hasRows(frame) }));
 }
 
 /**
