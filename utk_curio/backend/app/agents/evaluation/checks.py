@@ -60,9 +60,10 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
   dataset, a download, a package or a package draft), or a row of its
   candidates card. It is told by the ``tool`` that asked for the install, by
   ``args``, each a dotted path into what is offered and the value there, or
-  by a regular expression ``pattern`` that one of its texts matches, such as
-  the code of a package draft. A check that names a ``tool`` reads the
-  installs alone.
+  by a regular expression ``pattern``, matched in what a new node type of a
+  package draft opens with: the file its template's ``source`` names, and
+  nothing else of the draft. A check that names a ``tool`` reads the installs
+  alone.
 - ``unchanged``: the run added, changed and removed nothing.
 - ``reply``: the reply matches the regular expression ``pattern``, in any case.
 
@@ -374,13 +375,19 @@ def _at(value, path: str):
     return value, True
 
 
-def _texts(value):
-    """Every text in *value*, however deep."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, (Mapping, list)):
-        for item in value.values() if isinstance(value, Mapping) else value:
-            yield from _texts(item)
+def _opens_with(offer: Mapping) -> list[str]:
+    """What each node type that *offer*, a package draft, adds opens with: the
+    text of the file its template's ``source`` names. Nothing else of a draft
+    fills a node a person drops, so a node type that names no file of the
+    draft is left out, as it opens empty."""
+    files = offer.get("files") or {}
+    try:
+        templates = json.loads(files.get("manifest.json", "{}")).get("templates") or []
+    except ValueError:
+        return []  # the record cut a manifest this long
+    added = _at(offer, "diff.templates.added")[0] or []
+    return [files[template["source"]] for template in templates
+            if template["id"] in added and template.get("source") in files]
 
 
 def _is_offered(check: Check, offer: Mapping) -> bool:
@@ -391,7 +398,7 @@ def _is_offered(check: Check, offer: Mapping) -> bool:
     if not all(_at(offer, path) == (value, True) for path, value in (holds.get("args") or {}).items()):
         return False
     return "pattern" not in holds or any(
-        re.search(str(holds["pattern"]), text, re.MULTILINE) for text in _texts(offer))
+        re.search(str(holds["pattern"]), text, re.MULTILINE) for text in _opens_with(offer))
 
 
 def _node_of(arguments, attached: str | None = None) -> str | None:
