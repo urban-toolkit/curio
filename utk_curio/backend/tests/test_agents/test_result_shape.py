@@ -258,10 +258,12 @@ class TestNullColumnsAreEmptinessToo:
         'df = curio_load_data("data.a")\nfor name in df.columns:\n    df[name] = None\nreturn df',
         'import pandas as pd\nreturn pd.DataFrame([{name: row.get(name) for name in wanted} for row in rows])',
         'const rows = [];\nreturn rows;',
+        'df = input_0[0]\nreturn df',
     ])
     def test_a_loaders_code_that_may_have_emptied_any_column_answers_for_each(self, code):
         """It brings tables together, rewrites a whole one, computes a
-        column's name or is no Python: nothing says that its data came so."""
+        column's name, reads an input nobody described or is no Python:
+        nothing says that its data came so."""
         assert rs.created_null_columns(self.JOINED, None, code=code) == ["population", "median_income"]
 
     def test_a_loaders_rows_that_are_null_in_every_column_hold_nothing(self):

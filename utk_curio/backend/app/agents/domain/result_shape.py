@@ -209,9 +209,9 @@ def columns_written(code: object) -> set[str] | None:
     (``df["x"] = ...``, ``df.x = ...``), and those a dict or a call that makes
     columns names.
     None when it may blank one it does not name: it computes a column's name,
-    brings tables together, rewrites a whole one, or is no Python this can
-    read. A column it only looks at, drops, selects or renames is none of
-    them."""
+    brings tables together, rewrites a whole one, reads an input of its node
+    (``input_0``), which may hold any, or is no Python this can read. A column
+    it only looks at, drops, selects or renames is none of them."""
     from utk_curio.backend.app.execution.code_references import REFERENCE_RE
 
     try:
@@ -236,7 +236,8 @@ def columns_written(code: object) -> set[str] | None:
             written = _texts_in(*keys) if all(isinstance(key, ast.Constant) for key in keys) else None
         elif isinstance(node, ast.Call):
             written = _written_by_call(node, in_a_column=id(node) in in_columns)
-        elif isinstance(node, ast.DictComp) or _is_such_a_query(node):
+        elif isinstance(node, ast.DictComp) or _is_such_a_query(node) or (
+                isinstance(node, ast.Name) and node.id.partition("input_")[2].isdigit()):
             written = None
         else:
             continue
