@@ -1616,20 +1616,26 @@ def play_node(page, node_id: str, *, again: bool = False, max_attempts: int = 3)
     if page.locator(ZOOMED_OUT).count() and not play_btn.count():
         zoom_in_on(page, node_id)
 
-    last_error = None
+    last_error, pressed = None, False
     for _ in range(max_attempts):
         try:
             play_btn.wait_for(state="visible", timeout=10000)
             play_btn.dispatch_event("click", {"shiftKey": again})
+            pressed = True
             try:
                 page.wait_for_function(
-                    _PLAY_ACKNOWLEDGED_JS, arg=node_id, timeout=20000
+                    _PLAY_ACKNOWLEDGED_JS, arg=node_id, timeout=20000, polling=100
                 )
                 return
             except PlaywrightTimeoutError:
                 last_error = TimeoutError("No spinner or counter-flip within 20s")
         except PlaywrightTimeoutError as e:
             last_error = e
+        # A page on a loaded runner can show nothing for tens of seconds and take
+        # the click all the same. Zoomed out, a chart or a map that has drawn since
+        # has no Play to press again.
+        if pressed and page.evaluate(_PLAY_ACKNOWLEDGED_JS, node_id):
+            return
     raise AssertionError(
         f"Node {node_id} never acknowledged Play after {max_attempts} "
         f"attempts; click is being silently dropped (React handler likely "
