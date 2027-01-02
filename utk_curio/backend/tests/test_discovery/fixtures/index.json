@@ -240,6 +240,13 @@
     },
     "status": 200
   },
+  "https://data.cityofchicago.org/api/catalog/v1?search_context=data.cityofchicago.org&only=dataset&limit=20&offset=0&q=building%20footprints": {
+    "file": "socrata/07.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
   "https://data.cityofchicago.org/api/catalog/v1?search_context=data.cityofchicago.org&only=dataset&limit=20&offset=0&q=crimes": {
     "file": "socrata/01.json",
     "headers": {
@@ -247,8 +254,36 @@
     },
     "status": 200
   },
+  "https://data.cityofchicago.org/api/views/hz9b-7nh8.json": {
+    "file": "socrata/06.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
   "https://data.cityofchicago.org/api/views/ijzp-q8t2.json": {
     "file": "socrata/02.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://data.cityofchicago.org/api/views/syp8-uezg.json": {
+    "file": "socrata/03.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://data.cityofchicago.org/api/views/tf32-rk4u.json": {
+    "file": "socrata/05.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://data.cityofchicago.org/api/views/vmwt-djju.json": {
+    "file": "socrata/04.json",
     "headers": {
       "Content-Type": "application/json"
     },

@@ -508,5 +508,5 @@ def test_the_floors_and_the_prices_files_hold_what_the_report_reads():
     prices = json.loads(report.PRICES.read_text(encoding="utf-8"))
     assert isinstance(prices.get("about"), str) and prices.get("prices")
     for model, price in prices["prices"].items():
-        assert set(price) == {"input", "output"}, model
+        assert set(price) in ({"input", "output"}, {"input", "output", "cachedRead"}), model
         assert all(isinstance(value, (int, float)) and value >= 0 for value in price.values()), model

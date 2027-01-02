@@ -229,14 +229,14 @@ def finish(item, *, failed):
 
 def _retake_with_maps_painted(page, path, out_dir):
     """Take *page*'s screenshot again with each Autark map painted in, as every
-    frame capture is (utils/images.py): on the GPU runner no Chrome screenshot
+    frame capture is (_support/map_canvases.py): on the GPU runner no Chrome screenshot
     holds a WebGPU canvas, so the first one showed each map blank under its
     legend. Only a page that has just taken a screenshot is asked, so it
     answers."""
     try:
-        from .utils.images import _map_canvases_painted
+        from utk_curio.backend.tests._support.map_canvases import map_canvases_painted
 
-        with _map_canvases_painted(page) as painted:
+        with map_canvases_painted(page) as painted:
             if painted:
                 page.screenshot(path=path, full_page=True, timeout=15000)
     except Exception as exc:

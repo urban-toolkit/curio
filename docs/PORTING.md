@@ -251,6 +251,8 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 - **A map opens on all that its layers hold.** To open nearer, let a Python node write a row over the middle of what counts, as high as shows it, and stand the camera there, looking down (`standAt`).
 - **Round once, where the number is shown.** 10.49 kept as 10.5 in a table read 11 in the chart.
 - **Let an empty choice through.** A visitor can ask for a range that no row has. Hand on the table with its columns and no row, and let a title say so. A node that stops leaves the old views under the new choice.
+- **Search for a place as a visitor does.** The search gives the middle of a building, where a method that looks around knows nothing. In [43](examples/43-view-field-lower-manhattan.md), the eye then goes ahead to the wall, and looks out of it.
+- **Count only what can have an answer.** A windows pass puts windows on every wall, also where two pieces of a building touch. In 43 that is over half of a tower's windows, and with them it saw less sky than it does.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 

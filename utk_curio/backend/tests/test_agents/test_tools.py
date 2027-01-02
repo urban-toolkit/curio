@@ -758,6 +758,22 @@ class TestCatalogSearchRows:
         assert "`loader`" in description and "by its id" in description, description
         assert "`path`" not in description, description
 
+    def test_q_finds_the_datasets_that_hold_every_one_of_its_words(self, app, client, user_and_token):
+        """Of the Data Catalog Curio ships, which holds Chicago Neighborhoods,
+        though no dataset says *Chicago neighborhood boundaries* in a row, and
+        no aerial photo of Nairobi, though it holds one of Cook County."""
+        user, token = user_and_token
+        mine = _project_with_scenarios(client, token, "My study", [])
+
+        def found(q: str) -> list[str]:
+            status, text = _signed_in_read(app, user, "catalog.search", mine, {"q": q})
+            assert status == "ok", text
+            return [row["id"] for row in json.loads(text)["datasets"]]
+
+        assert found("Chicago neighborhood boundaries") == ["data.cityofchicago.neighborhoods"]
+        assert found("photo of Cook County") == ["data.cookcounty.aerial-photo-2025"]
+        assert found("Nairobi aerial photo") == []
+
 
 class TestModelsSearch:
     """models.search: the model packages this account's store holds, the only
@@ -850,6 +866,10 @@ class TestModelsSearch:
         assert [r["id"] for r in rows({"q": "  tiny  "})] == [self.DOWNLOAD]
         assert [r["id"] for r in rows({"q": "cityscapes"})] == [self.DDRNET]
         assert rows({"q": "no-such-model-zzz"}) == []
+        # Each word of it, in any order, wherever the model says it.
+        assert [r["id"] for r in rows({"q": "facades tiny"})] == [self.DOWNLOAD]
+        assert [r["id"] for r in rows({"q": "qualcomm street photos"})] == [self.DDRNET]
+        assert rows({"q": "tiny facades nairobi"}) == []
         assert len(rows({"limit": 1})) == 1
         assert len(rows({"limit": "1"})) == 1
         # A native call may carry every number as a float.
@@ -941,6 +961,24 @@ class TestScenariosSearch:
         assert [row["key"] for row in rows] == keys[:tools._SCENARIOS_SEARCH_MAX_ROWS]
         assert all(set(row) == self.ROW_KEYS for row in rows)
         assert "preview" not in text
+
+    def test_q_is_read_by_its_words_over_all_a_scenario_says(self, app, client, user_and_token):
+        """Its name, its description and its project's name together hold
+        every word, in any order."""
+        user, token = user_and_token
+        loop = _project_with_scenarios(client, token, "Loop shadow", [
+            {"id": "s1", "name": "Towers removed", "color": "#3567c7", "description": "no zebra stands",
+             "nodes": ["a"]},
+            {"id": "s2", "name": "Towers kept", "color": "#e86a3c", "nodes": ["b"]},
+        ])
+
+        def found(q: str) -> list[str]:
+            status, text = _signed_in_read(app, user, "scenarios.search", loop, {"q": q})
+            assert status == "ok", text
+            return [row["key"] for row in json.loads(text)["scenarios"]]
+
+        assert found("shadow zebra towers") == [f"{loop}/s1"]
+        assert found("shadow zebra kept") == []
 
     def test_a_search_that_stops_short_says_how_many_scenarios_it_left_out(
         self, app, client, user_and_token, monkeypatch
@@ -1276,6 +1314,20 @@ class TestPackageTools:
         assert status == "ok"
         rows = json.loads(text)["packages"]
         assert [r["dirName"] for r in rows] == ["curio.weather-simulations@1", "curio.weather@1"]
+
+    def test_catalog_q_is_read_by_its_words_and_every_one_of_them_counts(self, tmp_curio):
+        self._write_spec([])
+
+        def found(q: str) -> list[str]:
+            status, text = tools.execute_read_tool(
+                "packages.catalog", user_key=self.UKEY, project_id=self.PID, target=None, params={"q": q},
+            )
+            assert status == "ok", text
+            return [row["dirName"] for row in json.loads(text)["packages"]]
+
+        assert "curio.rasterization@1" in found("raster rows")
+        assert found("rows raster") == found("raster rows")
+        assert found("raster rows nairobi") == []
 
     def test_a_catalog_that_stops_short_says_how_many_packages_it_left_out(self, tmp_curio, monkeypatch):
         from utk_curio.backend.app.packages import service as packages_services

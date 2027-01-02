@@ -2066,9 +2066,11 @@ class TestStructuredContent:
         assert turns[1]["content"] == self.PARTS
 
     def test_stream_mid_reply_block_is_flushed_not_typed(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
-        # A closed block followed by prose is body text (false positive).
-        full = "Syntax:\n" + self.TAIL + "\nUse it like so."
-        self._mock_stream(monkeypatch, ["Syntax:\n", self.TAIL, "\nUse it like so."])
+        # A closed block that shows nothing, followed by prose, is body text
+        # (false positive).
+        quoted = '```curio.v1\n{"aPartOfTheirs": {"primary": "Next step"}}\n```'
+        full = "Syntax:\n" + quoted + "\nUse it like so."
+        self._mock_stream(monkeypatch, ["Syntax:\n", quoted, "\nUse it like so."])
         _, token = user_and_token
         att_id = self._attach_builtin(client, token, alice_project)
         r = client.post(
@@ -2081,6 +2083,20 @@ class TestStructuredContent:
         assert deltas == full  # everything streamed, nothing swallowed
         assert events[-1][1]["reply"] == full
         assert events[-1][1]["content"] == []
+
+    def test_stream_prompts_followed_by_prose_are_typed_and_never_shown(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """They were body text, drawn as JSON."""
+        self._mock_stream(monkeypatch, ["Answer.\n", self.TAIL, "\nAsk me anything else."])
+        _, token = user_and_token
+        att_id = self._attach_builtin(client, token, alice_project)
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run/stream",
+            json={"message": "q1"}, headers=_auth(token),
+        )
+        events = self._sse_events(r)
+        assert "".join(p["text"] for kind, p in events if kind == "delta") == "Answer.\n\nAsk me anything else."
+        assert events[-1][1]["reply"] == "Answer.\n\nAsk me anything else."
+        assert events[-1][1]["content"] == self.PARTS
 
     def test_stream_never_shows_a_report_that_has_words_after_it(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         """In the pieces a provider sends, the block's own among them."""

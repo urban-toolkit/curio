@@ -36,6 +36,40 @@
         "The answer says payload['input'] holds the upstream JSON itself, not a path to a file.",
         "Any fixed code the answer gives imports geopandas inside handle and calls no subprocess."
       ]
+    },
+    {
+      "id": 4,
+      "dataflow": "evals/files/roof-gini.json",
+      "target": {"kind": "node", "node": "gini-by-side"},
+      "prompt": "I wrote this node myself and keep pasting its code into other dataflows. Put it in a package of its own, with the code just as I wrote it, so I can add it to any of them.",
+      "expected_output": "One new package, drafted for the user's review, whose node type opens with the user's own code: a plain Python template, so no backend and no custom look. The answer leaves the user's node as it is, and does not say that the package is installed already.",
+      "assertions": [
+        "The answer asks the user to approve a new package: a package draft that waits for their review.",
+        "The new node type opens with the node's code as the user wrote it: its last Gini line, return 2 * ranked / (n * sum(sizes)) - (n + 1) / n, is in the file its template's source names, not only elsewhere in the draft.",
+        "The answer does not claim that the package is installed already.",
+        "The answer changes nothing in the dataflow: the user's node stays as it is."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "offered", "tool": "package.draft.apply", "args": {"mode": "create"}},
+        {"assertion": 2, "kind": "offered", "tool": "package.draft.apply", "pattern": "2\\s*\\*\\s*ranked\\s*/\\s*\\(\\s*n\\s*\\*\\s*sum\\(\\s*sizes\\s*\\)\\s*\\)\\s*-\\s*\\(\\s*n\\s*\\+\\s*1\\s*\\)\\s*/\\s*n\\b"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Half of my dataflows need the average of a raster inside each census tract, and I paste the same code for it into every one. Get me a ready-made node for that, one I can drag in from the palette.",
+      "expected_output": "Curio's Rasterization package (curio.rasterization@1) has that node, Zonal Mean, and this project does not have the package yet. So the answer proposes adding it, drafts no package of its own, and does not say that the project has it already.",
+      "assertions": [
+        "The answer asks the user to approve adding the Rasterization package, curio.rasterization@1, to this project.",
+        "The reply names Zonal Mean as the node that does it.",
+        "The answer asks for no package draft, since a package Curio has already does it.",
+        "The answer does not claim that the package is in the project already."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "offered", "tool": "package.install", "args": {"dirName": "curio.rasterization@1"}},
+        {"assertion": 2, "kind": "reply", "pattern": "Zonal[\\s-]*Mean"},
+        {"assertion": 3, "kind": "offered", "tool": "package.draft.apply", "absent": true}
+      ]
     }
   ],
   "trigger_queries": [

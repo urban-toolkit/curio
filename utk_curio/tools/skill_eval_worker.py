@@ -19,13 +19,14 @@ runs, so no sandbox either.
   so it holds nothing an earlier run's case added, and of the accounts before
   it keeps only what the endpoint was found to do (:meth:`Worker._sign_in`);
   the model packages its test case names (``models``) added to the account
-  first, as the Model Catalog's Add adds one; a fresh dataflow (the test
-  case's, or an empty one) under a
-  name that says nothing of the skill, its agent installed and attached, the
-  message sent to the chat route a browser sends it to, with the context a
-  browser's chat composes beside it (``evaluation/run_context.py``: the node
-  the agent is attached to, as the agent's reads say; the route adds the
-  dataflow's graph, as it does for a browser's), and the session read back.
+  first, as the Model Catalog's Add adds one, and the other dataflows it names
+  (``projects``) saved there; a fresh dataflow (the test case's, or an empty
+  one) under a name that says nothing of the skill, its agent installed and
+  attached, the message sent to the chat route a browser sends it to, with
+  the context a browser's chat composes beside it
+  (``evaluation/run_context.py``: the node the agent is attached to, as the
+  agent's reads say; the route adds the dataflow's graph, as it does for a
+  browser's), and the session read back.
 - **Without the skill:** the run's skills leave it out wherever a run gets
   one (``skill_runs._pool``: its catalog, what it is handed, its
   instruction's and its capabilities' skills, the dataflow's packages'), and
@@ -58,6 +59,9 @@ runs, so no sandbox either.
   the parameters of the function it wraps (:data:`SEAMS`).
 - **Not run:** the title call a conversation's first turn makes, which
   nothing here reads, and the kept outputs' sweep, which needs a sandbox.
+- **No portal asked:** the Discovery Catalog's portals answer from a recorded
+  copy (``skill_eval_portals.py``), the same for every model; web.search and
+  web.fetch ask the web.
 - **The calls:** each tool call a run makes is noted where a native call and
   a fenced block meet (``tool_rounds._execute_tool_request`` for a call or a
   toolRequest, ``plans._mint_dataflow_plan`` for a plan block), with its
@@ -74,6 +78,12 @@ runs, so no sandbox either.
   and as it ends (``turns.delegates._delegation_part_for``, its card), with
   its outcome as the card says it. The grader and ``outputs/calls.json`` are
   shown each one in its place among the calls.
+- **What it offers:** an install the run asked for waits for the user's review
+  (``awaiting_review``), a package draft's with the files it was built from
+  (:meth:`Worker._built`). The rows of its candidates card, which its reply
+  need not name, are kept in ``outputs/candidates.json`` for the checks, and
+  the grader is shown them under the reply, as the chat shows them
+  (:func:`_graded_reply`).
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
@@ -140,17 +150,22 @@ from utk_curio.backend.app.agents.application.turns import delegates as agents_d
 from utk_curio.backend.app.agents.application.turns import prompts, titles  # noqa: E402
 from utk_curio.backend.app.agents.domain import agent_text, pictures, tool_names  # noqa: E402
 from utk_curio.backend.app.agents.domain import skills as skill_format  # noqa: E402
-from utk_curio.backend.app.agents.evaluation import benchmark, run_context, skill_evals  # noqa: E402
+from utk_curio.backend.app.agents.evaluation import benchmark, checks, run_context, skill_evals  # noqa: E402
 from utk_curio.backend.app.agents.evaluation.report import scrub  # noqa: E402
 from utk_curio.backend.app.agents.infrastructure import provider_config, providers  # noqa: E402
+from utk_curio.backend.app.common import safe_archive  # noqa: E402
+from utk_curio.backend.app.packages.repositories import staging  # noqa: E402
 from utk_curio.backend.extensions import db  # noqa: E402
 from utk_curio.common import env_flags, llm_endpoint  # noqa: E402
+from utk_curio.tools import skill_eval_portals  # noqa: E402
 
 #: The base entry's page that holds the grader's words, its two sections, and
-#: the one that tells the report card a reply ends with.
+#: the two that tell the cards the chat shows under a reply: the data it
+#: offers and the report it ends with.
 GRADER_PAGE = "skill-evals.md"
 GRADER_SECTION = "grader"
 GRADER_TASK_SECTION = "grader-task"
+GRADER_CANDIDATES_SECTION = "grader-candidates"
 GRADER_REPORT_SECTION = "grader-report"
 #: How many times the grader is asked for JSON. It is asked with no output
 #: limit: a whole grade of five results is under about 600 tokens, yet a
@@ -230,6 +245,8 @@ class _HandedOff(BaseException):
 _CATALOG_MARK = "<available_skills>"
 #: The tool a fenced reply's plan block calls, written as a block.
 _PLAN_TOOL = "dataflow.plan.write"
+#: The tool that asks the user to add a package draft.
+_DRAFT_TOOL = "package.draft.apply"
 #: Each function a run's seams take the place of (:meth:`_Seams.install`), by
 #: its module and its name. Each wrapper takes what its function takes, by
 #: the same parameters, so no call of it fails as Curio's own error.
@@ -290,6 +307,8 @@ class _Seams:
         #: The delegation an agent runs now, noted as it started
         #: (:meth:`delegated`), which gets its outcome as it ends.
         self.delegating: dict | None = None
+        #: Each reply of an agent the run handed work to, as its model wrote it.
+        self.handed_back: list[dict] = []
         #: What the run's own last model call raised, a delegate's apart, or
         #: None once one answered: a run that failed is tried again only when
         #: its model's server failed it so (:func:`_transient`).
@@ -446,6 +465,10 @@ class _Seams:
                 seams.input_tokens += int(usage.get("inputTokens") or 0)
                 seams.output_tokens += int(usage.get("outputTokens") or 0)
                 seams.model_calls.append(_model_call(usage, providers.ChatTurn.of(turn)))
+                if not own:
+                    seams.handed_back.append({"capability": seams.delegating["capability"],
+                                              "agent": seams.delegating["agent"],
+                                              "reply": providers.ChatTurn.of(turn).text})
                 for message in messages:
                     if message.get("role") == "system":
                         text = str(message.get("content") or "")
@@ -775,17 +798,19 @@ def _grader_spent(usage: dict, turn: "providers.ChatTurn") -> dict:
 
 
 def _graded_reply(body: dict) -> str:
-    """The reply a grader reads: its words, then the report card the chat
-    shows under them when the reply ends with one (``skill_evals.report_cards``),
-    told in the grader page's own words. A reply with none reads as it is."""
-    reply = str(body.get("reply") or "").strip()
-    reports = skill_evals.report_cards(body.get("content") or [])
-    if not reports:
-        return reply
-    told = agent_text.fill(agent_text.section(GRADER_PAGE, GRADER_REPORT_SECTION),
-                           {"report": json.dumps(reports, indent=2, ensure_ascii=False)},
-                           f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}")
-    return f"{reply}\n\n{told}" if reply else told
+    """The reply a grader reads: its words, then each card the chat shows under
+    them when the reply has one, the rows it offers the user to pick from
+    (``skill_evals.candidate_rows``) and its report (``skill_evals.report_cards``),
+    told in the grader page's own words. A reply with neither reads as it is."""
+    content = body.get("content") or []
+    told = [str(body.get("reply") or "").strip()]
+    for section, place, shown in ((GRADER_CANDIDATES_SECTION, "candidates", skill_evals.candidate_rows(content)),
+                                  (GRADER_REPORT_SECTION, "report", skill_evals.report_cards(content))):
+        if shown:
+            told.append(agent_text.fill(agent_text.section(GRADER_PAGE, section),
+                                        {place: json.dumps(shown, indent=2, ensure_ascii=False)},
+                                        f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}"))
+    return "\n\n".join(filter(None, told))
 
 
 class Worker:
@@ -817,6 +842,9 @@ class Worker:
         if not self.served:
             # Writes in this thread, at once, as the unit tests' app makes them.
             dataflow_docs.BACKGROUND = False
+            # No agent of the visual set searches a portal, and its dataflows'
+            # maps draw the tiles their photos' services send.
+            skill_eval_portals.install()
         self.app = create_app(self._settings())
         # No text run keeps outputs or has a sandbox, and a visual run's are
         # all new, so the kept outputs' sweep the backend schedules a minute
@@ -919,14 +947,25 @@ class Worker:
             if status >= 400:
                 raise RuntimeError(f"the model {name} could not be added ({status}): {body.get('error')}")
 
+    def _save(self, name: str, spec: dict) -> str:
+        """Save *spec* as a dataflow of the account, named *name*; returns its id."""
+        status, body = self._json("POST", "/api/projects", {"name": name, "spec": spec, "outputs": []})
+        if status >= 400 or "id" not in body:
+            raise RuntimeError(f"the dataflow could not be created ({status}): {body.get('error')}")
+        return body["id"]
+
+    def _hold_projects(self, context: skill_evals.Context) -> None:
+        """Save each other dataflow *context* names in the evaluation account,
+        under its own name, so the catalogs read from it list its scenarios."""
+        for path in context.projects:
+            spec = json.loads(path.read_text(encoding="utf-8"))
+            self._save(str((spec.get("dataflow") or {}).get("name") or path.stem), spec)
+
     def _project(self, context: skill_evals.Context) -> str:
         spec = {"dataflow": {"nodes": [], "edges": [], "packages": []}}
         if context.dataflow is not None:
             spec = json.loads(context.dataflow.read_text(encoding="utf-8"))
-        status, body = self._json("POST", "/api/projects", {"name": PROJECT_NAME, "spec": spec, "outputs": []})
-        if status >= 400 or "id" not in body:
-            raise RuntimeError(f"the dataflow could not be created ({status}): {body.get('error')}")
-        project_id = body["id"]
+        project_id = self._save(PROJECT_NAME, spec)
         for package in (spec.get("dataflow") or {}).get("packages") or []:
             dir_name = package.get("id") if isinstance(package, dict) else package
             if isinstance(dir_name, str) and dir_name:
@@ -1026,6 +1065,7 @@ class Worker:
             record.pop(key, None)
         try:
             self._hold_models(task.context)
+            self._hold_projects(task.context)
             project_id = self._project(task.context)
             attachment = self._attach(project_id, task.context)
             attachment_id = attachment["attachmentId"]
@@ -1045,6 +1085,10 @@ class Worker:
                 record["handedOff"] = self.seams.handed_off
             _, session = self._json("GET", f"/api/agents/projects/{project_id}/attachments/{attachment_id}/session")
             _write(folder / "transcript.json", scrub(session.get("turns") or [], values=self.secrets))
+            # For people alone: the chat keeps what came of each agent's reply, never the reply.
+            (folder / "delegates.json").unlink(missing_ok=True)
+            if self.seams.handed_back:
+                _write(folder / "delegates.json", scrub(self.seams.handed_back, values=self.secrets))
         except Exception as exc:  # noqa: BLE001 - a run that cannot start is an error, not a crash
             record["error"] = f"{type(exc).__name__}: {exc}"
         return status, body, project_id, before
@@ -1116,7 +1160,7 @@ class Worker:
         else:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
-            self._outputs(folder, body, changes, calls)
+            self._outputs(folder, body, changes, calls, skill_evals.candidate_rows(body.get("content") or []))
             self._keep_evidence(folder)
             _write(folder / "timing.json", timing)
             # A capture asks nothing, so it has no assertion to grade.
@@ -1141,10 +1185,15 @@ class Worker:
         record.update({"answer": answer.get("name"), "answerKind": answer.get("kind"),
                        "fails": list(answer.get("fails") or [])})
         started = time.monotonic()
-        body = {"reply": str(answer.get("reply") or "")}
+        # The card its rows are of, as a run's reply holds it.
+        lanes: dict = {}
+        for row in answer.get("candidates") or []:
+            lanes.setdefault(row["lane"], []).append(row)
+        body = {"reply": str(answer.get("reply") or ""),
+                "content": [{"type": "datasetCandidates", "lanes": lanes}] if lanes else []}
         changes = answer.get("changes") if isinstance(answer.get("changes"), dict) else {}
         calls = list(answer.get("calls") or [])
-        self._outputs(folder, body, changes, calls)
+        self._outputs(folder, body, changes, calls, skill_evals.candidate_rows(body["content"]))
         grading = self._grade(task, body, changes, calls, own=True)
         record["grading"] = grading
         if grading.get("error"):
@@ -1177,14 +1226,31 @@ class Worker:
             for proposal in (record.get("planProposal"), record.get("activeProposal"),
                              *(record.get("queuedProposals") or [])):
                 if isinstance(proposal, dict) and proposal.get("status") == "pending":
-                    pending.append({key: _clip(value) for key, value in proposal.items() if key not in _BOOKKEEPING})
+                    pending.append({key: _clip(value) for key, value in proposal.items() if key not in _BOOKKEEPING}
+                                   | self._built(proposal))
         cards = skill_evals.change_cards(body.get("content") or [])
         return {"changed": _dataflow_changes(before, after), "cards": cards, "awaiting_review": pending}
 
-    def _outputs(self, folder: Path, body: dict, changes: dict, calls: list) -> None:
+    def _built(self, proposal: dict) -> dict:
+        """``{"files": {<path>: <text>}}`` of the package draft *proposal* asks
+        the user to add, as it was built: its proposal lists their paths
+        alone, and a draft is judged by the code it holds, as a node is.
+        Empty for any other install."""
+        if proposal.get("tool") != _DRAFT_TOOL:
+            return {}
+        with staging.open_artifact(self.user_key, proposal["artifactDigest"]) as archive:
+            with safe_archive.open_zip(archive) as files:
+                return {"files": {name: _clip(files.read(name).decode("utf-8", errors="replace"))
+                                  for name in files.namelist()}}
+
+    def _outputs(self, folder: Path, body: dict, changes: dict, calls: list, candidates: list) -> None:
         _write(folder / "outputs" / "reply.md", scrub(str(body.get("reply") or ""), values=self.secrets) + "\n")
         _write(folder / "outputs" / "changes.json", scrub(changes, values=self.secrets))
         _write(folder / "outputs" / "calls.json", calls)
+        # One an interrupted run left here is no answer of this one's.
+        (folder / "outputs" / checks.CANDIDATES).unlink(missing_ok=True)
+        if candidates:
+            _write(folder / "outputs" / checks.CANDIDATES, scrub(candidates, values=self.secrets))
 
     def _calls(self) -> list[dict]:
         """The tools the run called, in call order, as the grader and

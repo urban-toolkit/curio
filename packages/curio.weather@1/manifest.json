@@ -58,6 +58,7 @@
         }
       ],
       "source": "sources/utci-compute.py",
+      "summary": "How hot it feels in each cell, at one hour",
       "widgets": [
         {
           "name": "timestamp",
@@ -112,7 +113,8 @@
           ]
         }
       ],
-      "source": "sources/utci-zonal.py"
+      "source": "sources/utci-zonal.py",
+      "summary": "How hot it feels in each area, on average"
     }
   ],
   "version": "1.2.0"

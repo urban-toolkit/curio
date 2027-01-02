@@ -2,10 +2,9 @@ import type { PackagePayload } from "../../services/packages";
 import { matchesSearch } from "../../services/packages";
 
 /**
- * `matchesSearch` is the Node Catalog's search predicate and the convention every
- * other search surface in the app is written to mirror -- `agentListUtils`' own
- * docstring says it "Mirrors packageUtils.matchesSearch". It had no direct test,
- * so the convention it defines was unpinned while #231 was fixed against it.
+ * `matchesSearch` is the Node and Model Catalogs' search predicate: which of a
+ * package's fields a search reads, by the rule of every search the page answers
+ * itself (`contracts/textMatch.ts`, whose cases are textMatchCases.test.ts's).
  */
 function pkg(over: Partial<PackagePayload> = {}): PackagePayload {
   return {
@@ -49,5 +48,11 @@ describe("matchesSearch", () => {
   it("trims the query before matching", () => {
     expect(matchesSearch(pkg(), "  Weather Analysis  ")).toBe(true);
     expect(matchesSearch(pkg(), "\tprecipitation\n")).toBe(true);
+  });
+
+  it("finds a package by words in any order, each in any field", () => {
+    expect(matchesSearch(pkg(), "analysis weather")).toBe(true); // the name's, turned around
+    expect(matchesSearch(pkg(), "city temperatures example")).toBe(true); // description, and publisher
+    expect(matchesSearch(pkg(), "weather crime")).toBe(false); // no field says crime
   });
 });

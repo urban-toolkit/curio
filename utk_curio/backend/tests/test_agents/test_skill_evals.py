@@ -347,6 +347,43 @@ def test_a_case_names_the_model_packages_its_account_holds_and_a_malformed_list_
         assert problem in message, (problem, message)
 
 
+def test_a_case_names_the_other_dataflows_its_account_holds_and_a_malformed_list_is_refused(tmp_path):
+    """``projects``, at the top level or on a test case, names the other
+    dataflows a run's evaluation account holds, each by a path as
+    ``dataflow``'s is; a case's own replaces the top level's, and a run's task
+    carries them to its worker. Anything but a list of files that are there,
+    each once, is refused by name."""
+    skill_evals = _skill_evals()
+    parks = "docs/examples/dataflows/lower-manhattan-park-shade.json"
+    folder = tmp_path / "street-trees"
+    evals = _evals()
+    evals["projects"] = [parks, "evals/files/flow.json"]
+    evals["evals"].append({**evals["evals"][0], "id": 2, "projects": []})
+    _write_skill(folder, evals)
+    read = skill_evals.read(folder)
+    held = (REPO_ROOT / parks, folder / "evals" / "files" / "flow.json")
+    assert [case.context.projects for case in read.cases] == [held, ()]
+    tasks = skill_evals.plan([read], runs=1, kinds=(skill_evals.TASK,))
+    assert [task.context.projects for task in tasks] == [held, held, (), ()]
+    assert all(skill_evals.Task.from_dict(json.loads(json.dumps(task.as_dict()))) == task for task in tasks)
+    # A file that names none holds none.
+    assert skill_evals.read(_named(tmp_path / "street-oaks")).context.projects == ()
+
+    broken = _evals("street-elms")
+    broken["projects"] = [parks, parks]
+    broken["evals"].append({**broken["evals"][0], "id": 2, "projects": ["docs/examples/dataflows/no-such-park.json"]})
+    _write_skill(tmp_path / "street-elms", broken)
+    try:
+        skill_evals.read(tmp_path / "street-elms")
+    except skill_evals.EvalsError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("the file was read")
+    assert ("the top level: projects must be a list of the other dataflows its account holds, each a path, once"
+            in message), message
+    assert "evals[2]" in message and "no-such-park.json" in message, message
+
+
 def _named(folder: Path) -> Path:
     _write_skill(folder, _evals(folder.name))
     return folder
@@ -619,6 +656,36 @@ def test_a_report_card_reaches_the_grader_as_part_of_the_reply():
     assert "<report>" in agent_text.fill(told, {"report": "<report>"}, "skill-evals.md")
     assert skill_eval_worker._graded_reply({"reply": f" {words} ", "content": [change]}) == words
     assert skill_eval_worker._graded_reply({"reply": "", "content": [report]}).startswith(told.split("{report}")[0])
+
+
+def test_the_rows_of_a_candidates_card_reach_the_grader_under_the_reply():
+    """A reply that offers data to pick from may say no more than "pick one",
+    since the chat shows its card under it. The grader reads each row with its
+    lane, its probe and its download steps left out, before a report card and
+    after the reply's words. On 2027-01-01 graders that were shown no row
+    failed 19 of the 48 points that checks had decided on answers with such a
+    card, each of them met."""
+    from utk_curio.backend.app.agents.domain import agent_text
+    from utk_curio.tools import skill_eval_worker
+
+    skill_evals = _skill_evals()
+    oaks = {"name": "Street oaks", "datasetId": "data.city.oaks", "fit": {"score": 90, "rationale": "Every oak"}}
+    elms = {"name": "Street elms", "sourceId": "source.city@1", "resourceId": "elms", "access": "fetchable"}
+    probed = {"verification": {"status": "verified"}, "accessWhy": "It answered with data", "downloadSteps": ["Open it"]}
+    card = {"type": "datasetCandidates", "lanes": {"catalog": [oaks], "external": [{**elms, **probed}]}}
+    rows = [{"lane": "catalog", **oaks}, {"lane": "external", **elms}]
+    assert skill_evals.candidate_rows([card]) == rows
+
+    told = agent_text.section("skill-evals.md", "grader-candidates")
+    offer = agent_text.fill(told, {"candidates": json.dumps(rows, indent=2, ensure_ascii=False)}, "skill-evals.md")
+    graded = skill_eval_worker._graded_reply({"reply": "Pick one.", "content": [card]})
+    assert graded == f"Pick one.\n\n{offer}"
+    assert json.loads(graded[graded.index("\n[") + 1:]) == rows
+    # A reply that is its card alone, and one that ends with a report card too.
+    assert skill_eval_worker._graded_reply({"reply": "", "content": [card]}) == offer
+    both = skill_eval_worker._graded_reply({"reply": "Pick one.", "content": [
+        {"type": "report", "verdict": "Nothing is wrong", "findings": []}, card]})
+    assert both.startswith(f"Pick one.\n\n{offer}\n\n") and "Nothing is wrong" in both[len(offer):]
 
 
 def test_the_graders_words_are_a_page_of_the_base_entry_with_a_place_for_each_value():

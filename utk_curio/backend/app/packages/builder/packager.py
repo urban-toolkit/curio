@@ -62,14 +62,18 @@ def manifest_dependencies_from_report(
 
     Python keeps the REVIEWED constraints; JS is pinned to the LOCKED exact
     versions (the resolved, integrity-verified ones — reproducible installs,
-    dev/89 §3.4); package deps ride the request verbatim.
+    dev/89 §3.4), but for what an extended package declares and the draft
+    imports nowhere, which the report names with no version resolved; package
+    deps ride the request verbatim, beside those an extended package keeps.
     """
     python = {str(row["name"]): str(row["constraint"]) for row in report.python}
     js = {name: str(entry["version"]) for name, entry in report.js_lock.items()}
+    js.update({str(row["name"]): str(row["constraint"]) for row in report.js_direct if "resolvedVersion" not in row})
+    packages = {str(row["name"]): str(row["constraint"]) for row in report.packages}
     return {
         "python": dict(sorted(python.items())),
         "js": dict(sorted(js.items())),
-        "packages": dict(sorted((request.dependencies.get("packages") or {}).items())),
+        "packages": dict(sorted({**packages, **(request.dependencies.get("packages") or {})}.items())),
     }
 
 

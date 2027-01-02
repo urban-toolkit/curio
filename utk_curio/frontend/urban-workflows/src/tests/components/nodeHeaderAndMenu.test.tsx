@@ -76,6 +76,7 @@ const LOADER = "curio.builtin/data-loading@1";
 const NOTE = "curio.builtin/note@1";
 const HEAT = "acme.maps/heat@1";
 const ICON_ONLY = "acme.maps/pin@1";
+const TRIPS = "acme.maps/trips@1";
 
 function register(id: string, over: Partial<NodeDescriptor> & { label: string }) {
   const packageId = id.split("/")[0];
@@ -105,6 +106,7 @@ beforeAll(() => {
   register(NOTE, { label: "Note", category: "flow" });
   register(HEAT, { label: "Heat", category: "vis_grammar" });
   register(ICON_ONLY, { label: "Pin", category: "computation" });
+  register(TRIPS, { label: "Trips", category: "computation", summary: "Trips that start or end in each place" });
 });
 
 beforeEach(() => {
@@ -693,6 +695,21 @@ describe("zoomed out", () => {
     unmount();
     draw({ nodeType: HEAT, code: 'return pd.read_csv("a.csv")' });
     expect(document.querySelector("[data-curio-data-type]")).toBeNull();
+  });
+
+  test.each([
+    ["says what it does, where its manifest does, in the place of its settings and of what it gives", TRIPS, undefined,
+      ["Trips that start or end in each place"], []],
+    ["says its settings and what it gives, where its manifest does not", ICON_ONLY, undefined, [], ["Reach: 30", "Gives a table"]],
+    ["says the text Node settings gave it, over its manifest's", TRIPS, { summary: "Trips by taxi" }, ["Trips by taxi"], []],
+    ["says its settings again, once Node settings emptied its text", TRIPS, { summary: "" }, [], ["Reach: 30", "Gives a table"]],
+  ])("a node %s", (_what, nodeType, packageTemplateConfig, does, facts) => {
+    const widgets = [{ name: "reach", type: "number", label: "Reach", default: 30 }];
+    draw({ nodeType, widgets, packageTemplateConfig }, { output: { code: "success", content: "", outputType: "dataframe" } as any });
+    zoom(0.3);
+    const words = (kind: string) => Array.from(summary()!.querySelectorAll(`[data-curio-summary-${kind}]`), (el) => el.textContent);
+    expect([words("does"), words("fact")]).toEqual([does, facts]);
+    expect(words("status")).toHaveLength(1);
   });
 
   test("a note says its heading and its text, on its color, with nothing to press", () => {

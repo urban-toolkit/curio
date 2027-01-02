@@ -634,8 +634,10 @@ Under 50% zoom each node shows a summary in place of its header and its editor. 
 text and its icon keep one size on screen, so a large dataflow can be read whole, and
 the farther out you zoom the less a node shows: its icon and its name stay last.
 
-- **Most nodes** show their icon, their name, what they are, their first settings, what
-  they give and how their last run went, with one large **Run this node** button.
+- **Most nodes** show their icon, their name, what they are and how their last run went,
+  with one large **Run this node** button. Between them, a node says what it does, or its
+  first settings and what it gives. For a node you save as your own, you write what it
+  does in the **Summary** of its **Node settings**.
 - **A node that loads data** shows the type of its data, the dataset and where it is
   from ([Data Catalog](DATA-CATALOG.md#what-a-loader-loads)).
 - **A chart, a map, a table or images** keep their output once it is drawn, which you

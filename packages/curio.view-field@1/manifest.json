@@ -31,7 +31,7 @@
     {
       "behavior": "code",
       "category": "computation",
-      "description": "Choose places and directions to look from, all over an area. Its input is the area's buildings, a row for each piece, with height and min_height above the ground in metres: a layer, or the tables of a node that hands on one named buildings. It chooses three kinds of looks, each up to 5 degrees up or down: places in the open, with random directions at several heights up to the tallest roof; random points on the walls that face the open; and places where people stand. Its output is a GeoDataFrame of points in metres, in the area's zone of UTM, whose third coordinate is the eye's height, with view_id, place_id, bearing (degrees clockwise from north) and pitch (degrees above the horizon). A render pass of an Autark node measures what is seen from each, with its viewpoints' direction set to bearing and pitch. Its widgets are spacing, the least distance between places in the open in metres (30), distance, how far they stay from a building (2), lowest, the lowest height of the eye (1.7), heights, how many heights up to the tallest roof (10), looks, how many directions at each (2), walls, how many looks out of walls (10,000), street, how many more from the lowest height (10,000), and seed.",
+      "description": "Choose places and directions to look from, all over an area. Its input is the area's buildings, a row for each piece, with height and min_height above the ground in metres: a layer, or the tables of a node that hands on one named buildings. It chooses three kinds of looks, each up to 5 degrees up or down: places in the open, with random directions at several heights up to the tallest roof; random points on the walls that face the open; and more places at the lowest height, a person's, anywhere outside the buildings, over water too. Its output is a GeoDataFrame of points, in the buildings' own coordinate system when it measures in metres and else in the area's zone of UTM, whose third coordinate is the eye's height, with view_id, place_id, bearing (degrees clockwise from north) and pitch (degrees above the horizon). A render pass of an Autark node measures what is seen from each, with its viewpoints' direction set to bearing and pitch. Its widgets are spacing, the least distance between places in the open in metres (30), distance, how far they stay from a building (2), lowest, the lowest height of the eye (1.7), heights, how many heights up to the tallest roof (10), looks, how many directions at each (2), walls, how many looks out of walls (10,000), street, how many more from the lowest height (10,000), and seed.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -46,6 +46,7 @@
       "paletteOrder": 0,
       "source": "sources/sample-views.py",
       "starterIsContent": true,
+      "summary": "Places and directions to look from",
       "widgets": [
         {"name": "spacing", "type": "number", "label": "Between places", "default": 30, "options": {"min": 1, "step": 1, "units": "m"}},
         {"name": "distance", "type": "number", "label": "From a building", "default": 2, "options": {"min": 0, "step": 1, "units": "m"}},
@@ -75,6 +76,7 @@
       "paletteOrder": 1,
       "source": "sources/train-view-field.py",
       "starterIsContent": true,
+      "summary": "Learns what can be seen from anywhere",
       "widgets": [
         {"name": "passes", "type": "number", "label": "Passes", "default": 20, "options": {"min": 1, "step": 1}},
         {"name": "seed", "type": "number", "label": "Seed", "default": 0, "options": {"min": 0, "step": 1}}
@@ -83,7 +85,7 @@
     {
       "behavior": "code",
       "category": "computation",
-      "description": "Ask a trained field what is seen from places, or out of windows. Its first input is what Train View Field gives. Its second is either a GeoDataFrame of points whose third coordinate is the eye's height, in any coordinate system, with bearing (degrees clockwise from north) and, if they do not look level, pitch; or windows, as a windows pass of an Autark node gives them in a table named windows, with normal, width and height. A window counts as the mean of a few points on it, looking straight out. Its output is the same rows, in the field's coordinate system, with a column share_<class> for each class, which add up to 1. They are estimates: Train View Field's errors say how far off. Its widget points sets how many points each window is asked for (10).",
+      "description": "Ask a trained field what is seen from places, or out of windows. Its first input is what Train View Field gives. Its second is either a GeoDataFrame of points whose third coordinate is the eye's height, in any coordinate system, with bearing (degrees clockwise from north) and, if they do not look level, pitch; or windows, as a windows pass of an Autark node gives them in a table named windows, with normal, width and height. A window counts as the mean of a few points on it, looking straight out. Its third is the buildings, as a layer or in the tables of a node that hands on one named buildings. Its output is the same rows, in the field's coordinate system, with a column share_<class> for each class, which add up to 1. They are estimates: Train View Field's errors say how far off. A place in a building, or past the area, the heights or the tilts that the field learned, is left out. A window there, or with a building less than a metre in front of it, keeps its row and has no shares. Its widget points sets how many points each window is asked for (10).",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -93,7 +95,8 @@
       "id": "estimate-views",
       "inputPorts": [
         {"cardinality": "1", "types": ["JSON"]},
-        {"cardinality": "1", "types": ["GEODATAFRAME", "JSON", "LIST"]}
+        {"cardinality": "1", "types": ["GEODATAFRAME", "JSON", "LIST"]},
+        {"cardinality": "1", "types": ["JSON", "GEODATAFRAME", "LIST"]}
       ],
       "label": "Estimate Views",
       "opensOnControls": true,
@@ -101,6 +104,7 @@
       "paletteOrder": 2,
       "source": "sources/estimate-views.py",
       "starterIsContent": true,
+      "summary": "What is seen from each place or window",
       "widgets": [
         {"name": "points", "type": "number", "label": "Points a window", "default": 10, "options": {"min": 1, "step": 1}}
       ]

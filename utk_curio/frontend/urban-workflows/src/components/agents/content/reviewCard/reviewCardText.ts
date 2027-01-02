@@ -130,7 +130,7 @@ export const ROW_WAIT_WORDS: Record<string, string> = {
 /** A built row's tick, by how its code was checked: its name and its tooltip. */
 export const ROW_CHECK: Record<string, { name: string; says: string }> = {
   ran: { name: "Solved", says: "Solved: its code ran in the sandbox" },
-  valid: { name: "Valid", says: "Valid: its document was checked against its grammar" },
+  valid: { name: "Valid", says: "Valid: its document follows its grammar, and only a browser runs it" },
   written: { name: "Written", says: "Written: it has no code to run, and renders in the browser" },
 };
 

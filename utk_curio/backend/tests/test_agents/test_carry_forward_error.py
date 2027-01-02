@@ -154,6 +154,19 @@ class TestWhatAPassIsAllowedToOverwrite:
         assert "'list' object has no attribute 'head'" in carry["error"]
         assert carry["kind"] == "execution-error"
 
+    def test_a_pass_the_stop_ended_leaves_a_failed_nodes_attempts_as_they_were(self):
+        """A Solve stopped in a later pass never began this node's rounds, or
+        ended them before the next: the chat shows each attempt of the pass
+        before once, not twice."""
+        from utk_curio.backend.app.agents.application.solve import batch, verified_loop
+
+        solve, made = batch.SolveBatch.__new__(batch.SolveBatch), {"verdict": "fail", "detail": "AttributeError"}
+        solve.results = {"n1": {"status": "failed", "error": "AttributeError", "attempts": [made]}}
+        solve.weak_passes, solve.unstarted, solve.delegations = {}, [], []
+        solve.record_outcome("n1", "unstarted", None, None)
+        solve.record_outcome("n1", "verified", {"verdict": verified_loop.STOPPED}, None)
+        assert solve.results["n1"] == {"status": "failed", "error": "AttributeError", "attempts": [made]}
+
 
 class TestASessionPassCarriesTheErrorForward:
     """End to end: pass 2 must not repeat pass 1's blank inputs. The child sees

@@ -3,6 +3,10 @@ import { factoryUiMakeId } from "../services/packages";
 import type { NodeDescriptor } from "../registry/types";
 import { canvasTemplateLabelFromNode } from "./palettePackageFactoryDraft";
 
+/** The most characters of a summary, as a manifest takes it (`MAX_SUMMARY` in
+ *  the backend's `packages/domain/manifest.py`). */
+export const MAX_SUMMARY = 80;
+
 /** Per-canvas-node kind configuration (palette edit / Save As). */
 export interface CanvasTemplateConfig {
   label: string;
@@ -10,6 +14,9 @@ export interface CanvasTemplateConfig {
   engine: Engine;
   editor: Editor;
   description: string;
+  /** What the node says it does while the canvas is zoomed out, "" for
+   *  nothing. Absent while it says what its template does (`nodeSummary`). */
+  summary?: string;
   hasCode: boolean;
   hasWidgets: boolean;
   hasGrammar: boolean;
@@ -89,6 +96,12 @@ export function readCanvasTemplateConfig(node: { data: object }): Partial<Canvas
   return raw as Partial<CanvasTemplateConfig>;
 }
 
+/** What the node of *data* says it does, zoomed out: its own text from Node
+ *  settings, else its template's. */
+export function nodeSummary(data: object, desc: Pick<NodeDescriptor, "summary"> | undefined): string | undefined {
+  return (readCanvasTemplateConfig({ data })?.summary ?? desc?.summary)?.trim() || undefined;
+}
+
 export function applyCanvasTemplateConfigToTemplateDraft(
   draft: TemplateDraft,
   config: CanvasTemplateConfig | Partial<CanvasTemplateConfig> | null,
@@ -98,8 +111,11 @@ export function applyCanvasTemplateConfigToTemplateDraft(
     if (labelOverride?.trim()) return { ...draft, label: labelOverride.trim() };
     return draft;
   }
+  const { summary: templates, ...rest } = draft;
+  const summary = (config.summary ?? templates)?.trim();
   return {
-    ...draft,
+    ...rest,
+    ...(summary ? { summary } : {}),
     label: labelOverride?.trim() || config.label?.trim() || draft.label,
     category: (config.category as Category) ?? draft.category,
     engine: (config.engine as Engine) ?? draft.engine,

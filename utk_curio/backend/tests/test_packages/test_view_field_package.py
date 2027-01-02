@@ -217,6 +217,19 @@ def test_a_look_out_of_a_wall_faces_the_open(looks):
     assert 40 < at[:, 2].max() <= 45
 
 
+@pytest.mark.parametrize("system, kept", [
+    ("EPSG:5344", True),  # Argentina's own for Tierra del Fuego, in metres
+    ("EPSG:3857", False),  # Web Mercator, whose metre is 58 cm of ground there
+    ("+proj=utm +zone=19 +south +datum=WGS84 +units=us-ft +no_defs", False),
+])
+def test_the_looks_stay_in_the_buildings_own_system_when_it_measures_in_metres(run_node, system, kept):
+    """So that they and the city's other layers, in a national grid say, go into one Autark node."""
+    town = _town(system)
+    looks = run_node("sample-views", town, spacing=20, walls=200, street=100)
+    west, south, east, north = looks.total_bounds
+    assert looks.crs == (town.crs if kept else ZONE) and (east - west, north - south) == pytest.approx((440, 410), abs=3)
+
+
 def test_a_seed_gives_the_same_looks_again(run_node, looks):
     import numpy as np
     import shapely
@@ -303,7 +316,7 @@ def test_what_is_seen_from_a_place_is_the_same_in_degrees(run_node, field, looks
     import numpy as np
 
     places = looks.iloc[5:2000:40][["view_id", "bearing", "geometry"]].reset_index(drop=True)
-    said, in_degrees = (run_node("estimate-views", field, places.to_crs(crs)) for crs in (ZONE, 4326))
+    said, in_degrees = (run_node("estimate-views", field, places.to_crs(crs), _town()) for crs in (ZONE, 4326))
     shares = [f"share_{name}" for name in CLASSES]
     assert said.crs == in_degrees.crs == ZONE and list(said["view_id"]) == list(places["view_id"])
     assert np.abs(said[shares].sum(axis=1) - 1).max() < 3e-4
@@ -321,13 +334,52 @@ def test_a_window_is_the_mean_of_points_on_it_looking_straight_out(run_node, fie
     faces = {"west": [-1.0, 0.0, 0.0], "east": [1.0, 0.0, 0.0], "north": [0.0, 1.0, 0.0]}
     windows = gpd.GeoDataFrame({"windowId": list(faces), "normal": [faces["west"], json.dumps(faces["east"]), faces["north"]], "width": 3.0, "height": 4.0},
                                geometry=gpd.points_from_xy([WEST + 90] * 3, [SOUTH + 300] * 3, [20.0] * 3), crs=ZONE)
-    said = run_node("estimate-views", field, {"walls": None, "windows": windows}, points=200).set_index("windowId")
+    said = run_node("estimate-views", field, {"walls": None, "windows": windows}, {"trees": None, "buildings": _town()}, points=200).set_index("windowId")
     # Facing the lake, 60% of the view, away from it nothing, and along the shore half of that.
     assert said["share_lake"].to_dict() == pytest.approx({"west": 0.6, "east": 0.0, "north": 0.3}, abs=0.05)
     net, settings = opened(field)
     rows = pd.DataFrame({"y": np.linspace(-1.5, 1.5, 41)}).merge(pd.DataFrame({"z": np.linspace(-2, 2, 41)}), how="cross")
     on_it = np.c_[np.full(len(rows), WEST + 90), SOUTH + 300 + rows["y"], 20 + rows["z"], np.zeros(len(rows)), np.full(len(rows), 270.0)]
     assert said.loc["west", [f"share_{name}" for name in CLASSES]].to_list() == pytest.approx(ask(net, settings, on_it)[0].mean(0).tolist(), abs=5e-3)
+
+
+def test_a_place_in_a_building_and_a_look_too_steep_are_left_out(run_node, field, capsys):
+    """A building goes from its foot to its roof, so one can stand under the arch and over a house. One with no height counts as
+    6 m. The field learned looks up to 5 degrees up or down."""
+    import geopandas as gpd
+
+    asked = {"in a house": (120, 120, 1.7, 0), "over its roof": (120, 120, 31, 0), "in one of no height": (440, 400, 5, 0), "over that": (440, 400, 7, 0),
+             "under the arch": (520, 505, 1.7, 0), "in the arch": (520, 505, 10, 0), "as steep as learned": (250, 300, 1.7, 5), "up": (250, 300, 1.7, 30), "down": (250, 300, 1.7, -30)}
+    x, y, z, pitch = zip(*asked.values())
+    places = gpd.GeoDataFrame({"view_id": list(asked), "bearing": 90.0, "pitch": pitch},
+                              geometry=gpd.points_from_xy([WEST + each for each in x], [SOUTH + each for each in y], z), crs=ZONE)
+    said = run_node("estimate-views", field, places, _town())
+    assert list(said["view_id"]) == ["over its roof", "over that", "under the arch", "as steep as learned"] and said.filter(like="share_").notna().all(axis=None)
+    told = capsys.readouterr().out
+    assert "3 of 9 places lie in a building, and are left out." in told
+    assert "2 of 9 places look up or down more than the views that the field learned, and are left out." in told
+    for rows, why in (([0, 2], "what is seen from outside the buildings, and every place asked about lies in one"), ([7, 8], "looks from -5 to 5 degrees up, and every place asked about looks up or down more")):
+        with pytest.raises(ValueError, match=f"The field knows nothing here. It learned {why}."):
+            run_node("estimate-views", field, places.iloc[rows], _town())
+
+
+def test_a_window_with_a_building_in_front_of_it_keeps_its_row_and_has_no_shares(run_node, field, capsys):
+    """Two buildings of the town touch. A map draws a building's roof only when it has the windows of all its walls, so those of
+    the wall between the two stay, and so does one where the field knows nothing."""
+    import geopandas as gpd
+
+    windows = gpd.GeoDataFrame({"windowId": ["between", "from the other side", "out", "in another town"], "normal": [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                                "width": 3.0, "height": 3.0, "edgeIndex": range(4)},
+                               geometry=gpd.points_from_xy([WEST + 370, WEST + 370, WEST + 350, WEST + 9000], [SOUTH + 260] * 4, [9.0] * 4), crs=ZONE)
+    said = run_node("estimate-views", field, {"windows": windows}, _town()).set_index("windowId")
+    shares = said.filter(like="share_")
+    assert list(said["edgeIndex"]) == [0, 1, 2, 3] and shares.notna().sum(axis=1).to_dict() == {"between": 0, "from the other side": 0, "out": len(CLASSES), "in another town": 0}
+    told = capsys.readouterr().out
+    assert "2 of 4 windows face a building less than a metre away, and have no shares." in told and "1 of 4 windows lie outside the area" in told
+    # The one that sees says what it says where no building is known.
+    assert shares.loc["out"].equals(run_node("estimate-views", field, {"windows": windows}, _town().iloc[:0]).set_index("windowId").filter(like="share_").loc["out"])
+    with pytest.raises(ValueError, match="every window asked about faces one less than a metre away"):
+        run_node("estimate-views", field, {"windows": windows.iloc[:2]}, _town())
 
 
 #: The ground to look on: a square of the town without its buildings.
@@ -369,6 +421,13 @@ def test_a_line_is_searched_along_and_a_tilt_is_kept(run_node, field):
     found = run_node("find-views", field, line, _town(), look_for="sky", share=[0, 30], heights=[1.7, 40], tilt=5, count=20)
     assert found.distance(line.union_all()).max() < 0.52 and 0 < found["pitch"].abs().max() <= 5
     assert _seen(found)["share_sky"].max() < 0.34
+
+
+def test_a_search_aims_at_a_share_that_a_view_can_have(run_node, field):
+    """A tenth at most, less the margin of ten points, is a view with none of it. No view comes to that, so every walk once went
+    on to its last step."""
+    found = run_node("find-views", field, _square(), _town(), look_for="lake", share=[0, 10], count=40)
+    assert len(found) == 40 and found["share_lake"].max() <= 0.1 and found["steps"].max() < 75
 
 
 @pytest.mark.parametrize("asked, wanted", [
@@ -443,10 +502,10 @@ def test_a_field_says_nothing_of_places_it_never_saw(run_node, field, looks, cap
     above = here.set_geometry(gpd.points_from_xy(here.geometry.x, here.geometry.y, 500.0), crs=ZONE)
     for places in (away, above, away.to_crs(4326)):
         with pytest.raises(ValueError, match="The field knows nothing here. It learned what is seen in an area 0.4 by 0.4 km, up to 45 m above the ground"):
-            run_node("estimate-views", field, places)
-    mixed = run_node("estimate-views", field, pd.concat([away, here], ignore_index=True))
+            run_node("estimate-views", field, places, _town())
+    mixed = run_node("estimate-views", field, pd.concat([away, here], ignore_index=True), _town())
     assert "20 of 40 places lie outside the area or the heights that the field learned, and are left out." in capsys.readouterr().out
-    alone = run_node("estimate-views", field, here)
+    alone = run_node("estimate-views", field, here, _town())
     assert len(mixed) == 20 and (mixed.filter(like="share_").to_numpy() == alone.filter(like="share_").to_numpy()).all()
 
     with pytest.raises(ValueError, match="up to 45 m above the ground. Choose a lower height"):
@@ -508,6 +567,7 @@ def test_a_town_with_no_wall_and_one_with_no_building_are_told(run_node):
     ({"look_for": "lake", "share": [30, 60], "conditions": ["sky"]}, "is no condition"),
     ({"look_for": "lake", "share": [30, 60], "conditions": ["sky >"]}, "'sky >' is no condition. Write one such as: tree >= 0.1"),
     ({"look_for": "lake", "share": [30, 60], "conditions": ["sky >= brick"]}, "needs a number on its right"),
+    ({"look_for": "lake", "share": [30, 60], "conditions": ["sky >= 10"]}, "'sky >= 10' asks for a share that no view has. In a condition a share goes from 0 to 1, so 10% is 0.1"),
     ({"look_for": "lake", "share": [30, 60], "conditions": ["__import__('os').getcwd() >= 1"]}, "may hold numbers"),
     ({"look_for": "lake", "share": [30, 60], "conditions": ["1 >= 0.5"]}, "'1' is no formula of these classes: lake, brick, sky"),
     ({"look_for": "open water", "share": [30, 60]}, "'open water' is no formula of these classes: lake, brick, sky"),
@@ -526,15 +586,18 @@ def test_a_search_elsewhere_and_a_question_with_no_field_or_direction_are_told(r
         run_node("find-views", field, far, _town(), look_for="lake")
     with pytest.raises(ValueError, match="The area to look in is empty"):
         run_node("find-views", field, far.iloc[:0], _town(), look_for="lake")
-    with pytest.raises(ValueError, match="not among those held out now"):
-        run_node("find-views", field, _square(), _town(), more="brushed=['v-gone'],", look_for="lake")
+    # A brush from before another training, which held other views out but for some.
+    still = field["views"]["view_id"].iloc[0]
+    for brushed, gone in ((["v-gone"], "1 of the 1"), ([still, "v-gone", "v-gone too"], "2 of the 3")):
+        with pytest.raises(ValueError, match=f"{gone} views brushed are not among those held out now"):
+            run_node("find-views", field, _square(), _town(), more=f"brushed={brushed!r},", look_for="lake")
     with pytest.raises(ValueError, match="connect Train View Field"):
-        run_node("estimate-views", _seen(looks), looks)
+        run_node("estimate-views", _seen(looks), looks, _town())
     with pytest.raises(ValueError, match="2 places say nothing of where they look"):
-        run_node("estimate-views", field, _seen(looks).iloc[:5].assign(bearing=[0, None, 90, None, 180]))
+        run_node("estimate-views", field, _seen(looks).iloc[:5].assign(bearing=[0, None, 90, None, 180]), _town())
     with pytest.raises(ValueError, match="This table has no places"):
-        run_node("estimate-views", field, looks.iloc[:5].drop(columns="geometry"))
+        run_node("estimate-views", field, looks.iloc[:5].drop(columns="geometry"), _town())
     with pytest.raises(ValueError, match="where they look"):
-        run_node("estimate-views", field, looks[["view_id", "geometry"]])
+        run_node("estimate-views", field, looks[["view_id", "geometry"]], _town())
     with pytest.raises(ValueError, match="the eye's height"):
-        run_node("estimate-views", field, looks.iloc[:3].set_geometry(gpd.points_from_xy([WEST] * 3, [SOUTH] * 3), crs=ZONE))
+        run_node("estimate-views", field, looks.iloc[:3].set_geometry(gpd.points_from_xy([WEST] * 3, [SOUTH] * 3), crs=ZONE), _town())

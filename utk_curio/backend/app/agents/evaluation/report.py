@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import source_grounding
+from utk_curio.backend.app.agents.evaluation import builds
 from utk_curio.backend.app.agents.evaluation.scoring import Score
 from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
 
@@ -126,7 +127,43 @@ class AttemptRecord:
     generated_spec: dict | None = None
     skipped: list = field(default_factory=list)
     review_status: str = "pending-owner-review"
+    #: What was sent: the request, which a report shows beside what came of it.
+    request: str = ""
+    #: What keeps the dataflow from working (``builds.problems``), and how each
+    #: of its nodes ended, on its run and on its page.
+    problems: list = field(default_factory=list)
+    nodes: list = field(default_factory=list)
+    #: Every run of an agent (``builds.agent_runs``), whose tokens
+    #: :attr:`usage` sums, and how often Solve tried each node, by its id.
+    runs: list = field(default_factory=list)
+    tries: dict = field(default_factory=dict)
+    #: Each of those tries as Solve tells it, by its node's id: what was wrong with it, and the code it tried.
+    tried: dict = field(default_factory=dict)
+    #: How long the agents worked, in milliseconds, of the whole :attr:`latency_ms`.
+    agents_ms: int = 0
+    #: Whether the dataflow was run, and whether a browser showed it: until
+    #: then it works for all anyone knows, so nothing is said of it.
+    ran: bool = False
+    looked: bool = False
+    #: What the page's console said of what failed there.
+    page_said: list = field(default_factory=list)
+    #: Why a browser never came to show the dataflow, which says nothing of it.
+    fault: str | None = None
     error: str | None = None
+
+    @property
+    def parts(self) -> dict:
+        """Whether it was built, ran and drew (``builds.parts_done``), None for
+        what nobody looked at."""
+        return builds.parts_done(self.problems, ran=self.ran, looked=self.looked)
+
+    @property
+    def works(self) -> bool | None:
+        """Whether the dataflow works: not when something is known to keep it
+        from it. None when it could not be judged."""
+        if self.error or not (self.problems or self.looked):
+            return None
+        return not self.problems
 
     def as_dict(self, *, secret_values: Mapping | None = None) -> dict:
         return {
@@ -136,6 +173,7 @@ class AttemptRecord:
             "needs": list(self.needs),
             "startedAt": self.started_at,
             "latencyMs": self.latency_ms,
+            "agentsMs": self.agents_ms,
             "usage": dict(self.usage),
             "digests": self.digests.as_dict(),
             "score": self.score.as_dict() if self.score else None,
@@ -145,6 +183,16 @@ class AttemptRecord:
             "generatedSpec": scrub(self.generated_spec, values=secret_values),
             "skipped": list(self.skipped),
             "reviewStatus": self.review_status,
+            "request": self.request,
+            "works": self.works,
+            "parts": self.parts,
+            "problems": scrub(self.problems, values=secret_values),
+            "nodes": scrub(self.nodes, values=secret_values),
+            "triedOut": [node["name"] for node in self.nodes if node.get("tries", 0) >= builds.TRIES],
+            "tried": scrub(self.tried, values=secret_values),
+            "runs": list(self.runs),
+            "pageSaid": scrub(self.page_said, values=secret_values),
+            "fault": scrub(self.fault, values=secret_values),
             "error": scrub(self.error, values=secret_values),
         }
 

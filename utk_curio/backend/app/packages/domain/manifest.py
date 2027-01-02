@@ -174,6 +174,9 @@ def _parse_dataflow_categories(raw: object, *, where: str) -> dict[str, list[str
 #: step after a ``/``, ``*`` standing for each item of a list.
 VIEW_KEY_FIELDS_RE = re.compile(r"(?:/[^/]+)+")
 
+# The most characters of a template's ``summary``, which a node at 35% zoom has room for.
+MAX_SUMMARY = 80
+
 
 def _parse_view(raw: dict, *, where: str) -> tuple[str, ...] | None:
     """A template's ``view``, the view its node draws: the paths into the
@@ -403,6 +406,9 @@ class TemplateManifest:
     # ``dataIconRefs``: the icon of each type of data a node of this template
     # can load, named as ``icon_ref`` names the template's. None when it names none.
     data_icon_refs: dict[str, str] | None = None
+    # ``summary``: what a node of this template does, in a few words, which it
+    # shows on a zoomed-out canvas. None when it says none.
+    summary: str | None = None
 
     @classmethod
     def from_json(cls, raw: object, *, where: str) -> "TemplateManifest":
@@ -475,6 +481,9 @@ class TemplateManifest:
             and all(isinstance(ref, str) and ref for ref in data_icon_refs_raw.values())
         ):
             raise ManifestError(f"{where}.dataIconRefs must name an icon for each type of data when present")
+        summary_raw = raw.get("summary")
+        if summary_raw is not None and not (isinstance(summary_raw, str) and len(summary_raw) <= MAX_SUMMARY):
+            raise ManifestError(f"{where}.summary must be a text of at most {MAX_SUMMARY} characters when present")
         dataflow_categories = _parse_dataflow_categories(raw.get(DATAFLOW_CATEGORIES), where=where)
         view = _parse_view(raw, where=where)
         return cls(
@@ -510,6 +519,7 @@ class TemplateManifest:
             opens_on_controls=opens_on_controls_raw,
             view=view,
             data_icon_refs=data_icon_refs_raw,
+            summary=(summary_raw or "").strip() or None,
         )
 
 

@@ -1,0 +1,78 @@
+# Compose override of the Skill evaluations workflow's job `builds`
+# (.github/workflows/skill-evals.yml), where models build whole dataflows on a
+# live Curio: agents write code that runs here. So Curio starts as a hosted one
+# does (docker-compose.deploy.yml): --deploy, each account's node code as a
+# system account of its own, each node in a cgroup at the deploy's budget, and
+# its models named by a file that reaches the container as a compose secret,
+# which node code cannot read. Where it differs:
+#
+# 1. Its image is main's newest CI image with the checkout's code over it
+#    (Dockerfile.builds), which the job builds before the stack starts.
+#
+# 2. No --with-examples, and so no download of what the examples need: the
+#    dataflows Curio ships are the answers, and an account that had them could
+#    look them up. The job puts the ones it runs there itself.
+#
+# 3. The file is a secret of every run. Curio is told of it, by
+#    CURIO_BUILDS_MODELS, only when a model is asked: with no model, a stand-in
+#    lies there, so what the job proves of the file holds for both.
+#
+# 4. A node is tried 10 times at most, not 40.
+#
+# 5. Nothing of the checkout is mounted: what Curio keeps goes with the stack.
+#    Ports are the job's own, on the runner's loopback, and the sandbox has
+#    none.
+services:
+  curio:
+    # CI's image, which boots installing nothing: see 4 in docker-compose.ci.yml.
+    build:
+      args:
+        CURIO_CI_SETUP: "1"
+    init: true
+    # The deploy's own: each library a node uses sizes its threads by the 192
+    # CPUs of the runner's host, more than the other CI overlays allow.
+    pids_limit: 32768
+    # The runner-sized memory limit, as in docker-compose.ci.yml.
+    mem_limit: ${CURIO_CI_MEM_LIMIT:-0}
+    memswap_limit: ${CURIO_CI_MEM_LIMIT:-0}
+    cgroup: private
+    security_opt:
+      - writable-cgroups=true
+    volumes: !override
+      - /app/.curio
+      - /app/instance
+    environment:
+      - CURIO_SKIP_DEP_INSTALL=1
+      # As docker-compose.ci-exec-user.yml: a runner that cannot confine fails.
+      - CURIO_ISOLATION=fork
+      - OMP_NUM_THREADS=8
+    ports: !override
+      - "127.0.0.1:${CURIO_E2E_BACKEND_PORT:?this job's host port for the backend}:5002"
+      - "127.0.0.1:${CURIO_E2E_FRONTEND_PORT:?this job's host port for the web app}:8080"
+    secrets:
+      - curio_llm_endpoint
+    entrypoint:
+      - python
+      - curio.py
+      - start
+      - all
+      - --deploy
+      - --backend-host
+      - 0.0.0.0
+      - --frontend-host
+      - 0.0.0.0
+      - --backend-port
+      - "5002"
+      - --backend-url
+      - "${CURIO_E2E_BACKEND_URL:?the host address of this stack's backend}"
+      - --sandbox-port
+      - "2000"
+      - --exec-memory-mb
+      - "24576"
+      - --solve-max-attempts
+      - "10"
+    # Compose reads the text as the words it holds, and adds them to the start.
+    command: ${CURIO_BUILDS_MODELS:-}
+secrets:
+  curio_llm_endpoint:
+    file: ${CURIO_LLM_ENDPOINT_FILE:?the file of the models' endpoint, or its stand-in}

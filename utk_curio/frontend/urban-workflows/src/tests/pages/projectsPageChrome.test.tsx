@@ -243,9 +243,8 @@ describe('projects filtering', () => {
   });
 
   // #231: the filter used the raw input value as the needle, so a name pasted with
-  // a trailing space matched nothing. Every other search surface in the app
-  // (packageUtils.matchesSearch, agentListUtils.matchesAgentSearch, the dataset
-  // drawer) already trimmed; this page was the outlier.
+  // a trailing space matched nothing. Every search of the page now reads the
+  // words of a query (contracts/textMatch.ts), and no space around them.
   test('a padded query still matches, and whitespace alone is not a filter', async () => {
     const { getByPlaceholderText } = await renderPage();
 
@@ -273,6 +272,19 @@ describe('projects filtering', () => {
     expect(screen.getAllByText('Bike lanes').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Air quality').length).toBeGreaterThan(0);
     expect(screen.queryByText('No projects match that search.')).toBeNull();
+  });
+
+  test('a dataflow is found by words in any order, of its name and its categories', async () => {
+    const { getByPlaceholderText } = await renderPage();
+
+    await act(async () => {
+      fireEvent.change(getByPlaceholderText('Search projects…'), {
+        target: { value: 'chicago quality air' },
+      });
+    });
+
+    expect(screen.getAllByText('Air quality').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Bike lanes')).toBeNull();
   });
 
   test('an empty account shows the empty state and no card area', async () => {

@@ -102,6 +102,7 @@ export const NodeSolveRow: React.FC<{
       const done = (await onSolveNode()) as
         | {
             verdict?: string;
+            evidence?: { documentValidated?: string };
             rounds?: number;
             unchanged?: boolean;
             written?: boolean;
@@ -114,9 +115,11 @@ export const NodeSolveRow: React.FC<{
           }
         | undefined;
       if (done?.remedy) setRemedy(done.remedy);
-      if (done?.verdict === "pass" && done.unchanged) setNotice("Verified: the node's code ran successfully; no change needed.");
-      else if (done?.verdict === "pass" && done.written) setNotice("Solved: the code ran successfully and was written to the node.");
-      else if (done?.verdict === "pass") setNotice("Solved: the corrected code ran successfully; review and apply it below.");
+      // What passed: the node's code, or an Autark document that only loads data.
+      const ran = done?.evidence?.documentValidated ? "document loaded its data" : "code ran successfully";
+      if (done?.verdict === "pass" && done.unchanged) setNotice(`Verified: the node's ${ran}; no change needed.`);
+      else if (done?.verdict === "pass" && done.written) setNotice(`Solved: the ${ran} and was written to the node.`);
+      else if (done?.verdict === "pass") setNotice(`Solved: the corrected ${ran}; review and apply it below.`);
       else if (done?.verdict === "infrastructure") setNotice("Not verified: the sandbox could not run code; nothing was changed.");
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.

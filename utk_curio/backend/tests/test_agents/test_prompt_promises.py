@@ -633,3 +633,24 @@ def test_the_dataset_finder_leaves_a_rows_requirement_empty_when_the_row_needs_n
         rule = _sentence(text, "A row's requirement says only")
         assert 'is empty ("") when it needs nothing' in rule, (name, rule)
         assert "if any" not in text, (name, text)
+
+
+#: How a text tells an agent to reuse what exists in the place of a new package.
+_SAYS_TO_REUSE = re.compile(r"already does (?:the job|this)|\bauthors? nothing\b|\blast resort\b|reuse territory",
+                            re.IGNORECASE)
+#: The one exception, as each of them says it.
+_ASKED_FOR = re.compile(r"\bask(?:s|ed) for a package of their own\b")
+
+
+def test_every_text_that_says_to_reuse_lets_a_package_the_user_asked_for_be_written():
+    """A user who asks for a package of their own, or for their own node or
+    code as one, gets it written though a template already does the job (the
+    ``reuse-first`` skill). A chat, the package-writing mode and a draft's
+    refusal each give a model only some of the texts that say to reuse, so
+    each of those texts holds the exception in the same paragraph."""
+    told = [(where, line) for where, text in _what_agents_read() for line in text.split("\n") if _SAYS_TO_REUSE.search(line)]
+    for read in ("reuse-first/SKILL.md", "package_build_instruction.md", "agent.curio.builtin@1/delegate-contracts.md",
+                 "agent.curio.builtin@1/tools.md", "agent.curio.builtin@1/messages.md"):
+        assert any(where.endswith(read) for where, _line in told), (read, [where for where, _line in told])
+    unsaid = [(where, line) for where, line in told if not _ASKED_FOR.search(line)]
+    assert not unsaid, f"these tell an agent to reuse, and not that a package the user asked for is written: {unsaid}"

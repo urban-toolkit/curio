@@ -278,6 +278,7 @@ def _handle_plan_reply(
             stripped, raw = content.extract_plan_attempt(reply)
             if raw is None:
                 return "none", parts, None, None  # genuinely not a plan attempt
+            stripped = content.words_beside(stripped, reply)
             if isinstance(raw, str):
                 errors = (content.plan_tail_diagnosis(raw) or []) + [fence_guidance]
             else:
@@ -466,7 +467,7 @@ def _handle_tool_reply(
                 else content.parse_tool_request_verbose(raw)
             )
             if request is not None:
-                return "request", parts, stripped, request
+                return "request", parts, content.words_beside(stripped, reply), request
             errors = request_errors + [fence_guidance]
         visible_override = stripped
 
@@ -480,7 +481,7 @@ def _handle_tool_reply(
     if visible_override is None:
         visible_override, _ = content.split_tail(reply)
     card = _tool_cap_card(errors, title="Delegation not made" if delegation else "Request not made")
-    return "correct", errors, visible_override, card
+    return "correct", errors, content.words_beside(visible_override, reply), card
 
 
 #: The web reads: one refused for its params made no request, so it gives
@@ -884,12 +885,13 @@ _URL_QUERY = re.compile(r"\?[^\s'\"()<>]+")
 
 def _failure_reason(status: str, text: object) -> str | None:
     """What the chat shows, and the turn saves, for a call that did not
-    succeed (#447): the first line of its result, with URL query strings cut
-    and the length bounded. None for a call that succeeded, so its event and
-    record keep their shape."""
+    succeed (#447): the first line of its result, or of why it failed when its
+    result says that on its own (``mint.DraftRefusal``), with URL query
+    strings cut and the length bounded. None for a call that succeeded, so its
+    event and record keep their shape."""
     if status in _NATIVE_OK_STATUSES:
         return None
-    lines = str(text or "").strip().splitlines()
+    lines = str(getattr(text, "reason", text) or "").strip().splitlines()
     if not lines:
         return None
     reason = _URL_QUERY.sub("?…", lines[0].strip())

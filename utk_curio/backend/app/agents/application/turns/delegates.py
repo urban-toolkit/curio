@@ -46,43 +46,51 @@ from utk_curio.backend.app.projects import storage as projects_storage
 
 log = logging.getLogger(__name__)
 
-#: A fenced block of a reply, of any language tag: what
-#: :func:`_extract_candidates_reply` and :func:`_candidates_block_error` read.
-_FENCED_BLOCK_RE = _re2.compile(r"```[A-Za-z0-9_.-]*[ \t]*\n(.*?)\n?```", _re2.DOTALL)
+#: A list of candidates, as JSON or as XML, whatever holds it: what
+#: :func:`_candidates_block_error` tells from a reply that lists none.
+_LISTS_CANDIDATES_RE = _re2.compile(r'"datasetCandidates"\s*:|"lanes"\s*:\s*\{|<datasetCandidates\b')
 
 
-def _candidates_answer(child_text: str) -> str | None:
+def _candidates_answer(child_text: str) -> content.CandidatesBlock | None:
     """The block of a reply that is its ``datasetCandidates`` answer: the last
-    of its JSON, the whole reply when it starts as an object, or a fenced
-    block of any language tag, that names ``datasetCandidates``, never an
-    example of the block shown before it; None when none names it. Both
-    readers of a Finder's reply read this one (:func:`_extract_candidates_reply`,
+    that names them, in any form a chat reads a card from
+    (``content.candidates_blocks``), never an example of the block shown
+    before it; None when none names them. Both readers of a Finder's reply
+    read this one (:func:`_extract_candidates_reply`,
     :func:`_candidates_block_error`)."""
-    stripped = child_text.strip()
-    blocks = [m.group(1).strip() for m in _FENCED_BLOCK_RE.finditer(child_text)]
-    named = [block for block in ([stripped] if stripped.startswith("{") else []) + blocks
-             if "datasetCandidates" in block]
-    return named[-1] if named else None
+    blocks = content.candidates_blocks(child_text)
+    return blocks[-1] if blocks else None
 
 
 def _extract_candidates_reply(child_text: str) -> dict | None:
-    """dev/114: the child reply's ``datasetCandidates`` payload, or None —
-    schema-only recognition (DEC-063): a JSON object, bare or inside a fence
-    of any language tag (the #269 schema teaches a curio.v1 fence), whose
+    """dev/114: the child reply's ``datasetCandidates`` payload, or None:
+    schema-only recognition (DEC-063), a JSON object whose
     ``datasetCandidates.lanes`` is a dict, read from the reply's answer
     (:func:`_candidates_answer`). Chat JSON never matches."""
-
-    if not isinstance(child_text, str) or not child_text.strip():
-        return None
-    answer = _candidates_answer(child_text)
-    if answer is None:
-        return None
-    try:
-        payload = _json.loads(answer)
-    except ValueError:
-        return None
-    block = payload.get("datasetCandidates") if isinstance(payload, dict) else None
+    answer = _candidates_answer(child_text) if isinstance(child_text, str) else None
+    block = (answer.payload or {}).get("datasetCandidates") if answer is not None else None
     return block if isinstance(block, dict) and isinstance(block.get("lanes"), dict) else None
+
+
+def _with_the_lists_before(child_text: str, lanes: dict) -> dict:
+    """*lanes*, those of the answer of a Finder's reply, and the rows the lists
+    before it name that they do not: a Finder may write a list for each lane,
+    or for each kind of data, and a chat makes a card of each
+    (``content.extract_content``). Here one card holds them all, since a node
+    waits for the pick of one. A list before the answer counts when it reads
+    whole, and adds rows while its lane has room for them."""
+    before = [content._parse_dataset_candidates((block.payload or {}).get("datasetCandidates"))
+              for block in content.candidates_blocks(child_text)[:-1]]
+    if not any(before):
+        return lanes
+    # Each list's fits are read by its own rule before the rows stand together.
+    lanes = {**lanes, **(content._parse_dataset_candidates({"lanes": lanes}) or {}).get("lanes", {})}
+    for lane, rows in (one for part in before if part for one in part["lanes"].items()):
+        held = lanes[lane] if isinstance(lanes.get(lane), list) else []
+        named = {content.candidate_key(row) for row in held if isinstance(row, dict)}
+        new = [row for row in rows if content.candidate_key(row) not in named]
+        lanes[lane] = [*held, *new[:max(0, content._CANDIDATES_MAX_ROWS_PER_LANE - len(held))]]
+    return lanes
 
 
 #: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
@@ -191,7 +199,7 @@ def _mint_candidates_from_delegate(
     if block is None:
         loop_ctx[NO_CARD] = {"named": 0, "unread": True}
         return None, agent_text.message("dataset.candidates-unrecognized", who=who), "no-candidates"
-    lanes = block.get("lanes") or {}
+    lanes = _with_the_lists_before(child_text, block.get("lanes") or {})
     catalog_raw = lanes.get("catalog") if isinstance(lanes.get("catalog"), list) else []
     external_raw = lanes.get("external") if isinstance(lanes.get("external"), list) else []
     kept, dropped = agents_grounding._grounded_catalog_rows(catalog_raw, catalog_rows)
@@ -357,11 +365,16 @@ def finders_own_inputs(user_key: str, project_id: str, manifest, target) -> str 
 _DELEGATED_DISCOVERY_MAX_ROWS = content._CANDIDATES_MAX_ROWS_PER_LANE
 
 
+#: The names an agent that hands a search on gives what it needs, first the
+#: runtime's own: no agent is told one. Any other input is never searched for.
+_NEED_NAMES = ("mission", "intent", "query", "q", "need", "request", "task", "question", "goal", "description")
+
+
 def _discovery_need(inputs: dict) -> str:
     """What a delegated Dataset Finder is asked to find, as the portals are
-    searched for it: its node's goal, else its mission."""
+    searched for it: its node's goal, else what its caller says it needs."""
     context = inputs.get("nodeContext") if isinstance(inputs.get("nodeContext"), dict) else {}
-    for text in (context.get("intent"), inputs.get("mission"), inputs.get("intent")):
+    for text in (context.get("intent"), *map(inputs.get, _NEED_NAMES)):
         if isinstance(text, str) and text.strip():
             return text.strip()[:tools._CATALOG_PARAM_MAX_CHARS]
     return ""
@@ -683,7 +696,7 @@ def _delegation_part_for(resolution, capability: str, status: str, text: str,
         category=getattr(manifest, "category", "") or "",
         attachment_id=home_attachment_id,
         status=status,
-        summary=(text or "")[:200],
+        summary=text or "",
         model=str(pins.get("model") or ""),
         llm_label=str((pins.get("llm") or {}).get("label") or ""),
     )
@@ -1377,12 +1390,13 @@ def _mint_package_draft_from_delegate(
             "validationError": last_error[:2000],
         })
         if status != "ok":
-            return None, agent_text.message(
+            return None, agents_mint.DraftRefusal(agent_text.message(
                 "delegate.draft-rerun-failed", attempt_text=attempt_text or agent_text.message("delegate.draft-rerun-failed-no-reply"), last_error=last_error,
-            ), "failed"
+            ), last_error), "failed"
 
     spent = " " + agent_text.message("delegate.draft-unusable-attempts", rounds=rounds) if rounds > 1 else ""
-    return None, agent_text.message("delegate.draft-unusable", spent=spent, last_error=last_error), "failed"
+    return None, agents_mint.DraftRefusal(
+        agent_text.message("delegate.draft-unusable", spent=spent, last_error=last_error), last_error), "failed"
 
 
 def _draft_corrector(
@@ -1432,57 +1446,57 @@ _BLOCK_ERROR_CONTEXT = 60
 
 
 def _candidates_block_error(child_text: str) -> str | None:
-    """Why the ``datasetCandidates`` block of a Dataset Finder's reply does
-    not parse, or None: its block parses (:func:`_extract_candidates_reply`),
-    or the reply holds no such block, as prose holds none. Its block is the
-    reply's answer: the last of its JSON, the whole reply or a fenced block
-    of any language tag, that names ``datasetCandidates``, never an example
-    of the block shown before it; or a fenced block that names it and is cut
-    off before its fence closes. The reason names the JSON error, where it
-    is and the words just before it, as a draft's parse error names its own
-    (:func:`_extract_draft_params_verbose`), so the Finder asked again can
-    mend the block (:func:`_asked_again_for_the_block`)."""
-    if not isinstance(child_text, str) or "datasetCandidates" not in child_text:
+    """Why the ``datasetCandidates`` block of a Dataset Finder's reply cannot
+    be read, or None: its block is read (:func:`_extract_candidates_reply`),
+    or the reply lists no candidates, as prose lists none. Its block is the
+    reply's answer (:func:`_candidates_answer`). The reason names the JSON
+    error, where it is and the words just before it, as a draft's parse error
+    names its own (:func:`_extract_draft_params_verbose`), that the reply
+    ends before its block does, or that what lists its candidates is no block
+    of them, so the Finder asked again can mend the block
+    (:func:`_asked_again_for_the_block`)."""
+    if not isinstance(child_text, str) or _extract_candidates_reply(child_text) is not None:
         return None
-    if _extract_candidates_reply(child_text) is not None:
-        return None
-    parts = child_text.split("```")
-    if len(parts) % 2 == 0 and "datasetCandidates" in parts[-1]:
-        # An odd count of fences: the last block never closed, as a reply cut
-        # off before its block ended reads.
-        return "the block was cut off before its closing fence"
     answer = _candidates_answer(child_text)
     if answer is None:
-        return None
+        if _LISTS_CANDIDATES_RE.search(child_text) is None:
+            return None
+        return "no JSON object on lines of its own names datasetCandidates"
+    if answer.cut:
+        return "the block was cut off before its closing fence"
+    if answer.payload is not None:
+        return "it parses, but its datasetCandidates holds no lanes object"
+    body = answer.body
     try:
-        _json.loads(answer)
-    except ValueError as exc:
+        _json.loads(body)
+    except (ValueError, RecursionError) as exc:
         at = getattr(exc, "pos", None)
-        near = f", near {answer[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""
+        near = f", near {body[max(0, at - _BLOCK_ERROR_CONTEXT):at + 1]!r}" if isinstance(at, int) else ""
         return f"{exc}{near}"
-    return "it parses, but its datasetCandidates holds no lanes object"
+    return None
 
 
 def _asked_again_for_the_block(child_text: str, ask_again) -> str:
     """The reply of a delegated Dataset Finder to mint its candidates from:
     *child_text*, or, when its candidates block does not parse
-    (:func:`_candidates_block_error`), the reply of the same Finder asked
-    once more for the block. *ask_again* ``(extra inputs) -> (status,
-    text)`` runs it with the inputs of its first run and these: the reply,
-    and the parse error named (``previousAttempt``, ``validationError``), the
-    inputs of every delegate's correction (:func:`_draft_corrector`). It is
-    asked once: a block that still does not parse counts as found nothing,
-    as a reply with no block does. A run that fails, or raises, leaves the
-    first reply. A Solve's ask (``dataset_resolution.initiate``) and a chat's
-    delegation (``turn_loop``) both read their Finder's reply through it."""
-    why = _candidates_block_error(child_text)
-    if why is None or ask_again is None:
+    (:func:`_candidates_block_error`) or it holds none, as one in prose alone,
+    the reply of the same Finder asked once more for the block: one that found
+    nothing answers with a block too, its lanes empty. *ask_again* ``(extra
+    inputs) -> (status, text)`` runs it with the inputs of its first run and
+    these: the reply, and what is wrong with it (``previousAttempt``,
+    ``validationError``), the inputs of every delegate's correction
+    (:func:`_draft_corrector`). It is asked once: a block that still does not
+    parse, or is not there, counts as found nothing. A run that fails, or
+    raises, leaves the first reply. A Solve's ask
+    (``dataset_resolution.initiate``) and a chat's delegation (``turn_loop``)
+    both read their Finder's reply through it."""
+    if ask_again is None or not isinstance(child_text, str) or _extract_candidates_reply(child_text) is not None:
         return child_text
+    why = _candidates_block_error(child_text)
+    wrong = (agent_text.message("dataset.candidates-block-unparsed", error=why) if why
+             else agent_text.message("dataset.candidates-block-missing"))
     try:
-        status, again = ask_again({
-            "previousAttempt": child_text[:6000],
-            "validationError": agent_text.message("dataset.candidates-block-unparsed", error=why)[:2000],
-        })
+        status, again = ask_again({"previousAttempt": child_text[:6000], "validationError": wrong[:2000]})
     except Exception:  # noqa: BLE001 - the first reply counts as it is
         log.warning("The Dataset Finder could not be asked again for its candidates block", exc_info=True)
         return child_text

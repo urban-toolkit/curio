@@ -61,9 +61,11 @@ FIXTURES = REPO / "utk_curio" / "backend" / "tests" / "test_discovery" / "fixtur
 SHIPPED_TILES = REPO / "discovery"
 
 #: One representative query per source, chosen to return rows that are stable
-#: and recognisable rather than whatever is trending.
+#: and recognisable rather than whatever is trending, and under ``also`` the
+#: other searches the skills' evaluations make of it, whose agents this corpus
+#: answers too (``utk_curio/tools/skill_eval_portals.py``).
 PLAN = {
-    "source.cityofchicago.data-portal@1": {"slug": "socrata", "q": "crimes"},
+    "source.cityofchicago.data-portal@1": {"slug": "socrata", "q": "crimes", "also": ["building footprints"]},
     "source.uk.data-gov@1": {"slug": "ckan", "q": "cycling"},
     "source.esri.hub-opendata@1": {"slug": "arcgis", "q": "bike lanes"},
     "source.saopaulo.geosampa@1": {"slug": "wfs", "q": "ciclo"},
@@ -87,8 +89,11 @@ EXPORT_PLAN = {
 #: The resources described after those, for shapes the search's first row does
 #: not have: on ArcGIS Hub, an item that is no layer (a Document Link), and a
 #: service of several layers, whose description's answer is also the one a
-#: search for the item's id lists its layers from.
+#: search for the item's id lists its layers from. And on Chicago's portal, the
+#: building footprints the skills' evaluations ask for: the three its search
+#: finds, and the older one that models write a link to from memory.
 DESCRIBE_PLAN = {
+    "source.cityofchicago.data-portal@1": ["syp8-uezg", "vmwt-djju", "tf32-rk4u", "hz9b-7nh8"],
     "source.esri.hub-opendata@1": ["a971ab89a5ca4da2ae44b5f55b06edfd", "6e5c9e97df7c4077b0f85aabea610896"],
 }
 
@@ -1149,6 +1154,12 @@ def record(slug_filter: str | None) -> int:
                 print(f"    described {resource_id}: {detail.unavailable_reason or 'it downloads'}")
             except Exception as exc:  # noqa: BLE001
                 print(f"    describe of {resource_id} failed: {type(exc).__name__}: {exc}")
+        for words in plan.get("also", ()):
+            try:
+                found = provider.search(SearchQuery(text=words, limit=DEFAULT_SEARCH_LIMIT))
+                print(f"    {words!r} -> {len(found.resources)} rows")
+            except Exception as exc:  # noqa: BLE001 - a portal being down is not a crash
+                print(f"    the search for {words!r} failed: {type(exc).__name__}: {exc}")
 
     record_storage(slug_filter, index)
     record_services(slug_filter, index)

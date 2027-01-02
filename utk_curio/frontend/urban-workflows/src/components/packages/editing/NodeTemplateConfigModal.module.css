@@ -75,6 +75,13 @@
     margin-bottom: 4px;
 }
 
+.hint {
+    margin: 4px 0 0;
+    font-size: var(--curio-font-size-sm);
+    color: var(--curio-text-muted);
+    line-height: 1.45;
+}
+
 .row {
     display: grid;
     grid-template-columns: 1fr 1fr;

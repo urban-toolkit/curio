@@ -1,7 +1,7 @@
 {
   "sha256": {
     "README.md": "d172613f8491184955a78e6791104ea13ea424350b7b8bc508f9b6828e7d613d",
-    "manifest.json": "5fcb071eaba9d7c6df781fe2a79b6c07e41493bd71c39ffbbae0cdab7cf879bf",
+    "manifest.json": "bc07112525fc93fcb47f4f346f53d2bf3c682a5bcd7e4c619b6524186bc0b17e",
     "sources/media_collections.py": "635c91597049b2e3b257c5568f3827bde43aa9438b5be44da73233ea0caeaed8",
     "sources/mosaic-map.json": "6c4976e05d6e9fab55b73209ffc77f60c6074a4f7acb3cf48b9699d8fd921b18",
     "sources/mosaic-rasters.py": "85a006f4cd4b3f328f0647b07fc57e3cccece6bdc89fde040f2ed1bcdc8805bb",

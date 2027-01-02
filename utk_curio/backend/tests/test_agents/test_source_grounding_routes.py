@@ -634,7 +634,7 @@ class TestTheRuntimesListingGroundsTheCard:
         att = _attach(client, token, project, NB)
         calls = _script(monkeypatch, [
             _delegate_tail("dataset.discover", {"intent": "tract-level heat data"}),
-            "I found nothing.",
+            _candidates_reply(external=[], catalog=[]),
             "Nothing was found.",
         ])
         _run(client, token, project, att, "build a node that loads tract-level heat data")
