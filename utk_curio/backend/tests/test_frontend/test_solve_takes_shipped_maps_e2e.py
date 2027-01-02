@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from .test_solve_loads_autark_e2e import NB_COORD, _attached, _solve_this_node
 from .utils import (
     REPO_ROOT,
     api_json,
@@ -36,7 +37,6 @@ from .workflow_spec import parse_workflow_dict
 
 pytestmark = pytest.mark.accounts
 
-NB_COORD = "agent.curio.node-builder@1"
 #: It runs the code its edits are written in, as ``test_workflows.py`` has it.
 MAP_EDITOR = "curio.builtin/edit-features"
 EXAMPLES = Path(REPO_ROOT) / "docs" / "examples"
@@ -52,9 +52,8 @@ ON_THE_SERVER = {
     "quad-cities-flood-vulnerability.json": 7,
 }
 
-#: How long a run of one of them, and a Solve of one map, may take.
+#: How long a run of one of them may take.
 RUN_S = 900.0
-SOLVE_S = 300.0
 
 
 def maps_below_a_step(spec: dict) -> dict[str, bool]:
@@ -98,16 +97,8 @@ def assert_solve_takes_them(backend: str, token: str, project_id: str, maps) -> 
     use_scripted_llm(backend, token)
     script_agent_replies(backend, dataflow=project_id)
     base = f"{backend}/api/agents/projects/{project_id}"
-    api_json(f"{base}/install", token, method="POST", payload={"coord": NB_COORD})
-    done = {}
-    for node_id in maps:
-        builder = api_json(f"{base}/attachments", token, method="POST", payload={
-            "coord": NB_COORD, "target": {"kind": "node", "targetId": node_id}})["attachmentId"]
-        said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
-                        payload={"nodeId": node_id}, timeout=SOLVE_S, raw=True).decode("utf-8")
-        event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
-        assert event == "event: done", said[-2000:]
-        done[node_id] = json.loads(data)
+    done = {node_id: _solve_this_node(base, token, _attached(base, token, NB_COORD, {"kind": "node", "targetId": node_id}), node_id)
+            for node_id in maps}
     refused = {node_id: one["attempts"] for node_id, one in done.items()
                if (one["verdict"], one["rounds"]) != ("not-executable", 1)}
     assert not refused, f"Solve refused documents that draw what Curio ships them to: {refused}"

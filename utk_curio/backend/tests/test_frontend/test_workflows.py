@@ -91,7 +91,7 @@ from .utils import (
     ZOOMED_OUT,
     zoom_in_on,
 )
-from .utils import _OUTPUT_ARTIFACT_JS, frame_node, node_locator
+from .utils import _OUTPUT_ARTIFACT_JS, REPO_ROOT, frame_node, node_locator
 from .conftest import WORKFLOW_FILES
 from .runner_split import TORCH_RE
 from .test_player_linked_by_time_e2e import _KEEP_CANVAS_JS, _SAME_CANVAS_JS, _SEEK_JS

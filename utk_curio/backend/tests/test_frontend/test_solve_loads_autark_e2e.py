@@ -11,7 +11,8 @@ Lower Manhattan that comes with the examples:
   loads;
 - a plan's Solve runs a Python step that returns nine tables, and tells the
   builder of the map below it their names when its document draws none of them
-  (``test_agents/test_solve_names_the_tables_there.py``).
+  (``test_agents/test_solve_names_the_tables_there.py``). Solve this node then
+  holds that map to what the Solve's run of the step left.
 
 No browser and no model: the plan and both Solves are asked over the API, and
 the scripted provider answers every call.
@@ -119,6 +120,15 @@ def _attached(base: str, token: str, coord: str, target: dict) -> str:
                     payload={"coord": coord, "target": target})["attachmentId"]
 
 
+def _solve_this_node(base: str, token: str, builder: str, node_id: str) -> dict:
+    """What Solve this node, asked of the attachment *builder*, ends with."""
+    said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
+                    payload={"nodeId": node_id}, timeout=SOLVE_S, raw=True).decode("utf-8")
+    event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
+    assert event == "event: done", said[-2000:]
+    return json.loads(data)
+
+
 def _nodes(backend: str, token: str, project_id: str) -> list[dict]:
     return api_json(f"{backend}/api/projects/{project_id}", token)["spec"]["dataflow"]["nodes"]
 
@@ -154,11 +164,8 @@ def test_solve_this_node_is_told_why_a_load_failed_and_keeps_the_one_that_loads(
     builder = _attached(base, token, NB_COORD, {"kind": "node", "targetId": "blocks"})
     script_agent_replies(current_server, NAMED, BOX, dataflow=project_id)
 
-    said = api_json(f"{base}/attachments/{builder}/solve-node", token, method="POST",
-                    payload={"nodeId": "blocks"}, timeout=SOLVE_S, raw=True).decode("utf-8")
-    event, data = said.strip().split("\n\n")[-1].split("\ndata: ", 1)
-    done = json.loads(data)
-    assert event == "event: done" and (done["verdict"], done["rounds"]) == ("pass", 2), done
+    done = _solve_this_node(base, token, builder, "blocks")
+    assert (done["verdict"], done["rounds"]) == ("pass", 2), done
     first, second = done["attempts"]
     assert first["kind"] == "execution-error" and NO_AREA in first["stderrTail"], first
     assert (second["verdict"], second["outputDataType"]) == ("pass", "list"), second
@@ -193,3 +200,7 @@ def test_a_plans_solve_tells_a_map_the_names_of_the_tables_its_step_returned(cur
     there = ", ".join(f"{part}_{system}" for system in (4326, 3857, 2263) for part in ("polygons", "centroids", "boundaries"))
     assert [f"that are there (in the default workspace: {there})" in text for text in asked[-2:]] == [False, True], len(asked)
     assert json.loads(nodes["Map"]["content"]) == json.loads(right)
+
+    own = _attached(base, token, NB_COORD, {"kind": "node", "targetId": nodes["Map"]["id"]})
+    done = _solve_this_node(base, token, own, nodes["Map"]["id"])
+    assert (done["verdict"], done["rounds"], done["evidence"].get("tablesKnown")) == ("not-executable", 1, True), done
