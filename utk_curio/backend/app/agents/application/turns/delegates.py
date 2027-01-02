@@ -48,7 +48,7 @@ log = logging.getLogger(__name__)
 
 #: A list of candidates, as JSON or as XML, whatever holds it: what
 #: :func:`_candidates_block_error` tells from a reply that lists none.
-_LISTS_CANDIDATES_RE = _re2.compile(r'"(?:datasetCandidates|lanes)"\s*:|<datasetCandidates\b')
+_LISTS_CANDIDATES_RE = _re2.compile(r'"datasetCandidates"\s*:|"lanes"\s*:\s*\{|<datasetCandidates\b')
 
 
 def _candidates_answer(child_text: str) -> content.CandidatesBlock | None:

@@ -76,15 +76,20 @@ def test_a_list_beside_a_call_stays_lines_to_read(
 
 
 def test_the_stream_shows_the_lists_rows_and_never_its_json(
-        client, headers, user_and_token, alice_project):  # noqa: F811
+        client, headers, user_and_token, alice_project, monkeypatch):  # noqa: F811
     """As the words after the list come, its rows are lines to read, until
     the turn ends with their card."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    written = f"{BEFORE}\n\n{fenced(BODY)}\n\n{AFTER}"
+    pieces = [written[at:at + 7] for at in range(0, len(written), 7)]
+    monkeypatch.setattr(providers, "stream_chat_turn", lambda config, messages, **kwargs: iter(pieces))
     _write_reader(user_and_token[0])
     att = scripted._attach(client, headers, alice_project, READER)
-    testing_provider.push_replies(f"{BEFORE}\n\n{fenced(BODY)}\n\n{AFTER}", attachment=att)
 
-    _kind, _ended, streamed = scripted._ask(client, headers, alice_project, att, "run/stream")
+    kind, ended, streamed = scripted._ask(client, headers, alice_project, att, "run/stream")
 
+    assert (kind, ended.get("reply")) == ("done", f"{BEFORE}\n\n{AFTER}"), ended
     assert streamed == f"{BEFORE}\n\n{LINE}\n\n{AFTER}"
 
 

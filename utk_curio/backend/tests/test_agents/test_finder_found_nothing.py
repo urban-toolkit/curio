@@ -278,7 +278,8 @@ class TestWhatTheSecondAskNames:
         EMPTY,
         "Here.\n```curio.v1\n" + EMPTY + "\n```",
         'An aside.\n```json\n{"answer": "no datasets"}\n```',
-    ], ids=["prose", "bare-block", "fenced-block", "other-json"])
+        'Nothing covers it. A road of that file reads {"highway": "primary", "lanes": "2"}.',
+    ], ids=["prose", "bare-block", "fenced-block", "other-json", "the-lanes-of-a-road"])
     def test_a_reply_whose_block_parses_or_that_holds_none_names_nothing(self, reply):
         """Prose, a block that parses, and JSON that names no candidates are
         no block that fails to parse: the Finder is not asked again for them."""
