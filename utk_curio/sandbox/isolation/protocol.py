@@ -203,14 +203,16 @@ def _check_inline_value(kind, value):
 
 
 def validate_payload(payload, *, _depth=0):
-    """Validate one output descriptor, recursing into ``outputs`` bundles.
+    """Validate one output descriptor, recursing into ``outputs`` bundles and
+    into lists and dicts that name their items.
 
     Returns the normalized descriptor. Raises :class:`ProtocolError` on
     anything the parent should not act on.
     """
-    if _depth > 2:
-        # A tuple of tuples of tuples is not a shape Curio produces, and
-        # unbounded recursion here is a denial-of-service on the parent.
+    if _depth > 3:
+        # An output holds others three levels down at most, as a dict of a
+        # table and a list with a dict of rasters for each of its rows does.
+        # Unbounded recursion here is a denial-of-service on the parent.
         raise ProtocolError("output nesting is too deep")
     if not isinstance(payload, dict):
         raise ProtocolError(f"output descriptor must be an object, got {type(payload).__name__}")

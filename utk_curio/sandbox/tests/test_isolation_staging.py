@@ -491,6 +491,44 @@ def test_a_list_of_frames_output_round_trips_through_the_store(workspace, scratc
     assert [int(frame["a"].iloc[0]) for frame in loaded] == [1, 2]
 
 
+#: A table of forty runs, and for each run its row, a table and twelve rasters.
+FORTY_RUNS = """
+    import rasterio
+    from rasterio.transform import from_origin
+
+    def raster(run, hour):
+        path = f"{SCRATCH}/run-{run}-{hour}.tif"
+        with rasterio.open(path, "w", driver="GTiff", width=2, height=2, count=1, dtype="int16", crs="EPSG:3857",
+                           transform=from_origin(0, 20, 10, 10)) as made:
+            made.write(np.full((1, 2, 2), 100 * run + hour, dtype="int16"))
+        return rasterio.open(path)
+
+    return {
+        "runs": pd.DataFrame({"run": range(40)}),
+        "fields": [{"about": {"run": run}, "variables": pd.DataFrame({"hour": range(12)}),
+                    **{f"hour {hour}": raster(run, hour) for hour in range(12)}} for run in range(40)],
+    }
+"""
+
+
+def test_forty_runs_with_twelve_rasters_each_reach_the_store_from_a_run_of_their_own(workspace, scratch):
+    """480 files in one result, three levels down: what the run hands back names
+    each of them, and the store gives each back in its place."""
+    art_id = _run_and_persist(FORTY_RUNS.replace("{SCRATCH}", str(scratch)), scratch)
+
+    loaded = load_from_duckdb(art_id)
+    rasters = [[run[f"hour {hour}"] for hour in range(12)] for run in loaded["fields"]]
+    try:
+        assert loaded["runs"]["run"].tolist() == [run["about"]["run"] for run in loaded["fields"]] == list(range(40))
+        assert all(run["variables"]["hour"].tolist() == list(range(12)) for run in loaded["fields"])
+        assert [[int(raster.read(1)[0, 0]) for raster in of_run] for of_run in rasters] == [
+            [100 * run + hour for hour in range(12)] for run in range(40)
+        ]
+    finally:
+        for raster in (each for of_run in rasters for each in of_run):
+            raster.close()
+
+
 def test_the_output_is_tagged_with_the_session(workspace, scratch):
     art_id = _run_and_persist("    return 1\n", scratch, session_id="session-a")
     # The owning session reads it; another session must not.
