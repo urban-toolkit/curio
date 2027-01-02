@@ -472,6 +472,29 @@ def test_a_layer_chip_of_the_one_table_it_bins_runs_as_that_table(client, user_a
     assert load["code"] == compile_data_spec(json.dumps(HEATMAP_OF_THE_INPUT))
 
 
+def test_an_agent_reads_whether_a_load_changed_since_it_ran(client, user_and_token, sandbox, recorded):
+    """What ran is the JavaScript the node's document compiles to."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    project_id = _create(client, token, _points_and_heatmap())
+    assert _run(client, token, project_id)["status"] == "succeeded"
+
+    def changed() -> bool:
+        status, text = tools.execute_read_tool(
+            "node.runtime.read", user_key=_user_dir_key(user), project_id=project_id, target=None, params={"nodeId": "heat"}, reader=user)
+        assert status == "ok", text
+        return json.loads(text)["contentChangedSinceRun"]
+
+    assert changed() is False
+    wider = json.loads(json.dumps(HEATMAP_OF_THE_INPUT).replace("400", "800"))
+    resp = client.put(f"/api/projects/{project_id}", headers=_auth(token), data=json.dumps({
+        "name": "Binned readings", "spec": {"dataflow": _points_and_heatmap(wider)}}))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert changed() is True
+
+
 def test_a_data_node_that_reads_no_table_of_its_input_still_runs_on_no_input(client, user_and_token, sandbox, recorded):
     """guard: a data section that loads what it bins reads no input, wired or not."""
     _user, token = user_and_token
