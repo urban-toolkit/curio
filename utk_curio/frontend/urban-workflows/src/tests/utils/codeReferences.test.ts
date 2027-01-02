@@ -142,6 +142,14 @@ describe("references", () => {
     expect(describeReferenceProblems(problems).split("\n")).toHaveLength(2);
   });
 
+  test("a chip the text writes twice is told of once", () => {
+    const { problems } = resolveReferences('{"a": "[!! input_0 !!]", "b": "[!! input_0 !!]"}', { widgets: [], inputs: [] }, "json");
+    expect(problems).toHaveLength(2);
+    expect(describeReferenceProblems(problems)).toBe(
+      "[!! input_0 !!]: input_0 has no edge. Connect one to that circle, or drag one of this node's input chips here.",
+    );
+  });
+
   test("an input, a column and a widget are told apart", () => {
     expect(parseReference("input_2")).toEqual({ kind: "input", slot: 2 });
     expect(parseReference("input_2.pop.2020")).toEqual({ kind: "input", slot: 2, column: "pop.2020" });

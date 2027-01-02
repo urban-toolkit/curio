@@ -996,7 +996,8 @@ def picked_inputs(widgets, refs: dict, read) -> dict:
 
 
 def _resolved_or_raise(resolved: str, problems: list) -> str:
-    """*resolved*, or ``CodeReferenceError`` naming every problem."""
+    """*resolved*, or ``CodeReferenceError`` naming every problem, one of a chip
+    the text writes several times once (``describeReferenceProblems``)."""
     if problems:
-        raise CodeReferenceError("\n".join(p["message"] for p in problems))
+        raise CodeReferenceError("\n".join(dict.fromkeys(p["message"] for p in problems)))
     return resolved

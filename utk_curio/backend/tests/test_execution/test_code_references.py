@@ -449,6 +449,11 @@ class TestResolveCodeReferences:
             resolve_code_references("return [!! input_2 !!]", (), "python", [0, 1])
         assert "input_2 has no edge" in str(exc.value)
 
+    def test_a_chip_the_text_writes_twice_is_told_of_once(self):
+        with pytest.raises(_reference_error()) as exc:
+            resolve_code_references("return [!! input_2 !!], [!! input_2 !!], [!! input_3 !!]", (), "python", [0, 1])
+        assert [line.split(":")[0] for line in str(exc.value).splitlines()] == ["[!! input_2 !!]", "[!! input_3 !!]"]
+
     def test_an_old_chip_is_refused_naming_its_new_spelling(self):
         with pytest.raises(_reference_error()) as exc:
             resolve_code_references("return [!! input 1 !!]", (), "python", [0, 1])

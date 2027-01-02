@@ -1400,9 +1400,10 @@ export function resolveReferences(
   return { code: out, problems };
 }
 
-/** One message for a failed run, one line per problem. */
+/** One message for a failed run, one line per problem: a chip the text writes
+ * several times, as a map of several layers does, is told of once. */
 export function describeReferenceProblems(problems: ReferenceProblem[]): string {
-  return problems.map((p) => p.message).join("\n");
+  return [...new Set(problems.map((p) => p.message))].join("\n");
 }
 
 /** Why a node with several inputs cannot run yet: the circles in *slots* hold
