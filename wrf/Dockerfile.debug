@@ -1,0 +1,17 @@
+# The image of the trial with another wrf.exe: one that stops at the first number that is none, and says in which line.
+# real.exe and everything else stay as they are.
+FROM wrf:4.8.1
+ARG JOBS=4
+ARG CONFIGURE=
+ARG FLAGS=
+RUN set -e; mkdir /opt/debug && cd /opt/debug \
+ && curl -fsSL --retry 3 -o wrf.tar.gz https://github.com/wrf-model/WRF/releases/download/v4.8.1/v4.8.1.tar.gz \
+ && echo "fe6f13bb1df1e5c2fb56775fe5e152080648e7f0b5feafdcbeae8b68b47a3dde  wrf.tar.gz" | sha256sum -c - \
+ && tar xzf wrf.tar.gz && rm wrf.tar.gz && mv WRFV4.8.1 WRF && cd WRF \
+ && printf '34\n1\n' | ./configure $CONFIGURE > /dev/null \
+ && if [ -n "$FLAGS" ]; then sed -i "s|^FCDEBUG .*|FCDEBUG = $FLAGS|" configure.wrf; fi \
+ && grep -E '^FCDEBUG|^FCOPTIM|^FCREDUCEDOPT' configure.wrf \
+ && make -i -C phys submodules > links.log 2>&1 \
+ && { ./compile -j "$JOBS" em_real > compile.log 2>&1 || true; } \
+ && if [ ! -x main/wrf.exe ]; then grep -nE 'Error|undefined' compile.log | head -40; tail -40 compile.log; exit 1; fi \
+ && cp main/wrf.exe /opt/WRF/main/wrf.exe

@@ -13,10 +13,16 @@ for run in "$@"; do
   log=$folder/job-$number.log
   "$PLACE/bin/scontrol" release "$number"
   : > "memory-$run.tsv"
+  began=$SECONDS
   while "$PLACE/bin/squeue" -h -j "$number" 2> /dev/null | grep -q .; do
     step=$(grep -oE '[a-z]+: started' "$log" 2> /dev/null | tail -1 | cut -d: -f1)
     docker exec wrf awk -v step="${step:-waiting}" '$1 == "anon" || $1 == "shmem" { sum += $2 } END { printf "%s\t%.2f\n", step, sum / 1e9 }' /sys/fs/cgroup/memory.stat >> "memory-$run.tsv"
     sleep 3
+    if [ -n "${MOST_MINUTES:-}" ] && [ $((SECONDS - began)) -gt $((MOST_MINUTES * 60)) ]; then
+      echo "STOPPED after $MOST_MINUTES minutes, at $(grep -h 'Timing for main' "$folder"/rsl.error.0000 | tail -1)"
+      "$PLACE/bin/scancel" "$number"
+      sleep 8
+    fi
   done
   grep -v 'Timing for main' "$log"
   echo "the most memory in use, in GB, by step:"
