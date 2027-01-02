@@ -106,7 +106,7 @@ class TestTheDataflowBuilderIsToldWhatToWrite:
 
         for tool_id, parameter in (("dataflow.plan.write", "nodes.intent"), ("node.create", "goal")):
             told = tools.tool_text(tool_id).parameters[parameter]
-            assert "data-loading node" in told and "says synthetic" in told, (tool_id, told)
+            assert "it says synthetic where its code makes the rows up" in told, (tool_id, told)
 
 
 @pytest.mark.parametrize("asked", DESCRIBED)

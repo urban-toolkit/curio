@@ -157,7 +157,7 @@ Change the dataflow graph: the arguments are the plan, which lands step by step;
 - nodes.ref: A short id, unique in this plan, that edges name.
 - nodes.nodeType: A <packageId>/<templateId> id from the Available node templates list.
 - nodes.title: The node's name, a short one, shown in its header; no two of the plan's nodes share one, nor one of them and a node the dataflow keeps, unless they sit in different scenarios, the kept node both in the one it is in now and in the one the plan moves it into.
-- nodes.intent: One line: what this step does and produces. That of a data-loading node whose rows the user described for you to make, naming no source of them, says synthetic.
+- nodes.intent: One line: what this step does and produces; it says synthetic where its code makes the rows up.
 - nodes.expects: The input or output this step expects, in one line.
 - edges.from: A ref from this plan, or an existing node's id.
 - edges.to: A ref from this plan, or an existing node's id.
@@ -205,7 +205,7 @@ Add ONE new node to the canvas. Params: {"nodeType": "<packageId>/<templateId>",
 - nodeType: A <packageId>/<templateId> id from the Available node templates list.
 - content: The node's content: empty for a node that holds none, such as a {{template.label:curio.builtin/data-pool}}.
 - title: The node's name, shown in its header; without one, it is its template's label. A note's title is its heading.
-- goal: The node's purpose, in one line. That of a data-loading node whose code makes its rows up says synthetic.
+- goal: The node's purpose, in one line; it says synthetic where its code makes the rows up.
 
 ## scenario.duplicate
 
