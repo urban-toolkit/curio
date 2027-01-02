@@ -234,7 +234,7 @@ class TestAMapDrawsTablesThatAreThere:
          {"workspace": "wall-street", "layerRefs": [{"dataRef": "table_osm_roads"}, {"dataRef": "table_osm_parks"}]}),
         # An input by its number, which one layer alone answers to.
         ({"city": IN_WALL_STREET}, {"layerRefs": [{"dataRef": "input_0"}]}),
-        # Code names its own tables, and no document says which.
+        # Code names its own tables, and it has not run.
         ({"city": IN_WALL_STREET, "code": "return input_0"}, {"layerRefs": [{"dataRef": "streets"}]}),
         # Nothing feeds it yet.
         ({}, {"layerRefs": [{"dataRef": "streets"}]}),
@@ -250,8 +250,9 @@ class TestAMapDrawsTablesThatAreThere:
     def test_the_way_out_is_told_whole_of_two_cities_in_workspaces_of_their_own(self):
         """A refusal is kept to a length: each workspace is named before its
         tables, and what to do before what the document drew."""
-        arriving = {(city, f"table_osm_{layer}_of_the_extract") for city in ("back-bay", "chicago-loop")
-                    for layer in ("surface", "parks", "water", "roads", "buildings", "coastline", "rail")}
+        tables = {(city, f"table_osm_{layer}_of_the_extract") for city in ("back-bay", "chicago-loop")
+                  for layer in ("surface", "parks", "water", "roads", "buildings", "coastline", "rail")}
+        arriving = autk_spec_kind.Arriving(autk_spec_kind.in_order(tables), tables)
         said = document_validation.validate(AUTK, json.dumps({"map": {"layerRefs": [{"dataRef": "roads"}]}}),
                                             arriving=arriving)["detail"]
         for words in ("in the workspace 'back-bay': ", "in the workspace 'chicago-loop': ",
@@ -276,7 +277,7 @@ class TestAMapDrawsTablesThatAreThere:
                     node.raw_type, graph.node_code(node, "json"), arriving=arriving)
                 assert said["status"] == document_validation.STATUS_VALID, (path.name, node.title, said)
                 checked += 1
-                known += bool(arriving)
+                known += bool(arriving and arriving.tables)
         assert checked > 100 and known > 10, (checked, known)
 
 
@@ -318,10 +319,13 @@ class _Flow:
         {"ref": "map", "nodeType": AUTK, "title": "Map", "intent": f"draw the streets of {EXTRACT}"},
     ], "edges": [{"from": "city", "to": "count"}]}
 
-    def __init__(self, client, user, token, monkeypatch, *, documents: dict):
-        """*documents*: what the builder writes for a node, by its title."""
+    def __init__(self, client, user, token, monkeypatch, *, documents: dict, plan: dict | None = None, sandbox=None,
+                 templates: list | None = None):
+        """*documents*: what the builder writes for a node, by its title, a
+        list for its tries in turn, the last of which it writes again. *plan*,
+        *sandbox* and *templates* stand in for this module's own."""
         self.client, self.token, self.key = client, token, _user_dir_key(user)
-        routes_proposals.TestNodeCreate()._write_builtin_package(self.key, templates=TEMPLATES)
+        routes_proposals.TestNodeCreate()._write_builtin_package(self.key, templates=templates or TEMPLATES)
         body = {"name": "p", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": []}
         self.pid = client.post("/api/projects", json=body, headers=_auth(token)).get_json()["id"]
         for coord in (DFB, NB):
@@ -330,7 +334,10 @@ class _Flow:
             f"/api/agents/projects/{self.pid}/attachments",
             json={"coord": DFB, "target": {"kind": "canvas"}}, headers=_auth(token),
         ).get_json()["attachmentId"]
-        plan = "Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": self.PLAN}) + "\n```"
+        plan = "Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan or self.PLAN}) + "\n```"
+        tries = {title: [text] if isinstance(text, str) else list(text) for title, text in documents.items()}
+        #: What the builder was asked for each document, in turn.
+        self.asked: list[str] = []
 
         def _fake_run(config, messages, **kwargs):
             if messages and messages[0].get("content") == titles.title_prompt():
@@ -340,11 +347,12 @@ class _Flow:
             frame = messages[-1].get("content") or ""
             if "[delegated task" not in frame:
                 return plan
-            return next((text for title, text in documents.items() if f'"intent": "{title}: ' in frame),
-                        "return input_0")
+            self.asked.append(frame)
+            left = next((left for title, left in tries.items() if f'"intent": "{title}: ' in frame), ["return input_0"])
+            return left.pop(0) if len(left) > 1 else left[0]
 
         monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _fake_run)
-        self.sandbox = _Sandbox()
+        self.sandbox = sandbox or _Sandbox()
         monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", self.sandbox)
         r = client.post(f"/api/agents/projects/{self.pid}/attachments/{self.att}/run",
                         json={"message": "plan it"}, headers=_auth(token))
@@ -363,15 +371,16 @@ class _Flow:
     def held(self, title: str) -> str:
         return next(n.get("content") or "" for n in self.spec()["dataflow"]["nodes"] if n["id"] == self.ids[title])
 
-    def fill(self, path: str) -> dict:
-        """The load filled by *path*: its verdict, and what was said of it."""
-        city = self.ids["City"]
+    def fill(self, path: str, title: str = "City") -> dict:
+        """The node *title*, the load, filled by *path*: its verdict, and what
+        was said of it."""
+        node_id = self.ids[title]
         if path == "solve":
-            return self._post(self.att, "solve", {"nodeIds": [city]}).get_json()["results"][city]
+            return self._post(self.att, "solve", {"nodeIds": [node_id]}).get_json()["results"][node_id]
         if path == "build":
-            return _sse_events(self._post(self.att, "validate-node", {"ref": "city"}))[-1][1]
-        builder = spec_reads._node_attachment_declaring(self.spec(), "node.content.generate", city)
-        return _sse_events(self._post(builder["attachmentId"], "solve-node", {"nodeId": city}))[-1][1]
+            return _sse_events(self._post(self.att, "validate-node", {"ref": title.lower()}))[-1][1]
+        builder = spec_reads._node_attachment_declaring(self.spec(), "node.content.generate", node_id)
+        return _sse_events(self._post(builder["attachmentId"], "solve-node", {"nodeId": node_id}))[-1][1]
 
     def said(self, words: str) -> list[str]:
         """The turns of the plan's chat that hold *words*."""
