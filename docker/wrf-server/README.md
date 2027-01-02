@@ -36,6 +36,9 @@ answer. Several addresses have a comma between them.
 docker/wrf-server/up.sh --name weather.your-uni.edu --allow 192.0.2.10
 ```
 
+When you do not know that address, give any for now. Once Curio has asked, `docker/wrf-server/wrf` shows the one that was
+turned away, and `up.sh --allow` takes it.
+
 The first start compiles WRF, which takes 15 to 30 minutes. It ends with "The server is up". Everything that the server keeps
 is in `~/wrf` from then on. Another folder goes before the command, as `WRF_PLACE=/data/wrf docker/wrf-server/up.sh`, and
 before each of those below.
