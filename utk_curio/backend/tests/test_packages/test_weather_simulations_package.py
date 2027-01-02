@@ -94,7 +94,7 @@ def _with(*lines: dict, **changes) -> dict:
 
 
 #: What the node prints of the runs with MYNN3 that WRF 4.8.1 can crash.
-NO_SNOW = ("WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {}. To mend it, add the line sqs(k) = zero below "
+NO_SNOW = ("WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {}. To fix it, add the line sqs(k) = zero below "
            "sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
 
 

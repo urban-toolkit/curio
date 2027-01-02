@@ -329,6 +329,6 @@ def _printed(runs: list[Run]) -> str:
     if waiting := [run for run in runs if run.boundary_data != "GFS"]:
         said.append(f"The script of a run prepares boundary data of GFS alone, and stops for {_named(waiting)}.")
     if unset := [run for run in runs if run.physics["boundaryLayer"] == "MYNN3" and run.physics["microphysics"] in NO_SNOW]:
-        said.append(f"WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {_named(unset)}. To mend it, add the line "
+        said.append(f"WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {_named(unset)}. To fix it, add the line "
                     "sqs(k) = zero below sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
     return "\n".join(said)
