@@ -29,9 +29,9 @@ from urllib.parse import parse_qsl, urlsplit
 
 from utk_curio import shipped
 from utk_curio.backend.app.agents.application import verify
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.common.egress_policy import url_host
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
-from utk_curio.backend.app.discovery.domain import text_match
 from utk_curio.backend.app.discovery.infrastructure import transport
 
 #: The recorded answers, in a checkout's tests.

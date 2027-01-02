@@ -66,20 +66,31 @@ function isToolCall(payload: unknown): boolean {
 }
 
 /** A fenced block of any language tag, as the runtime reads one: its tag,
- * then its body. */
-const FENCED = /```([A-Za-z0-9_.-]*)[ \t]*\n([\s\S]*?)\n?```/g;
+ * with whatever else its line says, then its body. */
+const FENCED = /```([^`\n]*)\n([\s\S]*?)\n?```/g;
 
 /** Curio's own fence, which the protocol writes a request in. */
 const CURIO_FENCE = "curio.v1";
 
-/** The start of a candidates object a reply's cut may end in. */
-const OPENS_CANDIDATES = /^\{\s*"datasetCandidates"\s*:/;
+/** The start of a candidates object, where a line begins. */
+const OPENS_CANDIDATES = /^[ \t]*(?=\{\s*"datasetCandidates"\s*:)/m;
 
-/** Whether *text* is the start of a candidates object the reply's cut ended
- * in: it does not parse. The chat keeps a delegated reply's first 2,000
- * characters (`delegates._run_delegate_traced`). */
-function isCutCandidates(text: string): boolean {
-  return OPENS_CANDIDATES.test(text) && parsed(text) === undefined;
+/** Whether *text* is the candidates a Finder printed, as the runtime reads
+ * them (`content.candidates_blocks`): a whole object, or the start of one,
+ * which misses brackets at its end, or which the chat's cut ended in: it
+ * keeps a delegated reply's first 2,000 characters
+ * (`delegates._run_delegate_traced`). */
+function printsCandidates(text: string): boolean {
+  return isCandidates(parsed(text)) || OPENS_CANDIDATES.exec(text)?.index === 0;
+}
+
+/** Where the object *text* begins with ends: after the last bracket it parses
+ * with, else at the end of *text*, which cut it. */
+function endOfObject(text: string): number {
+  for (let at = text.lastIndexOf("}"); at > 0; at = text.lastIndexOf("}", at - 1)) {
+    if (parsed(text.slice(0, at + 1)) !== undefined) return at + 1;
+  }
+  return text.length;
 }
 
 /** Whether the body of a block in Curio's own fence is a call: one that
@@ -111,29 +122,35 @@ export interface ReplyShown {
  */
 export function shownReplyText(text: string, shown: ReplyShown = {}): string {
   const { candidatesShown = false, callsNotRun = false } = shown;
-  const whole = text.trim();
-  if (candidatesShown && (isCandidates(parsed(whole)) || isCutCandidates(whole))) return "";
+  if (candidatesShown && isCandidates(parsed(text))) return "";
   let removed = false;
   let kept = text.replace(FENCED, (block: string, tag: string, body: string) => {
     const inner = body.trim();
-    const candidates = candidatesShown && isCandidates(parsed(inner));
-    const call = callsNotRun && tag === CURIO_FENCE && isCallBlock(inner);
+    const candidates = candidatesShown && printsCandidates(inner);
+    const call = callsNotRun && tag.trim() === CURIO_FENCE && isCallBlock(inner);
     if (!candidates && !call) return block;
     removed = true;
     return "";
   });
-  // A fence the cut left open, around the candidates or a marked call: the
-  // reply's last fence, when it holds an odd number of them.
+  // A fence left open, by the cut or by the model, around the candidates or a
+  // marked call: the reply's last fence, when it holds an odd number of them.
   const at = kept.lastIndexOf("```");
   if (at >= 0 && (kept.match(/```/g) ?? []).length % 2 === 1) {
-    const head = /^```([A-Za-z0-9_.-]*)[ \t]*\n/.exec(kept.slice(at));
+    const head = /^```([^`\n]*)\n/.exec(kept.slice(at));
     const rest = head ? kept.slice(at + head[0].length).trim() : "";
-    const openCandidates = candidatesShown && isCutCandidates(rest);
-    const openCall = callsNotRun && head?.[1] === CURIO_FENCE && /"(?:toolRequest|delegateRequest)"/.test(rest);
+    const openCandidates = candidatesShown && printsCandidates(rest);
+    const openCall = callsNotRun && head?.[1].trim() === CURIO_FENCE && /"(?:toolRequest|delegateRequest)"/.test(rest);
     if (head && (openCandidates || openCall)) {
-      kept = kept.slice(0, at);
+      kept = kept.slice(0, at) + (openCandidates ? rest.slice(endOfObject(rest)) : "");
       removed = true;
     }
+  }
+  // Candidates in no fence, beside the reply's words or alone.
+  const bare = candidatesShown ? OPENS_CANDIDATES.exec(kept) : null;
+  if (bare) {
+    const rest = kept.slice(bare.index + bare[0].length);
+    kept = kept.slice(0, bare.index) + rest.slice(endOfObject(rest));
+    removed = true;
   }
   return removed ? kept.trim() : text;
 }

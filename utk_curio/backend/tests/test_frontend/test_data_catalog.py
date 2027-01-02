@@ -199,6 +199,9 @@ def test_drawer_search_filters_server_side(
 
     Typing waits 280ms, issues a *new* server request, then renders through
     useDeferredValue - three chances to race that no unit test reproduces.
+
+    The server finds a dataset by the words typed, in any order, and the drawer
+    lists what it found: no dataset says the second search in a row.
     """
     _enter_dataflow(
         page, app_frontend, current_server,
@@ -206,20 +209,24 @@ def test_drawer_search_filters_server_side(
     )
 
     drawer = _open_drawer_from_menu(page)
-    expect(_card(drawer, DATASET_ID)).to_have_count(1, timeout=15000)
+    others = [
+        drawer.locator(CARD).filter(has=page.get_by_role("heading", name=title, exact=True))
+        for title in OTHER_HUB_TITLES
+    ]
+    for typed in ("Community Areas", "boundaries community Chicago"):
+        drawer.get_by_placeholder(SEARCH_PLACEHOLDER).fill("")
+        expect(_card(drawer, DATASET_ID)).to_have_count(1, timeout=15000)
+        for other in others:
+            expect(other).not_to_have_count(0, timeout=15000)
 
-    drawer.get_by_placeholder(SEARCH_PLACEHOLDER).fill("Community Areas")
+        drawer.get_by_placeholder(SEARCH_PLACEHOLDER).fill(typed)
 
-    # Named presence/absence rather than a total count: test_dataset_palette.py
-    # leaves a computed.* dataset dir behind under a recycled user id, which
-    # shows up here as an extra card and would break any exact count.
-    expect(_card(drawer, DATASET_ID)).to_have_count(1, timeout=15000)
-    for title in OTHER_HUB_TITLES:
-        expect(
-            drawer.locator(CARD).filter(
-                has=page.get_by_role("heading", name=title, exact=True)
-            )
-        ).to_have_count(0, timeout=15000)
+        # Named presence/absence rather than a total count: test_dataset_palette.py
+        # leaves a computed.* dataset dir behind under a recycled user id, which
+        # shows up here as an extra card and would break any exact count.
+        for other in others:
+            expect(other).to_have_count(0, timeout=15000)
+        expect(_card(drawer, DATASET_ID)).to_have_count(1, timeout=15000)
 
 
 def test_add_dataset_propagates_to_palette(

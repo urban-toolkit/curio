@@ -889,7 +889,7 @@ class TestFederatedStorageRows:
         """Every aerial photo's source says "imagery", and no photo says it
         itself: the photos come after the 20 rows the search finds without
         their sources' words, which keep their places."""
-        from utk_curio.backend.app.discovery.domain import text_match
+        from utk_curio.backend.app.common import text_match
 
         def found():
             body = client.get("/api/discovery/search?q=imagery", headers=auth).get_json()

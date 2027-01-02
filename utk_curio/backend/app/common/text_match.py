@@ -1,8 +1,10 @@
 """Whether a typed search matches a row's text, and which matches come first.
 
-Used wherever Curio filters rows itself rather than asking a portal to: a WFS
-server's layer list, a storage or service source's declared resources, and the
-source roster.
+Used wherever Curio filters rows itself rather than asking a portal to: the
+Data and Scenario Catalogs' searches, what agents search of the Data,
+Scenario, Node and Model Catalogs, and in the Discovery Catalog a WFS server's
+layer list, a storage or service source's declared resources, and the source
+roster.
 
 A search is a handful of words. A row matches when every word appears
 somewhere in its text, in any order, as a whole word or inside a longer one.
@@ -10,9 +12,10 @@ Case and accents are ignored on both sides, so ``onibus`` finds "Pontos de
 ônibus". A word of four letters or more ending in ``s`` also finds the word
 without the ``s``, so ``distritos`` finds "Distrito". One of five or more
 ending in ``es`` after r, s, z, x, ch or sh also finds the word without the
-``es``, so ``flores`` finds "flor" and ``buses`` finds "bus". Irregular
-plurals, such as ``-ões`` for ``-ão`` or ``-ais`` for ``-al``, are not
-recognised.
+``es``, so ``flores`` finds "flor" and ``buses`` finds "bus", and one of five
+or more ending in ``ies`` also finds the word ending in ``y``, so
+``boundaries`` finds "Boundary". Irregular plurals, such as ``-ões`` for
+``-ão`` or ``-ais`` for ``-al``, are not recognised.
 
 What a source's manifest declares is found by the source's own words too: its
 name, its description and its tags, each met from a word's start alone
@@ -51,6 +54,8 @@ def _forms(word: str) -> tuple[str, ...]:
     stem = word[:-2]
     if len(word) >= 5 and word.endswith("es") and stem.endswith(_ES_PLURAL_ENDINGS):
         return (word, word[:-1], stem)
+    if len(word) >= 5 and word.endswith("ies"):
+        return (word, word[:-1], f"{word[:-3]}y")
     return (word, word[:-1])
 
 

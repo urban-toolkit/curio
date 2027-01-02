@@ -83,7 +83,7 @@ Agents find your scenarios too: asked for a scenario of another project, the [Da
 
 ### Workflows
 
-**I want to find a study I made.** Open the **Scenario Catalog** page and search for the scenario's name, its description or its project's name.
+**I want to find a study I made.** Open the **Scenario Catalog** page, or the drawer's **Browse all** tab, and type words of the scenario's name, its description or its project's name, in any order: a scenario is listed when it has every one of them.
 
 **I want to change a scenario.** Click **Open source project** and change its nodes on the canvas. The catalog shows the change.
 

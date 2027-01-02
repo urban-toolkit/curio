@@ -72,7 +72,7 @@ from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.collaboration import shared_selections
-from utk_curio.backend.app.common import service_checks
+from utk_curio.backend.app.common import service_checks, text_match
 from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
@@ -1441,14 +1441,13 @@ def _models_search_all(user_key: str, params: dict, *, project_id: str | None = 
     from utk_curio.backend.app.packages import service as packages
 
     query = params.get("q")
-    needle = query.strip()[:_CATALOG_PARAM_MAX_CHARS].lower() if isinstance(query, str) and query.strip() else ""
+    q = query.strip()[:_CATALOG_PARAM_MAX_CHARS] if isinstance(query, str) else None
     rows = []
     runs = packages.RunsPackages(user_key, project_id, agents_askers.editors_store(user_key, reader))
     for held in runs.models():
         manifest, block = held.manifest, held.manifest.model
         publisher = block.publisher or manifest.publisher
-        haystack = " ".join([manifest.name, manifest.package_id, manifest.description, publisher]).lower()
-        if needle and needle not in haystack:
+        if not text_match.matches(q, manifest.name, manifest.package_id, manifest.description, publisher):
             continue
         rows.append({
             "id": manifest.package_id,
@@ -1506,13 +1505,11 @@ def _packages_catalog_rows(user_key: str, project_id: str, params: dict, reader=
         user_key, project_id, editor_key=agents_askers.editors_store(user_key, reader),
     )
     query = params.get("q")
-    if isinstance(query, str) and query.strip():
-        needle = query.strip().lower()[:_CATALOG_PARAM_MAX_CHARS]
-        rows = [
-            r for r in rows
-            if needle in f"{r['dirName']} {r['packageId']} {r['name']} {r['description']}".lower()
-        ]
-    return [{**r, "description": r["description"][:_PACKAGES_DESC_MAX_CHARS]} for r in rows]
+    q = query.strip()[:_CATALOG_PARAM_MAX_CHARS] if isinstance(query, str) else None
+    return [
+        {**r, "description": r["description"][:_PACKAGES_DESC_MAX_CHARS]} for r in rows
+        if text_match.matches(q, r["dirName"], r["packageId"], r["name"], r["description"])
+    ]
 
 
 def _execute_packages_resolve(
