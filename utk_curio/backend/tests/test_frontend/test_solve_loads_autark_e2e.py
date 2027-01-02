@@ -5,12 +5,13 @@ answers, with a stand-in for the sandbox. Here the sandbox loads the extract of
 Lower Manhattan that comes with the examples:
 
 - a plan's Solve loads a box of it, and runs the Python step below on the
-  tables that load gave;
+  tables that load gave, whose names the step's builder is told;
 - Solve this node is told in autk-db's own words that the extract has no
   boundary of the area a first document names, and keeps the second, whose box
   loads;
 - a plan's Solve runs a Python step that returns nine tables, and tells the
-  builder of the map below it their names when its document draws none of them
+  builder of the map below it their names before its first document, and again
+  when that draws none of them
   (``test_agents/test_solve_names_the_tables_there.py``). Solve this node then
   holds that map to what the Solve's run of the step left.
 
@@ -153,6 +154,9 @@ def test_a_plans_solve_loads_the_extract_and_runs_the_step_below_on_it(current_s
     tries = {title: [(a["verdict"], a["outputDataType"]) for a in one["attempts"]] for title, one in of.items()}
     assert tries == {"Blocks": [("pass", "list")], "Count": [("pass", "dataframe")]}, of
     assert json.loads(nodes["Blocks"]["content"]) == json.loads(BOX)
+    frames = [str(messages[-1]["content"]) for messages in captured_agent_prompts(current_server, dataflow=project_id)]
+    [asked] = [frame for frame in frames if "[delegated task" in frame and '"intent": "Count: ' in frame]
+    assert '"layers": [\n      "table_osm_buildings",\n      "table_osm_roads"\n    ]' in asked, asked
 
 
 def test_solve_this_node_is_told_why_a_load_failed_and_keeps_the_one_that_loads(current_server: str):
@@ -199,6 +203,7 @@ def test_a_plans_solve_tells_a_map_the_names_of_the_tables_its_step_returned(cur
              if "draw the outlines in each of them" in text and "[delegated task" in text]
     there = ", ".join(f"{part}_{system}" for system in (4326, 3857, 2263) for part in ("polygons", "centroids", "boundaries"))
     assert [f"that are there (in the default workspace: {there})" in text for text in asked[-2:]] == [False, True], len(asked)
+    assert [f'"tables\\": \\"in the default workspace: {there}\\"' in text for text in asked[-2:]] == [True, True], asked[-2]
     assert json.loads(nodes["Map"]["content"]) == json.loads(right)
 
     own = _attached(base, token, NB_COORD, {"kind": "node", "targetId": nodes["Map"]["id"]})
