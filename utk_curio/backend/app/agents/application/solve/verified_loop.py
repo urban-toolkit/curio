@@ -1233,13 +1233,12 @@ class VerifiedRounds:
         if self.verdict_result.get("verdict") != "not-executable" or not str(self.candidate or "").strip():
             return None
         grammar_id = workflow_spec.grammar_id_of(self.node_type, self.loop_templates)
-        arriving = self._tables_arriving() if self._holds_autark(self.node_type) else None
+        arriving = self._tables_arriving()
         # #662: checked as it runs, its references resolved the way the canvas
         # resolves them before it draws: widgets, input chips, and in a
         # Vega-Lite spec a column's name escaped where it reads a field,
         # by the grammar the document is checked in.
-        resolved, unresolved = self._resolved_document(
-            document_validation.grammar_of(self.node_type, grammar_id), arriving.kinds if arriving else ())
+        resolved, unresolved = self._resolved_document(document_validation.grammar_of(self.node_type, grammar_id))
         if unresolved:
             yield from self._record_failed_round("document-invalid", unresolved, keys=self.secrets)
             self._carry()
@@ -1285,12 +1284,12 @@ class VerifiedRounds:
             node_type, workflow_spec.grammar_id_of(str(node_type or ""), self.loop_templates))
 
     def _tables_arriving(self) -> autk_spec_kind.Arriving | None:
-        """The tables the node's input gives it, None where they are not known
-        (``fed_tables.arriving``): asked once, since nothing above the node
-        changes as its rounds go."""
+        """The tables the input of an Autark node gives it, None where they are
+        not known (``fed_tables.arriving``) and for any other node: asked once,
+        since nothing above the node changes as its rounds go."""
         if self._arriving is _NOT_ASKED:
             try:
-                self._arriving = agents_fed_tables.arriving(self)
+                self._arriving = agents_fed_tables.arriving(self) if self._holds_autark(self.node_type) else None
             except Exception:  # noqa: BLE001 - what cannot be read or named says nothing of a table
                 log.warning("The tables above node %s were not read", self.node_id, exc_info=True)
                 self._arriving = None
@@ -1332,13 +1331,12 @@ class VerifiedRounds:
         self.verdict_result = loaded
         return None
 
-    def _resolved_document(self, grammar: str | None = None, kinds: tuple = ()) -> tuple[str, str | None]:
+    def _resolved_document(self, grammar: str | None = None) -> tuple[str, str | None]:
         """The candidate document, written in *grammar*, with its references
         resolved against this node in the saved spec, and why one cannot be, or
-        None. A document with no references is itself. *kinds*, the data type of
-        what each of the node's circles holds where that is known, in their
-        order, has a layer chip of an input of one table name that table, as
-        its page does."""
+        None. A document with no references is itself. A layer chip of an input
+        known to hold one table names that table, as its page does
+        (:meth:`_tables_arriving`)."""
         candidate = str(self.candidate or "")
         if "[!!" not in candidate:
             return candidate, None
@@ -1352,7 +1350,8 @@ class VerifiedRounds:
         node = next((n for n in spec.nodes if n.id == self.node_id), None)
         if node is None:
             return candidate, None
-        held = {slot: {"dataType": kind} for slot, kind in zip(spec.input_slots(self.node_id), kinds) if kind}
+        known = self._tables_arriving()
+        held = {slot: {"dataType": kind} for slot, kind in zip(spec.input_slots(self.node_id), known.kinds if known else ()) if kind}
         try:
             return spec.node_code(node, "json", candidate, grammar, picked=held), None
         except workflow_spec.CodeReferenceError as exc:

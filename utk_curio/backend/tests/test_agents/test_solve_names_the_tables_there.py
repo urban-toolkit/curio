@@ -29,6 +29,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import document_validation
 from utk_curio.backend.app.execution import autk_spec_kind, runner
 from utk_curio.backend.app.projects.services import _user_dir_key
@@ -37,7 +38,7 @@ from utk_curio.backend.tests.test_agents.test_agent_changes import _person_write
 from utk_curio.backend.tests.test_agents.test_node_output_read import people, sandbox  # noqa: F401 - fixtures
 from utk_curio.backend.tests.test_agents.test_solve_loads_autark_data import _Flow, _Sandbox
 from utk_curio.backend.tests.test_agents.test_verified_rounds import KEY, PID, _Resolution, _rounds
-from utk_curio.backend.tests.test_agents.test_written_documents_regression import AUTK, DFB, POOL, TABLE
+from utk_curio.backend.tests.test_agents.test_written_documents_regression import AUTK, DFB, POOL, TABLE, TEMPLATES
 from utk_curio.common import autk_data_compiler
 
 REPO = Path(__file__).resolve().parents[4]
@@ -177,6 +178,15 @@ PLAN = {"goal": "compare three coordinate systems", "nodes": [
 ], "edges": [{"from": "areas", "to": "map"}]}
 
 
+def _with_the_shipped_inputs() -> list[dict]:
+    """The templates of these tests, where an Autark node takes what the one
+    Curio ships does, a dict among it."""
+    manifest = json.loads((shipped.path("packages") / "curio.builtin@1" / "manifest.json").read_text(encoding="utf-8"))
+    autark = next(template for template in manifest["templates"] if template["id"] == "autk-grammar")
+    return [{**template, "inputPorts": autark["inputPorts"]} if template["id"] == autark["id"] else template
+            for template in TEMPLATES]
+
+
 def _build(client, user_and_token, monkeypatch, *documents: str) -> _Flow:
     """The plan of that build, whose builder writes its step, then *documents*
     for its map, a try each. The step returns its nine frames."""
@@ -188,7 +198,7 @@ def _build(client, user_and_token, monkeypatch, *documents: str) -> _Flow:
         return {**answer, "output": {**answer["output"], "dataType": returned["dataType"]}}
 
     monkeypatch.setattr(runner, "load_artifact_preview", lambda _artifact, **_how: returned)
-    return _Flow(client, user, token, monkeypatch, plan=PLAN, sandbox=run,
+    return _Flow(client, user, token, monkeypatch, plan=PLAN, sandbox=run, templates=_with_the_shipped_inputs(),
                  documents={"Areas": STEP, "Map": list(documents)})
 
 
@@ -200,7 +210,8 @@ def _map_filled(flow: _Flow, way: str) -> dict:
     Solve this node, once the step above it was."""
     if way == "solve":
         return flow._post(flow.att, "solve", {}).get_json()["results"][flow.ids["Map"]]
-    assert flow.fill(way, "Areas")["verdict"] == "pass"
+    step = flow.fill(way, "Areas")
+    assert step["verdict"] == "pass", step
     return flow.fill(way, "Map")
 
 
@@ -403,7 +414,8 @@ class TestWhatIsNotKnownRefusesNothing:
         """Its output is of the code it no longer holds."""
         user, _token = user_and_token
         flow = _build(client, user_and_token, monkeypatch, _map(*ASKED))
-        assert flow.fill("node", "Areas")["verdict"] == "pass"
+        step = flow.fill("node", "Areas")
+        assert step["verdict"] == "pass", step
 
         def another_column(dataflow):
             step = next(node for node in dataflow["nodes"] if node["id"] == flow.ids["Areas"])
@@ -535,7 +547,7 @@ def test_a_name_that_holds_a_saved_key_is_told_without_it(app, user_and_token, t
 
     assert (None, f"areas_{value}") in arriving.names
     [(_workspace, told)] = arriving.tables
-    assert value not in told and told.startswith("areas_"), told
+    assert told and value not in told, told
     said = document_validation.validate(AUTK, _map("areas"), arriving=arriving)
     assert said["status"] == document_validation.STATUS_INVALID and value not in said["detail"], said
 

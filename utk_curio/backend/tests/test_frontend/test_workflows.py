@@ -2651,12 +2651,13 @@ class TestWorkflowCanvas:
         above it ran here, and knows the tables of all but those below an Autark
         node that computes, which only a browser makes. Last of the class: a
         node Solve worked on shows its agent, which no frame before it does."""
+        # A file is loaded as a new dataflow, which its first save gives an id.
+        project_id = save_dataflow_and_settle_header(self.page)["id"]
         self._execute_all_playable_nodes()
         _wait_for_no_node_running(self.page)
-        save_dataflow_and_settle_header(self.page)
         maps = maps_below_a_step(_dataflow_of(self.spec.filepath))
 
-        known = assert_solve_takes_them(current_server, self.token, self.project_id, maps)
+        known = assert_solve_takes_them(current_server, self.token, project_id, maps)
 
         assert known == {node_id for node_id, there in maps.items() if there}, (
             f"of the maps and plots {maps}, Solve knew the tables of {known}")

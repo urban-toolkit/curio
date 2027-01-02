@@ -319,12 +319,13 @@ class _Flow:
         {"ref": "map", "nodeType": AUTK, "title": "Map", "intent": f"draw the streets of {EXTRACT}"},
     ], "edges": [{"from": "city", "to": "count"}]}
 
-    def __init__(self, client, user, token, monkeypatch, *, documents: dict, plan: dict | None = None, sandbox=None):
+    def __init__(self, client, user, token, monkeypatch, *, documents: dict, plan: dict | None = None, sandbox=None,
+                 templates: list | None = None):
         """*documents*: what the builder writes for a node, by its title, a
-        list for its tries in turn, the last of which it writes again. *plan*
-        and *sandbox* stand in for this class's own."""
+        list for its tries in turn, the last of which it writes again. *plan*,
+        *sandbox* and *templates* stand in for this module's own."""
         self.client, self.token, self.key = client, token, _user_dir_key(user)
-        routes_proposals.TestNodeCreate()._write_builtin_package(self.key, templates=TEMPLATES)
+        routes_proposals.TestNodeCreate()._write_builtin_package(self.key, templates=templates or TEMPLATES)
         body = {"name": "p", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": []}
         self.pid = client.post("/api/projects", json=body, headers=_auth(token)).get_json()["id"]
         for coord in (DFB, NB):
