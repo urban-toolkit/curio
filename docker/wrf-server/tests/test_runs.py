@@ -523,22 +523,21 @@ def test_a_run_on_hold_that_nobody_starts_goes_after_a_month(place):
     assert on_hold(place) == []
 
 
-def test_a_forecast_goes_two_days_after_the_last_run_that_needs_it(place):
+def test_a_forecast_goes_two_days_after_the_last_run_that_needed_it_and_one_that_none_has_needed_stays(place):
     folder = place.path / "gfs/20220331"
     folder.mkdir()
-    for name in ("00-3.ready", "gfs.t00z.pgrb2.0p25.f000", "gfs.t06z.pgrb2.0p25.f000", "12-48.ready"):
+    for name in ("00-3.ready", "gfs.t00z.pgrb2.0p25.f000", "gfs.t06z.pgrb2.0p25.f000"):
         (folder / name).touch()
+        os.utime(folder / name, (0, 0))  # however old it is
+    place.work.tidy()
     ended(place, ensemble("root"))
+    place.store.update(place.store.numbered(1), ended=place.store.clock())
     place.ahead = 1.9 * DAY
     place.work.tidy()
-    assert len(os.listdir(folder)) == 4
-    place.store.update(place.store.numbered(1), ended=place.store.clock())
-    place.ahead = 3 * DAY
+    assert len(os.listdir(folder)) == 3
+    place.ahead = 2.1 * DAY
     place.work.tidy()
-    assert sorted(os.listdir(folder)) == ["00-3.ready", "gfs.t00z.pgrb2.0p25.f000"]
-    place.ahead = 4 * DAY
-    place.work.tidy()
-    assert os.listdir(folder) == []
+    assert os.listdir(folder) == ["gfs.t06z.pgrb2.0p25.f000"]
 
 
 # --- What its owner asks --------------------------------------------------------------------------

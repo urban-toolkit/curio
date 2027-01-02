@@ -42,8 +42,9 @@ def run(*words, **more):
 
 
 def up(*options, **more):
+    began = time.monotonic()
     done = run(SERVER / "up.sh", *options, **more)
-    print("".join(f"     | {line}\n" for line in (done.stdout + done.stderr).splitlines()[-6:]), end="", flush=True)
+    print("".join(f"     | {line}\n" for line in (done.stdout + done.stderr).splitlines()[-6:]) + f"     up.sh took {time.monotonic() - began:.0f} s", flush=True)
     return done
 
 
@@ -134,6 +135,22 @@ def pace(seconds):
 
 
 # --- What is checked ------------------------------------------------------------------------------
+
+
+def set_up_by_hand():
+    say("A folder that somebody has used by hand, and a queue that still runs in it")
+    theirs = {"setup/up.sh": "echo", "bin/sbatch": "echo", "site.json": "{}", "runs/rio-2022/root/run.json": "{}"}
+    for path, text in theirs.items():
+        (PLACE / path).parent.mkdir(parents=True, exist_ok=True)
+        (PLACE / path).write_text(text)
+    run("docker", "tag", "wrf-tests", "wrf:4.8.1")
+    run("docker", "run", "-d", "--name", "wrf", "wrf:4.8.1", "sleep", "3600")
+    done = up("--name", "localhost", "--allow", "192.0.2.1")
+    check("up.sh says what it is and how to take it away", done.returncode and "docker rm -f wrf && docker network rm wrf-inside" in done.stderr, done.stderr)
+    check("and leaves it as it is", run("docker", "inspect", "-f", "{{.State.Running}}", "wrf").stdout == "true\n")
+    run("docker", "rm", "-f", "wrf")
+    run("docker", "image", "rm", "wrf:4.8.1")
+    return theirs
 
 
 def first_start():
@@ -361,6 +378,7 @@ def main(what):
     else:
         ENV.update(WRF_MODEL="tools", STAND_IN=str(MADE), COMPOSE_FILE=f"{SERVER / 'docker-compose.yml'}:{HERE / 'stand-in.yml'}")
         stand_in()
+        theirs = set_up_by_hand()
         curio = first_start()
         turned_away(curio)
         two_containers()
@@ -368,6 +386,7 @@ def main(what):
         a_link_in_the_folders_place(curio)
         stopped_and_lost(curio)
         a_new_queue(curio)
+        check("what was in the folder before is as it was", all((PLACE / path).read_text() == text for path, text in theirs.items()))
     if wrong:
         print(wrf().stdout, *(run("docker", "logs", "--tail", "40", name).stdout for name in ("wrf-service", "wrf-queue")), sep="\n")
     sys.exit("\nWrong: " + "; ".join(wrong) if wrong else print("\nEverything holds."))

@@ -15,6 +15,11 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 PLACE=${WRF_PLACE:-$HOME/wrf}
 [ "$(id -u)" != 0 ] || stop "Run this as yourself and not as root: the files of the runs are yours."
 DOCKER=$(docker version --format '{{.Server.Version}}') || stop "Docker does not answer."
+if [ "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' wrf 2> /dev/null)" = "true wrf:4.8.1" ]; then
+  stop "The container wrf runs here, a queue for WRF that was set up by hand, and this machine's memory is for one of the two.
+When none of its runs goes, take it away, then run this again. Every file in $PLACE stays:
+  docker rm -f wrf && docker network rm wrf-inside"
+fi
 [ "${DOCKER%%.*}" -ge 28 ] || stop "This needs Docker 28 or newer, for a network on which the model cannot reach this machine. Here is $DOCKER."
 mkdir -p "$PLACE"/{runs/shared,results,state,gfs,land,door,secrets}
 chmod 700 "$PLACE/secrets" "$PLACE/state" "$PLACE/door"
@@ -56,8 +61,8 @@ export COMPOSE_FILE=${COMPOSE_FILE:-$HERE/docker-compose.yml}
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 # --- The images, and the server's own certificate ---
-echo "Building the images. The first time takes about half an hour."
-docker compose build --quiet
+echo "Building the images. The first time takes 15 to 30 minutes, most of it for WRF."
+docker compose build
 if [ ! -e "$PLACE/secrets/server.key" ]; then
   docker run --rm --network none --user "$WRF_UID:$WRF_GID" -v "$PLACE/secrets:/secrets" wrf-service sh /app/certificate.sh "$NAME" /secrets
 fi

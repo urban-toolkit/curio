@@ -408,12 +408,14 @@ class Work:
         self.store.update(run, heavy=0)
 
     def _drop_forecasts(self, now):
-        runs = self.store.rows("SELECT * FROM runs WHERE state IN ('waits its turn', 'running') OR ended > ?", (now - KEEP_FORECASTS,))
-        needed = {forecast_of(run["about"]).partition("-")[0] for run in runs}
+        """A forecast goes two days after the last run that needed it has ended. One that no run has needed stays: a person
+        brought it."""
+        runs = [(forecast_of(run["about"]).partition("-")[0], run["ended"]) for run in self.store.rows("SELECT * FROM runs WHERE started IS NOT NULL")]
+        old = {cycle for cycle, _ended in runs} - {cycle for cycle, ended in runs if ended is None or ended > now - KEEP_FORECASTS}
         files = sorted((self.place / "gfs").glob("*/*"), key=lambda path: path.suffix != ".ready")  # a .ready file goes first
         for path in files:
             hour = re.match(r"gfs\.t(\d\d)z|(\d\d)-", path.name)
-            if hour and f"{path.parent.name}/{hour[1] or hour[2]}" not in needed and path.stat().st_mtime < now - KEEP_FORECASTS:
+            if hour and f"{path.parent.name}/{hour[1] or hour[2]}" in old:
                 path.unlink()
 
     # --- What a person asks of a run ---
