@@ -331,10 +331,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.server.at_work.acquire(timeout=5):
             return self._say(503, {"refused": f"{self.server.desk.address} is busy. Run this node again in a moment."})
         try:
-            self._say(*what(curio, body))
+            return self._say(*what(curio, body))
         except (OSError, sqlite3.Error) as error:
             print(f"no answer: {type(error).__name__}: {one_line(str(error), 200)}", flush=True)
-            self._say(503, {"refused": f"{self.server.desk.address} cannot answer now."})
+            return self._say(503, {"refused": f"{self.server.desk.address} cannot answer now."})
         finally:
             self.server.at_work.release()
 

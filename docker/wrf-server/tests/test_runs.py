@@ -9,10 +9,9 @@ from pathlib import Path
 
 import pytest
 import rasterio
-import store
 import work
 from conftest import GB, KEY, NAME, Queue, ensemble, other
-from store import DONE, FAILED, ON_HOLD, RUNNING, STOPPED, WAITS
+from store import DONE, FAILED, MOST_OF_ONE, ON_HOLD, RUNNING, STOPPED, WAITS, Store
 
 DAY = 86400
 BMJ = {"name": "bmj", "from": "root", "physics": {"cumulus": "BMJ"}}
@@ -88,7 +87,7 @@ def test_a_run_that_was_started_stays_when_no_node_points_at_it_any_more(place):
 
 
 def test_a_person_points_at_so_many_runs_and_no_more(place, monkeypatch):
-    monkeypatch.setattr(store, "MOST_POINTERS", 3)
+    monkeypatch.setattr("store.MOST_POINTERS", 3)
     for node in range(5):
         place.ask(ensemble("root"), node=f"{node:016x}")
     assert len(place.store.rows("SELECT * FROM pointers")) == 3
@@ -116,13 +115,13 @@ def test_a_setting_that_15_runs_share_can_change(place):
 
 
 def test_200_runs_wait_in_all_and_no_more(place, monkeypatch):
-    monkeypatch.setattr(store, "MOST_OF_ALL", 3)
+    monkeypatch.setattr("store.MOST_OF_ALL", 3)
     place.ask(ensemble(*many(2)))
     said = place.ask(ensemble(*many(2, first=2)), person="ben")
 
     assert [run["state"] for run in said.values()] == [ON_HOLD, "unknown"]
     assert said["r3"]["says"] == f"{NAME} has 3 runs waiting and takes no more. Ask its owner to start or drop some."
-    assert store.MOST_OF_ONE == 20
+    assert MOST_OF_ONE == 20
 
 
 def test_an_almost_full_disk_takes_no_new_run(place):
@@ -842,7 +841,7 @@ def test_the_server_finds_everything_again_after_a_start(place, checks):
     Path(place.path / "door/door.sock").unlink()
     place.queue = Queue(place.path)
 
-    place.store = place.desk.store = place.work.store = store.Store(place.path / "state/runs.sqlite", NAME)
+    place.store = place.desk.store = place.work.store = Store(place.path / "state/runs.sqlite", NAME)
     place.round()
     assert place.ask(ensemble("root", BMJ), send=False) == before
     assert before["root"]["id"] == run["id"] and [job["run"] for job in place.queue.jobs] == [before["bmj"]["id"]]
