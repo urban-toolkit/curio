@@ -131,9 +131,10 @@ def made_of(graph, node_id: str, contents: dict | None = None) -> str | None:
     """The digest of what a run of *node_id* makes its output from, as *graph*,
     a parsed dataflow (``workflow_spec.WorkflowSpec``), holds it: its code as a
     run sends it, its widgets, its tags and its circles written in, with the
-    same of each node above it, by the circle it feeds. *contents* gives the
-    content of a node that runs another than it holds. None when it cannot be
-    told."""
+    same of each node above it, by the circle it feeds. It tells nothing of what
+    a dataset the code reads holds, nor of its package's modules. *contents*
+    gives the content of a node that runs another than it holds. None when it
+    cannot be told."""
     nodes, told = {node.id: node for node in graph.nodes}, {}
 
     def of(at: str) -> str:

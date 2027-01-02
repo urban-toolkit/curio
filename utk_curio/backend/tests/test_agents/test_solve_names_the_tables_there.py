@@ -220,9 +220,6 @@ class TestAMapBelowAStep:
     def test_one_that_draws_none_of_its_tables_is_told_their_names(
         self, client, user_and_token, tmp_curio, monkeypatch, way,
     ):
-        named = []
-        tables_fed = autk_data_compiler.tables_fed
-        monkeypatch.setattr(autk_data_compiler, "tables_fed", lambda *fed: named.append(fed) or tables_fed(*fed))
         wrong, right = _map(*ASKED), _map(*THERE)
         flow = _build(client, user_and_token, monkeypatch, wrong, right)
 
@@ -235,7 +232,6 @@ class TestAMapBelowAStep:
                       f"It draws in the default workspace: {', '.join(ASKED)}"):
             assert words in asked_again, asked_again
         assert json.loads(flow.held("Map")) == json.loads(right)
-        assert len(named) == 1, "the page's code was asked again for the second try"
 
     @WAYS
     def test_one_that_draws_them_is_taken_at_its_first_try(self, client, user_and_token, tmp_curio, monkeypatch, way):
@@ -319,6 +315,15 @@ class TestWhatAMapMayCallThem:
     ], ids=["a-name", "a-number", "a-layer-chip", "a-number-past-the-last", "another-workspace", "a-plot", "beside-a-load"])
     def test_a_map_the_page_finds_no_table_of_is_not(self, app, tmp_curio, stored, feeds, document):
         assert _refused(_checked(app, feeds, document))
+
+    def test_the_pages_code_is_asked_once_for_every_try(self, app, tmp_curio, stored, monkeypatch):
+        asked, tables_fed = [], autk_data_compiler.tables_fed
+        monkeypatch.setattr(autk_data_compiler, "tables_fed", lambda *fed: asked.append(fed) or tables_fed(*fed))
+
+        outcome = _checked(app, NINE, _map("[!! input_0:poly_4326 !!]"))
+
+        assert _refused(outcome) and outcome["rounds"] > 1, outcome["attempts"]
+        assert len(asked) == 1
 
     def test_a_step_of_many_tables_is_told_by_the_first_and_how_many_more(self, app, tmp_curio, monkeypatch):
         """The refusal is kept to a length, and says what to do whole."""
