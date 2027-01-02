@@ -1639,7 +1639,8 @@ def test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own():
             and (reading.path, reading.variable) not in SELF_CONTAINED_READERS
             and reading not in presence and reading not in kept]
 
-    searched = {path.split("/")[0] for path, _ in sources}
+    # The image has no docker/, whose Python a checkout alone holds.
+    searched = {path.split("/")[0] for path, _ in sources} - {"docker"}
     assert searched == {"utk_curio", "scripts", "packages", "docs", "curio.py", "setup.py"}, searched
     assert left == [], "\n".join(
         f"{r.path}:{r.line} reads {r.variable} by a rule of its own: read it with env_flags.flag"
@@ -1765,10 +1766,11 @@ def test_the_search_for_readers_of_a_flag_finds_each_rule_of_its_own():
 def test_the_search_reads_every_python_folder_of_the_repository_and_no_javascript_or_shell(tmp_path):
     """The search reads every Python file at the repository's top and in the
     folders that hold its Python, ``utk_curio/``, ``scripts/``,
-    ``packages/`` and ``docs/``, but a ``node_modules`` folder's and a model
-    package's weights', so a reader of a flag by a rule of its own in a
-    script, a package's node code or an example of the docs is found as one
-    in Curio's own code is. It reads no other folder (a test on a checkout
+    ``packages/``, ``docs/`` and ``docker/``, but a ``node_modules`` folder's
+    and a model package's weights', so a reader of a flag by a rule of its own
+    in a script, a package's node code, an example of the docs or the server
+    for weather runs is found as one in Curio's own code is. It reads no other
+    folder (a test on a checkout
     fails on a Python file the repository tracks there), and a JavaScript
     or shell file is not Python, and it reads none."""
     from utk_curio.backend.tests._support import flag_readers
@@ -1776,7 +1778,8 @@ def test_the_search_reads_every_python_folder_of_the_repository_and_no_javascrip
     reader = 'import os\nON = os.environ.get("CURIO_R") == "1"\n'
     for path in ("utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py", "curio.py", "setup.py",
                  "packages/p@1/sources/d.py", "docs/e/f.py", "scripts/node_modules/g.py",
-                 "packages/m@1/models/w/h.py", "other/i.py", "scripts/j.sh", "scripts/k.js"):
+                 "packages/m@1/models/w/h.py", "other/i.py", "scripts/j.sh", "scripts/k.js",
+                 "docker/s/l.py"):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(reader, encoding="utf-8")
 
@@ -1784,7 +1787,7 @@ def test_the_search_reads_every_python_folder_of_the_repository_and_no_javascrip
     own, _values = flag_readers.own_rules(sources)
 
     read = ["curio.py", "setup.py", "utk_curio/a.py", "scripts/b.py", "scripts/ci/c.py",
-            "packages/p@1/sources/d.py", "docs/e/f.py"]
+            "packages/p@1/sources/d.py", "docs/e/f.py", "docker/s/l.py"]
     assert [path for path, _ in sources] == read
     assert [reading.path for reading in own] == sorted(read)
 
