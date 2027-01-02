@@ -8,7 +8,8 @@ it (``execution/run_servers.py``, ``runs/kept.py``).
 - A result is stored under the answer its node was given, whatever the lookups of
   that run were told before it, and also when the server had no room for a run.
 - The owner and the editors she invited send. Nobody else does, and no run that an
-  agent or a visitor starts: tested by what the server was asked.
+  agent or a visitor starts: tested by what the server was asked. Who sends none is
+  told who does, and an agent's run is not.
 - A copy uses what the original has until the server has more, but what a copier
   computed in his own page opens out of date in it.
 - A server that does not answer stops the node in words, holds no open longer than
@@ -31,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.app.execution import run_servers, server_runs_store
-from utk_curio.backend.app.execution.node_exec import SAVE_FIRST
+from utk_curio.backend.app.execution.node_exec import SAVE_FIRST, SIGN_IN, WATCHES
 from utk_curio.backend.tests._support.curio_account import signed_in_as_curio
 from utk_curio.backend.tests._support.run_server import RunServer, asked_by_this_curio, silent
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
@@ -313,7 +314,15 @@ def test_on_a_canvas_that_is_not_saved_the_node_says_to_save_it_and_sends_nothin
 
     assert told == _told("unknown", None, says=SAVE_FIRST) and _who_sent(server) == []
     assert server.has(DOCUMENT) == NOBODYS
-    assert SAVE_FIRST == "Save the dataflow first. Curio sends the runs of a saved dataflow."
+
+
+def test_the_words_for_who_sends_no_runs():
+    """As the owner agreed to them."""
+    assert (SAVE_FIRST, SIGN_IN, WATCHES) == (
+        "Save the dataflow first. Curio sends the runs of a saved dataflow.",
+        "To send runs, sign in with an account of your own.",
+        "Only the owner and the editors of this dataflow send its runs.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -358,17 +367,18 @@ def test_without_accounts_the_local_user_sends(client, guest, computed, server, 
     assert len(_who_sent(server)) == 1 and server.has(DOCUMENT) == {"root": "on hold", "wet": "on hold"}
 
 
-def _alices_setup(client, people) -> tuple[str, str]:
+def _alices_setup(client, people, loads=LOADS) -> tuple[str, str]:
     """A dataflow of alice's that ran as far as ``setup``: its id, and that
     output."""
     alice = people.tokens["alice"]
-    project_id = _create(client, alice, *_chain())
+    project_id = _create(client, alice, *_chain(loads=loads))
     return project_id, _outputs(_run(client, alice, project_id, target="setup"))["setup"]
 
 
 def _who_has_the_link(client, people, _guest, _monkeypatch):
     project_id, setup = _alices_setup(client, people)
-    assert _seen_by_a_play(_plays(client, people.tokens["bob"], setup, dataflowId=project_id)) == _told("unknown", None)
+    told = _seen_by_a_play(_plays(client, people.tokens["bob"], setup, dataflowId=project_id))
+    assert told == _told("unknown", None, says=WATCHES)
 
 
 def _who_says_otherwise(client, people, _guest, _monkeypatch):
@@ -380,14 +390,24 @@ def _who_says_otherwise(client, people, _guest, _monkeypatch):
            itsRuns={}, server_runs={}, serverRuns={}, **says)
 
 
-def _a_dashboards_visitor(client, people, _guest, _monkeypatch):
+def _a_dashboards_visitor(client, people, _guest, _monkeypatch, *, token=None, says=SIGN_IN):
     dashboard = _create(client, people.tokens["alice"], *_drawn())
-    _shown(client, dashboard, _open(client, dashboard))
+    [loads] = [step for kind, step in _shown(client, dashboard, _open(client, dashboard, token=token))
+               if kind == "step_finished" and step["nodeId"] == "loads"]
+    read = client.get(f"/api/projects/{dashboard}/dashboard/outputs/get?fileName={loads['output']['path']}")
+    assert json.loads(read.get_json()["data"]) == _told("unknown", None, says=says), read.get_data(as_text=True)
 
 
-def _the_owner_as_her_dashboards_visitor(client, people, _guest, _monkeypatch):
-    dashboard = _create(client, people.tokens["alice"], *_drawn())
-    _shown(client, dashboard, _open(client, dashboard, token=people.tokens["alice"]))
+def _the_owner_as_her_dashboards_visitor(client, people, guest, monkeypatch):  # noqa: F811
+    """Who is told what every visitor is: one result serves them all."""
+    _a_dashboards_visitor(client, people, guest, monkeypatch, token=people.tokens["alice"])
+
+
+def _a_visitor_where_nobody_signs_in(client, people, guest, monkeypatch):  # noqa: F811
+    from utk_curio.backend import config
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    _a_dashboards_visitor(client, people, guest, monkeypatch, says=None)
 
 
 def _curios_own_account(client, _people, _guest, _monkeypatch):
@@ -404,14 +424,15 @@ def _a_hosted_guest(client, _people, _guest, _monkeypatch):
     _curio, token = signed_in_as_curio()
     example = _create(client, token, *_chain())
     setup = _play(client, GUESTS_TOKEN, example, "setup", content=f"# node setup\n{SETUP % ('localhost', DOCUMENT)}")
-    assert _seen_by_a_play(_plays(client, GUESTS_TOKEN, setup, dataflowId=example)) == _told("unknown", None)
+    told = _seen_by_a_play(_plays(client, GUESTS_TOKEN, setup, dataflowId=example))
+    assert told == _told("unknown", None, says=SIGN_IN)
     assert {output.project_id for output in KeptStepOutput.query} == {visitor_copies.copy_id(GUESTS_TOKEN, example)}
 
 
 def _a_hosted_guest_on_a_canvas_of_their_own(client, _people, _guest, _monkeypatch):
     """Who is not told to save it, which a guest cannot."""
     setup = _play(client, GUESTS_TOKEN, None, "setup", content=f"# node setup\n{SETUP % ('localhost', DOCUMENT)}")
-    assert _seen_by_a_play(_plays(client, GUESTS_TOKEN, setup)) == _told("unknown", None)
+    assert _seen_by_a_play(_plays(client, GUESTS_TOKEN, setup)) == _told("unknown", None, says=SIGN_IN)
 
 
 def _an_agents_check(client, people, _guest, monkeypatch):
@@ -428,24 +449,38 @@ def _an_agents_check(client, people, _guest, monkeypatch):
     setup, loads = (payload for _endpoint, payload in exec_fn.calls)
     assert "server_runs" not in setup
     [held] = loads["server_runs"].values()
-    assert [run["state"] for run in held["answer"]["runs"]] == ["unknown"] * 2
+    assert [(run["state"], run["says"]) for run in held["answer"]["runs"]] == [("unknown", None)] * 2
 
 
 def _an_agents_try(client, people, _guest, _monkeypatch):
-    """``dataflow.try``, of the owner's own agent, on her own dataflow."""
+    """``dataflow.try``, by the owner's own agent on her own dataflow."""
     from utk_curio.backend.app.agents.application import dataflow_tries
-    from utk_curio.backend.app.projects import storage
     from utk_curio.backend.app.projects.services import _user_dir_key
-    from utk_curio.backend.app.runs import reopen
 
-    project_id, setup = _alices_setup(client, people)
-    key = _user_dir_key(people.alice)
-    plan = reopen._planned(key, project_id, storage.read_spec(key, project_id))
-    step = plan.steps["loads"]
-    trial = dataflow_tries._Trial(people.alice.id, project_id, plan, {})
-    with client.application.test_request_context(headers=auth_headers(people.tokens["alice"])):
-        reply = trial.execute(step, step.node["content"], {"path": setup, "dataType": "dict"})
-    assert json.loads(reply["stdout"][0]) == _told("unknown", None), reply
+    project_id, _setup = _alices_setup(client, people, loads=LOADS.replace("return told", "return [told]"))
+    status, text = dataflow_tries.run(
+        _user_dir_key(people.alice), project_id,
+        {"asker": people.alice, "target": None, "attachment_id": "evaluator-1"}, {"nodeIds": ["loads"]},
+    )
+    assert status == "ok", text
+    [loads] = json.loads(text)["nodes"]
+    assert loads["status"] == "ran", loads
+    assert [json.loads(said) for said in loads["output"]["texts"]] == [_told("unknown", None)], loads
+
+
+def _an_agents_try_of_a_dashboard(client, people, _guest, _monkeypatch):
+    """``dashboard.try``, whose steps run as a visitor's do."""
+    from utk_curio.backend.app.runs import viewer
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    read = {}
+    trial = viewer.Try("alice", False, lambda node, output, session, _account: read.update(
+        {node: load_from_duckdb(output["path"], session_id=session)}))
+    dashboard = _create(client, people.tokens["alice"], *_drawn())
+    with client.application.test_request_context():
+        started = viewer.start_viewer_run(dashboard, {}, address="", trial=trial)
+    viewer.REGISTRY.get_job(started["runId"]).thread.join(timeout=60)
+    assert json.loads(read["loads"]) == _told("unknown", None), trial.settled
 
 
 def _a_run_on_the_server_that_nobody_started(client, people, _guest, _monkeypatch):
@@ -462,8 +497,8 @@ def _a_run_on_the_server_that_nobody_started(client, people, _guest, _monkeypatc
 
 SEND_NOTHING = [
     _who_has_the_link, _who_says_otherwise, _a_dashboards_visitor, _the_owner_as_her_dashboards_visitor,
-    _curios_own_account, _a_hosted_guest, _a_hosted_guest_on_a_canvas_of_their_own, _an_agents_check, _an_agents_try,
-    _a_run_on_the_server_that_nobody_started,
+    _a_visitor_where_nobody_signs_in, _curios_own_account, _a_hosted_guest, _a_hosted_guest_on_a_canvas_of_their_own,
+    _an_agents_check, _an_agents_try, _an_agents_try_of_a_dashboard, _a_run_on_the_server_that_nobody_started,
 ]
 
 

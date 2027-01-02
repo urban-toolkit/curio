@@ -1594,14 +1594,18 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
         return replace(run, map_tiles=look_at_tiles(user, session_token, run).bring(lambda: _stopped(run)))
 
 
-#: What is said of a run that a server does not have, on a canvas that is not
-#: saved.
+#: What is said of each run that a server does not have, to who does not send it:
+#: on a canvas that is not saved, to a guest or a dashboard's visitor, and to
+#: somebody with an account who only watches the dataflow.
 SAVE_FIRST = "Save the dataflow first. Curio sends the runs of a saved dataflow."
+SIGN_IN = "To send runs, sign in with an account of your own."
+WATCHES = "Only the owner and the editors of this dataflow send its runs."
 
 
 def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
     """Whether a server is to take the runs it does not have yet for *run*, and,
-    where *user* only has to save the dataflow for that, the words that say so.
+    where it is not, what tells the person who started *run* why: None for a run
+    that nobody started by hand.
 
     It takes them from the owner of a saved dataflow and the editors she invited,
     in a run that may (``NodeRun.may_send``). Not from a guest on a Curio with
@@ -1610,13 +1614,15 @@ def sends_runs(user, run: NodeRun) -> tuple[bool, str | None]:
     own account, which runs the dataflows it ships."""
     from utk_curio.backend.app.users.capabilities import is_curio, is_hosted_guest
 
-    if not run.may_send or server_runs.FUNCTION not in run.code:
+    if not run.may_send or server_runs.FUNCTION not in run.code or user is None or is_curio(user):
         return False, None
-    if user is None or is_hosted_guest(user) or is_curio(user):
-        return False, None
+    if is_hosted_guest(user):
+        return False, SIGN_IN
     if not run.node_id or not run.dataflow_id or _dataflow_row(user, run.dataflow_id) is None:
         return False, SAVE_FIRST
-    return _reader_on(user, run.dataflow_id, keeps=True) is not None, None
+    if _reader_on(user, run.dataflow_id, keeps=True) is None:
+        return False, WATCHES
+    return True, None
 
 
 def bring_its_runs(
@@ -1649,14 +1655,15 @@ def bring_its_runs(
     )
 
 
-def with_its_runs(user, session_token: str | None, run: NodeRun) -> NodeRun:
+def with_its_runs(user, session_token: str | None, run: NodeRun, *, unsent: str | None = None) -> NodeRun:
     """*run*, a Python node's, with what came of the runs its code loads from a
     server (``NodeRun.its_runs``), brought here as :func:`with_its_tiles` brings
-    its map tiles. Such a run sends none."""
+    its map tiles. Such a run sends none, and *unsent* is said of those the
+    server does not have (:func:`bring_its_runs`)."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
     with left_out_files.downloading():
-        return replace(run, its_runs=bring_its_runs(user, session_token, run))
+        return replace(run, its_runs=bring_its_runs(user, session_token, run, unsent=unsent))
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str, made_in: str | None = None):
