@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import rasterio
 import store
 import work
 from conftest import GB, KEY, NAME, Queue, ensemble, other
@@ -199,6 +200,23 @@ def test_a_run_goes_from_its_start_to_its_end(place):
     said = place.ask(document)["root"]
     assert (said["state"], said["step"], said["done"], len(said["files"]), said["new"]) == (DONE, None, 3, 4, False)
     assert place.tell("start", 1) == {"refused": "Run 1 is done."}
+
+
+def test_rain_is_that_of_an_hour_also_when_a_run_writes_less_often(place):
+    each = {}
+    for hours in (1, 3):
+        document = ensemble("root", output={"everyHours": hours})
+        run = place.ask(document)["root"]
+        place.work.look()
+        place.start(run)
+        place.model(run, outputs=3 // hours + 1)
+        place.ends(run)
+        place.round()
+        assert [file["name"][4:] for file in place.ask(document)["root"]["files"]][-1] == "20220331T0300Z.tif"
+        with rasterio.open(place.path / "results" / run["id"] / "d01/20220331T0300Z.tif") as small:
+            each[hours] = small.read(1)
+
+    assert each[3] == pytest.approx(each[1], abs=1e-4) and each[1].max() == pytest.approx(3, abs=1e-4)
 
 
 def test_the_time_left_goes_by_the_pace_of_the_model(place):

@@ -1,9 +1,10 @@
 """One finished hour of one domain of a run, as a small GeoTIFF: a process of its own, with a limit of its own on memory.
 
-    hour.py <the model's file of the hour> <its file of the output before, or -> <the GeoTIFF>
+    hour.py <the model's file of the hour> <its file of the output before, or -> <the hours between the two> <the GeoTIFF>
 
 xwrf reads the model's file, and MetPy computes. The model's map and EPSG:3857 are both Mercator, so each cell stays a
-cell. A level of pressure that lies below the ground has no value there.
+cell. A level of pressure that lies below the ground has no value there. Rain is that of one hour: what fell between the two
+files, divided by the hours between them.
 """
 import resource
 import sys
@@ -35,7 +36,7 @@ def rain_since_the_start(path):
     return fallen
 
 
-def fields_of(path, before):
+def fields_of(path, before, hours):
     """Each band of :data:`BANDS` by its name, the first row in the south, with the hour and the middles of the cells."""
     import metpy.calc as mpcalc
     import numpy as np
@@ -55,7 +56,7 @@ def fields_of(path, before):
                "wind_north": ds["V"].values, "upward_wind": ds["W"].values}
     at_levels = interpolate_1d(np.array(LEVELS) * units.hPa, p, *columns.values(), axis=0)
     fallen = rain_since_the_start(path)
-    out = {"rain": np.zeros_like(fallen) if before is None else np.maximum(fallen - rain_since_the_start(before), 0),
+    out = {"rain": np.zeros_like(fallen) if before is None else np.maximum(fallen - rain_since_the_start(before), 0) / hours,
            "temperature": ds["T2"].values - 273.15}
     for name, values in zip(columns, at_levels):
         out.update({f"{name}_{level}": values[index] for index, level in enumerate(LEVELS) if f"{name}_{level}" in BANDS})
@@ -96,8 +97,8 @@ def main():
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
     Path("/proc/self/oom_score_adj").write_text("1000")  # when the container's memory runs out, this process goes, and not the server
     warnings.filterwarnings("ignore")
-    now, before, out = sys.argv[1:]
-    fields, time, lon, lat = fields_of(now, None if before == "-" else before)
+    now, before, hours, out = sys.argv[1:]
+    fields, time, lon, lat = fields_of(now, None if before == "-" else before, int(hours))
     write(out, fields, time, placed(lon[0].astype(float), lat[:, 0].astype(float)))
 
 

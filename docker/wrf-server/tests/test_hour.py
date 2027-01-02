@@ -14,10 +14,10 @@ from rasterio.warp import transform_bounds
 MIDNIGHT = datetime(2022, 3, 31)
 
 
-def read(folder, *files):
-    """The GeoTIFF that the process of the service makes of the model's files: that of the hour, and the one before it."""
+def read(folder, *files, hours=1):
+    """The GeoTIFF that the process of the service makes of the model's files: that of the hour, and the one *hours* before it."""
     out = folder / "small.part"
-    done = subprocess.run([sys.executable, "-I", "/app/hour.py", *map(str, files), str(out)], capture_output=True, text=True, timeout=120)
+    done = subprocess.run([sys.executable, "-I", "/app/hour.py", *map(str, files), str(hours), str(out)], capture_output=True, text=True, timeout=120)
     return out if done.returncode == 0 else done.stderr
 
 
@@ -60,8 +60,8 @@ def test_a_level_below_the_ground_has_no_value(files):
 
 def test_rain_is_that_of_the_hour_and_the_first_hour_has_none(files):
     model_output.write(files / "3.nc", time=MIDNIGHT.replace(hour=3), hour=3, west=-45, south=-24, cell=6000, rows=11, columns=14)
-    for now, before, fallen in (("3.nc", "1.nc", 2), ("1.nc", "-", 0), ("1.nc", "3.nc", 0)):  # never under 0
-        with rasterio.open(read(files, files / now, files / before if before != "-" else before)) as small:
+    for now, before, hours, fallen in (("3.nc", "1.nc", 1, 2), ("3.nc", "1.nc", 2, 1), ("1.nc", "-", 1, 0), ("1.nc", "3.nc", 1, 0)):  # never under 0
+        with rasterio.open(read(files, files / now, files / before if before != "-" else before, hours=hours)) as small:
             assert small.read(1) == pytest.approx(model_output.rain(fallen, 11, 14), abs=1e-4)
 
 
@@ -98,5 +98,5 @@ def test_a_file_that_is_none_of_the_model_s_gives_nothing_and_says_why(tmp_path)
 
 def test_the_process_has_a_limit_on_its_memory(files):
     code = "import sys; sys.path.insert(0, '/app'); import hour; hour.fields_of = lambda *_: bytearray(2 * 10 ** 9); hour.main()"
-    done = subprocess.run([sys.executable, "-c", code, str(files / "1.nc"), "-", "out"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-c", code, str(files / "1.nc"), "-", "1", "out"], capture_output=True, text=True)
     assert done.returncode and "MemoryError" in done.stderr

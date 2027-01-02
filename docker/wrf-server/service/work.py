@@ -343,8 +343,8 @@ class Work:
         folder, small = self.folder(run), self.place / "results" / run["id"] / name
         small.parent.mkdir(parents=True, exist_ok=True)
         part = small.with_suffix(".part")
-        done = subprocess.run([sys.executable, "-I", HOUR, folder / file, folder / before if before else "-", part], capture_output=True, text=True,
-                              timeout=SECONDS_AN_HOUR)
+        done = subprocess.run([sys.executable, "-I", HOUR, folder / file, folder / before if before else "-", str(run["about"]["everyHours"]), part],
+                              capture_output=True, text=True, timeout=SECONDS_AN_HOUR)
         if done.returncode:
             raise ValueError((done.stderr.strip().splitlines() or [f"the process ended with {done.returncode}"])[-1])
         content = part.read_bytes()
