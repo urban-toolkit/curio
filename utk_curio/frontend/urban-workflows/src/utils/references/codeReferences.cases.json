@@ -1,5 +1,5 @@
 {
-  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the name of the node that feeds them when a menu's words give it (label), the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks or a menu that lists it (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
+  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the name of the node that feeds them when a menu's words give it (label), the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks or a menu that lists it (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A case may say which circles of its Autark node may stay empty (mayStayEmpty). A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
   "cases": [
     {
       "name": "a number on its own",
@@ -821,6 +821,108 @@
       "widgets": [],
       "inputs": [{"slot": 0, "dataType": "dataframe"}, {"slot": 1, "dataType": "geodataframe"}],
       "expected": "{\"layer\": [{\"mark\": \"bar\"}, {\"data\": {\"name\": \"input_1\"}, \"mark\": \"geoshape\", \"title\": \"Zips of input_1\"}]}"
+    },
+    {
+      "name": "a layer asked for by its kind in an Autark document is written as it is asked, for its run to find, whether the input's layers are known or not",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_0:*roads !!]\"}, {\"dataRef\": [!! input_2:*parks !!]}, {\"dataRef\": \"[!! input_0:town_surface !!]\"}]}}",
+      "widgets": [],
+      "inputs": [
+        {"slot": 0, "dataType": "outputs", "layers": [{"name": "town_surface"}, {"name": "town_roads"}]},
+        {"slot": 2}
+      ],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_0:*roads\"}, {\"dataRef\": \"input_1:*parks\"}, {\"dataRef\": \"town_surface\"}]}}"
+    },
+    {
+      "name": "a layer asked for by its kind is not the one frame of an input, whatever that is called",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_0:*roads !!]\"}, {\"dataRef\": \"[!! input_1:*roads !!]\"}]}}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "geodataframe"}, {"slot": 1, "dataType": "geodataframe", "layerName": "town_roads"}],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_0:*roads\"}, {\"dataRef\": \"input_1:*roads\"}]}}"
+    },
+    {
+      "name": "a layer asked for by its kind that the input does not have, once its layers are known: a name that only holds the word is none of that kind",
+      "language": "json",
+      "code": "{\"dataRef\": \"[!! input_0:*roads !!]\"}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "outputs", "layers": [{"name": "town_surface"}, {"name": "railroads"}, {"name": "roads_2020"}]}],
+      "expected": "{\"dataRef\": \"[!! input_0:*roads !!]\"}",
+      "problems": ["[!! input_0:*roads !!]: input_0 has no layer *roads. Its layers are town_surface, railroads, roads_2020."]
+    },
+    {
+      "name": "a column of a layer asked for by its kind is that column, of the shortest name of that kind",
+      "language": "json",
+      "code": "{\"getFnv\": \"[!! input_0:*roads.lanes !!]\", \"color\": \"[!! input_0:*roads.width !!]\"}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "outputs", "layers": [{"name": "old_town_roads", "columns": ["width"]}, {"name": "town_roads", "columns": ["lanes"]}]}],
+      "expected": "{\"getFnv\": \"lanes\", \"color\": \"[!! input_0:*roads.width !!]\"}",
+      "problems": ["[!! input_0:*roads.width !!]: layer *roads of input_0 has no column width."]
+    },
+    {
+      "name": "each layer asked of an input whose circle may stay empty is one it can lack, by its kind or by its name, and the input itself is read as any other",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_1:*water !!]\"}, {\"dataRef\": \"[!! input_1:town_parks !!]\"}, {\"dataRef\": \"[!! input_0 !!]\"}]}, \"plot\": {\"dataRef\": \"[!! input_2 !!]\"}}",
+      "widgets": [],
+      "mayStayEmpty": [1, 2],
+      "inputs": [
+        {"slot": 0, "dataType": "geodataframe"},
+        {"slot": 1, "dataType": "outputs", "layers": [{"name": "town_surface"}, {"name": "town_roads"}]},
+        {"slot": 2, "dataType": "geodataframe"}
+      ],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_1?:*water\"}, {\"dataRef\": \"input_1?:town_parks\"}, {\"dataRef\": \"input_0\"}]}, \"plot\": {\"dataRef\": \"input_2\"}}"
+    },
+    {
+      "name": "what an Autark document asks of a circle that may stay empty with nothing on it is no mistake, and a column of it is its name",
+      "language": "json",
+      "code": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"[!! input_1:*roads !!]\"}, {\"dataRef\": [!! input_1 !!], \"getFnv\": \"[!! input_1.height !!]\"}, {\"dataRef\": \"[!! input_2:*parks !!]\"}]}}",
+      "widgets": [],
+      "mayStayEmpty": [1, 2],
+      "inputs": [{"slot": 0, "dataType": "geodataframe"}, {"slot": 2}],
+      "expected": "{\"map\": {\"layerRefs\": [{\"dataRef\": \"input_?:*roads\"}, {\"dataRef\": \"input_?\", \"getFnv\": \"height\"}, {\"dataRef\": \"input_1?:*parks\"}]}}"
+    },
+    {
+      "name": "a circle with nothing on it that may not stay empty is refused, for a layer asked for by its kind as for any",
+      "language": "json",
+      "code": "{\"dataRef\": \"[!! input_2:*roads !!]\"}",
+      "widgets": [],
+      "mayStayEmpty": [1],
+      "inputs": [{"slot": 0}],
+      "expected": "{\"dataRef\": \"[!! input_2:*roads !!]\"}",
+      "problems": ["[!! input_2:*roads !!]: input_2 has no edge. Connect one to that circle, or drag one of this node's input chips here."]
+    },
+    {
+      "name": "a layer asked for by its kind in a Vega-Lite spec is refused, which no run finds there",
+      "language": "json",
+      "grammar": "vega-lite",
+      "code": "{\"data\": {\"name\": \"[!! input_0:*roads !!]\"}, \"mark\": \"geoshape\"}",
+      "widgets": [],
+      "inputs": [{"slot": 0, "dataType": "outputs", "layers": [{"name": "town_roads"}]}],
+      "expected": "{\"data\": {\"name\": \"[!! input_0:*roads !!]\"}, \"mark\": \"geoshape\"}",
+      "problems": ["[!! input_0:*roads !!]: only an Autark document can ask for a layer by its kind. Name the layer."]
+    },
+    {
+      "name": "a layer asked for by its kind in Python is refused, on a circle that may stay empty too",
+      "language": "python",
+      "code": "roads = [!! input_1:*roads !!]",
+      "widgets": [],
+      "mayStayEmpty": [1],
+      "inputs": [{"slot": 0}, {"slot": 1, "dataType": "outputs", "layers": [{"name": "town_roads"}]}],
+      "expected": "roads = [!! input_1:*roads !!]",
+      "problems": ["[!! input_1:*roads !!]: only an Autark document can ask for a layer by its kind. Name the layer."]
+    },
+    {
+      "name": "a circle that may stay empty is refused in JavaScript while nothing is on it, and so is a layer asked for by its kind",
+      "language": "javascript",
+      "code": "const a = [!! input_1 !!], b = [!! input_0:*roads !!];",
+      "widgets": [],
+      "mayStayEmpty": [1],
+      "inputs": [{"slot": 0}],
+      "expected": "const a = [!! input_1 !!], b = [!! input_0:*roads !!];",
+      "problems": [
+        "[!! input_1 !!]: input_1 has no edge. Connect one to that circle, or drag one of this node's input chips here.",
+        "[!! input_0:*roads !!]: only an Autark document can ask for a layer by its kind. Name the layer."
+      ]
     },
     {
       "name": "a layer's column the one frame of its input does not have, in a spec",

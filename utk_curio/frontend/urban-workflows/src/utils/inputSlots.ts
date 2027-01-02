@@ -171,6 +171,16 @@ export function inputCapacity(ports: ReadonlyArray<{ cardinality?: string }> | u
     return Infinity;
 }
 
+/**
+ * The circles of a template that may stay empty: of each of its ports that
+ * takes one edge or none (`"[0,1]"`), port k on circle k. A port that grows a
+ * circle per edge has a circle only for an edge. The twin of
+ * `circles_that_may_stay_empty` in `packages/application/templates.py`.
+ */
+export function circlesThatMayStayEmpty(ports: ReadonlyArray<{ cardinality?: string }> | undefined): number[] {
+    return (ports ?? []).flatMap(({ cardinality }, circle) => (/^\[\s*0\s*,\s*1\s*\]$/.test((cardinality ?? "1").trim()) ? [circle] : []));
+}
+
 /** Whether a template with these input ports grows a circle per edge. */
 export function growsInputCircles(ports: ReadonlyArray<{ cardinality?: string }> | undefined): boolean {
     return ports?.length === 1 && inputCapacity(ports) > 1;

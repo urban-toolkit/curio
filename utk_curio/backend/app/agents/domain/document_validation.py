@@ -415,6 +415,27 @@ def tables_by_place(tables, room: int) -> str:
     return "; ".join(said)
 
 
+def _layers_arriving(arriving: autk_spec_kind.Arriving | None):
+    """What ``contracts.with_layers_found`` finds a map's layers among: the
+    tables *arriving*, whichever input brings them, or nothing where they are
+    not known."""
+    def layers_of(_input: int, workspace: str | None) -> list | None:
+        if arriving is None or not arriving.tables:
+            return None
+        return [{"name": name, "rows": True} for place, name in arriving.tables if place == workspace]
+    return layers_of
+
+
+def _missing_layer(input: int, layer: str, layers: list) -> str:
+    """What a document is told whose map asks an input for a layer that it
+    does not have: what its node says of it."""
+    from utk_curio.backend.app.execution.code_references import (
+        input_reference_inner, missing_layer_message, reference_text,
+    )
+
+    return missing_layer_message(reference_text(input_reference_inner(input, layer=layer)), input, layer, layers)
+
+
 def validate_autk_grammar(
     content: str, *, columns: list | None = None, geometry_columns: list | None = None,
     inputs: list | None = None, arriving: autk_spec_kind.Arriving | None = None,
@@ -425,8 +446,10 @@ def validate_autk_grammar(
     The schema is the vendored copy of what autk-grammar publishes
     (``contracts.AUTK_SCHEMA_PATH``), and the document is read as its node runs
     it, with no column of ids a widget left empty
-    (``contracts.without_empty_ids``). Five rules sit on top, because no schema
-    form says them. A document whose views autk-grammar refuses (an id two
+    (``contracts.without_empty_ids``) and each layer that its maps ask an
+    input for under its name, or left out (``contracts.with_layers_found``),
+    where the tables that come, *arriving*, are known. Five rules sit on top,
+    because no schema form says them. A document whose views autk-grammar refuses (an id two
     views share, two plots known by one name, a link that names no view or
     layer) is refused first, in the grammar's words, which the node's own
     error says too (``contracts.autk_view_problem``). A document that writes a
@@ -461,6 +484,10 @@ def validate_autk_grammar(
         return {"status": STATUS_INVALID,
                 "detail": agent_text.message("document.autk-not-object")}
     payload = contracts.without_empty_ids(payload)
+    asked = contracts.with_layers_found(payload, _layers_arriving(arriving))
+    if asked["missing"]:
+        return {"status": STATUS_INVALID, "detail": _detail(_missing_layer(**asked["missing"]))}
+    payload = asked["document"]
     view_problem = contracts.autk_view_problem(payload)
     if view_problem:
         return {"status": STATUS_INVALID, "detail": _detail(view_problem)}

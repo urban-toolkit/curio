@@ -65,10 +65,11 @@ class TestTheSharedCases:
             # and a case may say its node has no Widgets tab.
             grammar = {"grammar": case["grammar"]} if "grammar" in case else {}
             tab = {"widgets_tab": case["widgetsTab"]} if "widgetsTab" in case else {}
+            stay = {"may_stay_empty": case["mayStayEmpty"]} if "mayStayEmpty" in case else {}
             try:
                 code, problems = resolve_references(
                     case["code"], case["widgets"], case["language"], case.get("inputs", []),
-                    selections=case.get("selections", []), **grammar, **tab,
+                    selections=case.get("selections", []), **grammar, **tab, **stay,
                 )
             except Exception as exc:  # one case that raises is a mismatch, the others are still read
                 mismatches.append(f"{case['name']}: raised {exc!r}")

@@ -34,6 +34,8 @@ type Case = {
   selections?: unknown[];
   /** False for a node with no Widgets tab, as a JavaScript Computation node. */
   widgetsTab?: boolean;
+  /** The circles of an Autark node that may stay empty. */
+  mayStayEmpty?: number[];
   expected: string;
   problems?: string[];
 };
@@ -48,6 +50,7 @@ describe("the shared reference cases", () => {
         // The table's tags are well formed, as the editor's scope holds them.
         selections: (c.selections ?? []) as SelectionTag[],
         ...(c.widgetsTab === undefined ? {} : { widgetsTab: c.widgetsTab }),
+        ...(c.mayStayEmpty === undefined ? {} : { mayStayEmpty: c.mayStayEmpty }),
       },
       c.language,
       c.grammar,
