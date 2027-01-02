@@ -19,6 +19,8 @@ gestures is checked here:
 4. A summary's one button runs its node, and a change of level draws nothing
    again: the editor and the chart are the same elements, at the same size.
 5. What a node does, by its manifest, shows as many whole lines as fit.
+6. The tests' own ``play_node`` takes a chart that ran before its page showed
+   anything of it as played, and looks for no second Play on it.
 
 Run::
 
@@ -32,7 +34,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
 from .test_saved_package_nodes_e2e import _edge, _node, _spec
 from .utils import (
@@ -42,6 +44,7 @@ from .utils import (
     node_locator,
     node_menu,
     park_pointer,
+    play_node,
     read_node_code,
     require_owner_view,
     run_all_and_wait,
@@ -51,6 +54,7 @@ from .utils import (
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
+from .utils.canvas_authoring import _PLAY_ACKNOWLEDGED_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -480,6 +484,29 @@ def test_a_summary_runs_its_node_and_a_change_of_level_draws_nothing_again(
     assert page.evaluate(chart, CHART) == [True, width, height], "the chart was drawn again"
     _at(page, 0.75, LOADER)
     assert page.evaluate(mark, LOADER)[0], "the editor was made again"
+
+
+def test_a_chart_that_ran_before_its_page_showed_it_is_not_played_again(
+    app_frontend: "FrontendPage", current_server: str, page, monkeypatch,
+):
+    """On a loaded runner a page can show nothing for tens of seconds while its scripts go on. Here the look that
+    follows the click ends as it does there, in a timeout, with the chart drawn meanwhile."""
+    _enter(page, app_frontend, current_server, "levels_late_play")
+    _at(page, 0.35)
+    look, timed_out = page.wait_for_function, []
+
+    def shows_nothing(expression, **kwargs):
+        if expression != _PLAY_ACKNOWLEDGED_JS:
+            return look(expression, **kwargs)
+        timed_out.append(expression)
+        wait_for_node_done(page, CHART, node_type="vis-vega")
+        raise PlaywrightTimeoutError("the page showed nothing in time")
+
+    monkeypatch.setattr(page, "wait_for_function", shows_nothing)
+    play_node(page, CHART)
+    assert len(timed_out) == 1, "the chart was played again"
+    assert _shown(page, CHART)["plays"] == [], "zoomed out, a chart that has drawn has a Play"
+    assert_vega_canvas_rendered(page, CHART)
 
 
 # What node *id* says it does: on how many lines, whether that is all of it, and, in lines, how far the word of its last run
