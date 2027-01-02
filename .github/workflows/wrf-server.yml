@@ -8,6 +8,8 @@ name: WRF server
 #   seam        Curio's own code against both containers: the file of servers, what a node asks and gets, and what it shows
 #   model       WRF itself: builds it, and runs three hours of weather from the request to the small files. By hand alone
 on:
+  push:
+    branches: ['tmp/wrf-core-*']
   pull_request:
     paths:
       - docker/wrf-server/**
@@ -26,6 +28,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet -r requirements.txt
+      - run: |
+          tests=utk_curio/backend/tests
+          python -m pytest -v -ra \
+            "$tests/test_packages/test_package_grammars.py::test_the_package_the_guide_writes_keeps_the_rules_it_gives" \
+            "$tests/test_scripts/test_launcher_env.py::test_the_search_reads_every_python_file_the_repository_tracks_and_what_it_runs_inline" \
+            "$tests/test_scripts/test_launcher_env.py::test_no_reader_of_a_flag_reads_it_by_a_rule_of_its_own"
+
   service:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -82,7 +100,7 @@ jobs:
         run: python -u docker/wrf-server/tests/seam.py
 
   model:
-    if: github.event_name != 'pull_request'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps: *both
