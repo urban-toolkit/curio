@@ -84,6 +84,7 @@ import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, SupportedType } from '../../consta
 import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
 import { normalizeFlowInput } from '../../utils/flowOutputRef';
+import { circlesIn } from '../../utils/inputSlots';
 
 /** The Spatial Join's type: a code node with two input ports. */
 const JOIN_TYPE = 'curio.builtin/spatial-join';
@@ -294,6 +295,8 @@ describe('a node with several ports whose inputs land in one render', () => {
     await flush();
 
     expect(seen.get('join').input).toEqual(bothOnTheirCircles('photos-artifact', 'neighborhoods-artifact'));
+    // What the drawn node holds says that it is two circles' (utils/inputSlots `circlesIn`).
+    expect(circlesIn(seen.get('join').input)).toBe(2);
   });
 });
 

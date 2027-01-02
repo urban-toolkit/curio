@@ -104,6 +104,7 @@ import type { DataflowDocDeps } from '../../providers/flow/useDataflowDoc';
 import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, SupportedType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
+import { circlesIn } from '../../utils/inputSlots';
 import { resolveReferences } from '../../utils/references/codeReferences';
 
 function descriptor(id: string, inputCardinality: string | null, more: Partial<NodeDescriptor> = {}): NodeDescriptor {
@@ -407,6 +408,34 @@ describe('what a growing node reads', () => {
       dataType: 'outputs',
       data: [{ path: 'artifact-b' }, { path: 'artifact-a' }],
     });
+  });
+
+  test('its input says how many circles it holds, however their values came, and a view hands its own on as one', async () => {
+    // By that a map leaves each number to its circle (utils/autkInput `byTheirCircles`).
+    await fedByThree(MAP, '');
+    expect(circlesIn(dataOf('t').input)).toBe(3);
+
+    // The results a dataflow opens with go down a tick later.
+    await act(async () => {
+      api.hydrateRestoredOutputs(['a', 'b', 'c'].map((nodeId) => ({ nodeId, output: { path: `saved-${nodeId}`, dataType: 'dataframe' } })) as any, api.edges);
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(dataOf('t').input.data.map(({ path }: any) => path)).toEqual(['saved-a', 'saved-b', 'saved-c']);
+    expect(circlesIn(dataOf('t').input)).toBe(3);
+
+    await disconnect('a');
+    expect(circlesIn(dataOf('t').input)).toBe(2);
+    await disconnect('b');
+    expect(circlesIn(dataOf('t').input)).toBe(1);
+
+    // A view of two inputs, which it hands on as they came.
+    await addNodes([makeNode('v', VIEW), makeNode('below', MAP)]);
+    for (const source of ['a', 'b']) await connect(source, 'v');
+    await connect('v', 'below');
+    await act(async () => { api.applyNewOutput({ nodeId: 'v', output: dataOf('v').input } as any); });
+    await flush();
+    expect(dataOf('below').input.data.map(({ path }: any) => path)).toEqual(['artifact-a', 'artifact-b']);
+    expect([circlesIn(dataOf('v').input), circlesIn(dataOf('below').input)]).toEqual([2, 1]);
   });
 });
 

@@ -131,6 +131,22 @@ def test_the_javascript_layer_chip_finds_a_handed_on_frame_by_its_key():
     assert run["value"] == [2, 1, [["lines", None, "polylines"], ["lines", "east", "polylines"]]]
 
 
+def test_a_layer_drawn_in_a_map_editor_says_so_to_a_javascript_run():
+    """Where the page reads it, in the ``metadata`` of its GeoJSON: an Autark
+    data section reads the one table beside such layers by its input's name
+    (``inputTablesFrom`` in ``autkDataCompile.ts``). The others say nothing."""
+    from utk_curio.sandbox.util.js_inputs import to_js_value
+    from utk_curio.sandbox.util.stored_inputs import read_stored
+
+    def layer(name, note):
+        return {"dataType": "geodataframe", "data": {**_lines(0), "metadata": {"curioMapEditor": note}}, "layerName": name}
+
+    table, drawn = to_js_value(read_stored(
+        {"dataType": "outputs", "data": [layer("input_0", {"single": True}), layer("notes", {"made": True})]}))
+    assert (table["name"], table.get("metadata")) == ("input_0", None)
+    assert (drawn["name"], drawn["metadata"]) == ("notes", {"curioMapEditor": {"made": True}})
+
+
 def test_the_javascript_layer_chip_says_what_python_says_of_a_name_two_workspaces_share():
     from utk_curio.sandbox.util.input_layers import ambiguous_layer_message, missing_layer_message
 

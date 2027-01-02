@@ -404,14 +404,16 @@ export function sectionChangedTables(dataSources: any[]): string[] {
 // in the inputs a JavaScript run is given, `{input_0: ..., input_1: ...}`, as
 // the sandbox hands them to node code (sandbox/util/js_inputs.py `to_js_value`):
 // a GeoDataFrame as a FeatureCollection that carries its layer's `name`,
-// `workspace` and `layerType`, an Autark node's layer list as its records
+// `workspace` and `layerType`, and in its `metadata` that a Map Editor drew
+// it, an Autark node's layer list as its records
 // (`{name, type, geojson, workspace}`), the frames side by side of a tuple or
 // a list, and a dict of frames by key. Each is named as the node names its
 // input (utils/autkInput autkSourcesFrom): a layer by its own name, the first
 // input that brings a name keeping it; a frame with no name `input_<k>` after
 // its circle (`input_<k>_1`, ... for the next ones on that circle); and
-// `input_<k>` also names an input of one named layer, unless a table already
-// has that name. One input of frames side by side is read as the node reads it:
+// `input_<k>` also names an input of one named layer, not counting those a Map
+// Editor drew beside it (utils/autkInput isAllItsInputBrings), unless a table
+// already has that name. One input of frames side by side is read as the node reads it:
 // each frame on a circle of its own, by its place. With *several*, the inputs
 // are those of a node of several wired circles, which leaves each number to its
 // circle (utils/autkInput byTheirCircles): a layer named by another circle's
@@ -481,16 +483,24 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[], severa
         const parts = sideBySide ? held.map(function (item: any) { return layerOf(item, null); }) : keyedLayers(held);
         if (parts !== null) circles = parts.map(function (layer: any, at: number) { return { at: at, layers: [layer] }; });
     }
+    // The one layer that is all *circle* brings, but for those a Map Editor drew there, or null.
+    const onlyOf = function (circle: any) {
+        const held = circle.layers.length === 1 ? circle.layers : circle.layers.filter(function (layer: any) {
+            const said = isPlain(layer.rows.metadata) ? layer.rows.metadata.curioMapEditor : null;
+            return !(isPlain(said) && said.made === true);
+        });
+        return held.length === 1 ? held[0] : null;
+    };
     const came: any[] = [];
     if (several) {
         circles.forEach(function (circle: any) {
-            const alone = circle.layers.length === 1;
+            const only = onlyOf(circle);
             circle.layers.forEach(function (layer: any) {
                 const number = /^input_(?:0|[1-9]\d*)$/.test(layer.name || '') ? Number(layer.name.slice(6)) : circle.at;
                 if (number === circle.at || number >= circles.length) return;
                 const name = 'input_' + circle.at + '_' + layer.name;
                 came.push({ name: name, layer: layer }, { name: layer.name, layer: layer });
-                layer.name = alone ? null : name;
+                layer.name = layer === only ? null : name;
             });
         });
     }
@@ -511,10 +521,10 @@ export function inputTablesFrom(inputs: any, wanted: SectionInputTable[], severa
         }
     }
     for (let c = 0; c < circles.length; c++) {
-        const circle = circles[c];
-        if (circle.layers.length !== 1 || !circle.layers[0].name) continue;
-        const alias = keyOf(circle.layers[0].workspace, 'input_' + circle.at);
-        if (!(alias in tables)) tables[alias] = circle.layers[0];
+        const only = onlyOf(circles[c]);
+        if (only === null || !only.name) continue;
+        const alias = keyOf(only.workspace, 'input_' + circles[c].at);
+        if (!(alias in tables)) tables[alias] = only;
     }
     came.forEach(function (other: any) {
         const key = keyOf(other.layer.workspace, other.name);

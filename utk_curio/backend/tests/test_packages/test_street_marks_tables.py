@@ -260,11 +260,19 @@ def test_it_takes_the_nearest_points_and_measures_from_halfway_along(town):
         assert least == reports.loc[three, "noise"].min()
 
 
-def test_it_takes_from_the_points_another_add_nearby_handed_on(town):
+@pytest.mark.parametrize("drawn_beside", [False, True], ids=["straight", "through-a-map-editor-that-drew-beside-them"])
+def test_it_takes_from_the_points_another_add_nearby_handed_on(town, drawn_beside):
     """Each hands on the table it added to as ``input_0``, which on the second
     circle of the next one is the number of the first."""
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+    from utk_curio.sandbox.util.stored_inputs import read_stored
+
     path, name, corners = _handed(NEAR, _handed(CORNERS, town["blocks"][0])[0], town["reports"], amount=REACH, sum=["reports"])
     assert name == "input_0" and set(corners.geom_type) == {"Point"}
+    if drawn_beside:
+        note = {"op": "add", "layer": "notes", "id": "n1", "geometry": {"type": "Point", "coordinates": [3.0, 0.0]}}
+        path = _stored(edit_features(read_stored(load_from_duckdb(path)), [note], new_layers=[{"name": "notes", "geometry": "Point"}]))
     _path, name, near = _handed(NEAR, town["blocks"][0], path, amount=REACH, max=["reports"])
     assert name == "input_0" and list(near["piece_id"]) == list(town["blocks"][2]["piece_id"])
     assert list(near["reports"]) == [corners[corners.distance(block) <= REACH]["reports"].max() for block in near.geometry]

@@ -490,6 +490,7 @@ describe("the sandbox's loader names the input's tables as the node does", () =>
 
   // What a node above changed in place comes called by the number it had there.
   const called = (name: string, marker: string) => ({ name, type: "points", geojson: points(marker) });
+  const drawnInAMapEditor = (name: string) => ({ name, type: "points", geojson: { ...points(name), metadata: { curioMapEditor: { made: true } } } });
   const ON_CIRCLES: Array<{ name: string; circles: any[][]; found: Record<string, string>; absent: string[] }> = [
     {
       name: "one called by the number of the circle before it",
@@ -514,6 +515,18 @@ describe("the sandbox's loader names the input's tables as the node does", () =>
       circles: [[roadsRecord], [called("input_0", "first"), called("input_1", "second"), called("corners", "corners")]],
       found: { input_0: "loop_roads", input_1_input_0: "first", input_1: "second", corners: "corners" },
       absent: ["input_1_input_1"],
+    },
+    {
+      name: "one beside a layer drawn in a Map Editor, which is no part of what its circle is called by",
+      circles: [[roadsRecord], [called("input_0", "changed"), drawnInAMapEditor("area")]],
+      found: { input_0: "loop_roads", input_1: "changed", input_1_input_0: "changed", area: "area" },
+      absent: ["input_1_1"],
+    },
+    {
+      name: "a layer with a name of its own beside one drawn in a Map Editor",
+      circles: [[drawnInAMapEditor("area"), parksRecord], [roadsRecord]],
+      found: { loop_parks: "loop_parks", input_0: "loop_parks", area: "area", input_1: "loop_roads" },
+      absent: ["input_0_1"],
     },
     {
       name: "one that keeps the name it came with, which no other table has",

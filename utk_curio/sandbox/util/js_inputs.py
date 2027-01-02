@@ -61,7 +61,9 @@ def to_js_value(obj, names=None, folder=None):
     import geopandas as gpd
     import pandas as pd
 
-    from utk_curio.sandbox.util.codec import geojson_crs, index_as_columns, periods_and_intervals_as_text
+    from utk_curio.sandbox.util.codec import (
+        MAP_EDITOR, geojson_crs, index_as_columns, map_editor_note, periods_and_intervals_as_text,
+    )
     from utk_curio.sandbox.util.parsers import temporal_columns_for_json
 
     if obj is None:
@@ -89,6 +91,11 @@ def to_js_value(obj, names=None, folder=None):
             for key in ('name', 'workspace', 'layerType'):
                 if isinstance(meta.get(key), str) and meta[key]:
                     fc[key] = meta[key]
+        # That a Map Editor drew it rides where the page reads it (frameOf in
+        # utils/grammarInput.ts): a data section reads the one table beside
+        # such layers by its input's name.
+        if map_editor_note(obj.__dict__).get('made') is True:
+            fc['metadata'] = {MAP_EDITOR: {'made': True}}
         return fc
     if isinstance(obj, pd.DataFrame):
         table = periods_and_intervals_as_text(index_as_columns(obj))
