@@ -29,7 +29,6 @@ files. No model is here, and nothing is downloaded.
 
 from __future__ import annotations
 
-import copy
 import importlib
 import json
 import math
@@ -92,6 +91,11 @@ def _with(*lines: dict, **changes) -> dict:
     document = _document(**changes)
     document["runs"] += lines
     return document
+
+
+#: What the node prints of the runs with MYNN3 that WRF 4.8.1 can crash.
+NO_SNOW = ("WRF 4.8.1 can crash at random with MYNN3 and a microphysics that has no snow: {}. To mend it, add the line sqs(k) = zero below "
+           "sqi(k) = zero in its phys/MYNN-EDMF/WRF/module_bl_mynnedmf_driver.F90, and compile it again.")
 
 
 def _rules() -> dict:
@@ -401,7 +405,7 @@ def test_the_model_runs_on_as_many_processes_as_its_domains_have_room_for(script
 def test_every_run_in_full(node, capsys):
     """The ensemble that the map of ProWis shows: a run has all that the one it comes from has, and its own words."""
     runs = node(_document())["runs"]
-    assert capsys.readouterr().out == "5 runs set up: root, wsm6, bmj, mrf, mrf-bmj. Nothing was started.\n"
+    assert capsys.readouterr().out == "5 runs set up: root, wsm6, bmj, mrf, mrf-bmj. Nothing was started.\n" + NO_SNOW.format("root, bmj") + "\n"
     shared = {"hours": 48, "start": "2022-03-31T00:00+00:00", "end": "2022-04-02T00:00+00:00", "boundaryData": "GFS", "levels": 45, "everyHours": 1,
               "surfaceLayer": "MM5", "landSurface": "Noah-MP"}
     assert list(runs.columns) == ["run", "from", "microphysics", "cumulus", "boundaryLayer", "surfaceLayer", "landSurface", "start", "end", "hours",
@@ -812,6 +816,17 @@ def test_boundary_data_that_no_script_prepares_is_told(node, capsys):
     assert capsys.readouterr().out.splitlines()[1] == "The script of a run prepares boundary data of GFS alone, and stops for eco."
 
 
+def test_the_runs_that_wrf_can_crash_are_told(node, module, capsys):
+    """WRF's registry gives each microphysics its kinds of water (``package ... mp_physics``): three of them have no snow."""
+    lines = [{"name": name, "physics": {"microphysics": scheme}} for name, scheme in zip("abcdef", module.namelists.SCHEMES["microphysics"])]
+    assert [line["physics"]["microphysics"] for line in lines] == ["Kessler", "WSM3", "Eta (Ferrier)", "WSM6", "Goddard", "Thompson"]
+    node(_document(runs=lines))
+    assert capsys.readouterr().out.splitlines()[1:] == [NO_SNOW.format("a, b, c")]
+    # Another boundary layer reads no snow.
+    node(_document(runs=[{**line, "physics": {**line["physics"], "boundaryLayer": "YSU"}} for line in lines]))
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
 # ---------------------------------------------------------------------------
 # The rules, the tables of the module, and what agents read
 # ---------------------------------------------------------------------------
@@ -930,7 +945,7 @@ def test_what_it_hands_on_comes_back_from_the_store(tmp_path, monkeypatch):
         reply = app.test_client().post("/exec", json={
             "code": textwrap.indent(code, "    "), "nodeType": NODE_TYPE, "file_path": inputs, "dataType": "outputs", "input_slots": [0, 1],
             "save_dataset": False, "document_rules": _rules(), "package_modules": {"root": str(PACKAGE / "sources"), "names": [MODULE]}}).get_json()
-        assert reply["stderr"] == "" and reply["stdout"] == ["2 runs set up: root, wsm6. Nothing was started."]
+        assert reply["stderr"] == "" and reply["stdout"] == ["2 runs set up: root, wsm6. Nothing was started.", NO_SNOW.format("root")]
         back = load_artifact(reply["output"]["path"])
     finally:
         api._isolation_state = previous
@@ -987,6 +1002,12 @@ settings = (here / "namelist.input").read_text()
 if name == "real":
     assert re.search(r"num_metgrid_levels\\s*= 41,", settings) and (here / "LANDUSE.TBL").exists()
     (here / "rsl.error.0000").write_text("d01 SUCCESS COMPLETE REAL_EM INIT")
+breaks = Path(os.environ["STAND_INS"]) / "wrf-breaks-off"
+if name == "wrf" and breaks.exists():
+    (here / "rsl.error.0000").write_text("Timing for main: time 2022-03-31_01:19:12 on domain   1")
+    (here / "rsl.error.0001").write_text(breaks.read_text())
+    print("mpirun noticed that process rank 1 exited on signal 9 (Killed).")
+    sys.exit(137)
 if name == "wrf":
     (here / "namelist.output").write_text("every setting")
     pattern = re.search(r"history_outname\\s*= '(.*)'", settings).group(1)
@@ -1188,6 +1209,8 @@ def test_no_person_starts_it_and_every_queue_holds_it(cluster):
     lines = (cluster.folder("root") / "run_wrf.py").read_text(encoding="utf-8").splitlines()
     options = lines[1:lines.index('"""One run of WRF, in the run\'s own folder: its land and weather data first, then the model.')]
     assert lines[0].startswith("#!") and {"#SBATCH --hold", "#PBS -h", "#BSUB -H", "#$ -h"} <= set(options)
+    # sbatch reads the lines of PBS and LSF too, and refuses the script at LSF's hold, unless it is told to leave them.
+    assert "#SBATCH --ignore-pbs" in options
     assert all(line.startswith(("#SBATCH ", "#PBS ", "#BSUB ", "#$ ")) for line in options)
 
 
@@ -1204,4 +1227,20 @@ def test_what_stops_it_is_said_before_the_model(cluster):
     (cluster.root / "metgrid-fails").touch()
     (cluster.folder("root") / "metgrid.log").write_text("Successful completion of program metgrid.exe, in an earlier start", encoding="utf-8")
     code, programs, said = cluster.start("root")
-    assert (code, programs) == (1, ALL[:3]) and said.rstrip().endswith("metgrid: failed with code 3. Its last lines:\nreading the data\nFATAL: the soil has no temperature")
+    assert (code, programs) == (1, ALL[:3]) and said.rstrip().endswith(
+        "metgrid: failed with code 3. The last lines of metgrid.out:\nreading the data\nFATAL: the soil has no temperature")
+
+
+CRASH = "Timing for main: time 2022-03-31_01:19:12 on domain   1\n\nProgram received signal SIGSEGV: Segmentation fault - invalid memory reference.\n\nBacktrace for this error:\n#0  0x7f"
+
+
+@pytest.mark.parametrize("wrote, shown", [
+    (CRASH, "rsl.error.0001:\n" + CRASH),
+    ("Timing for main", "wrf.out:\nmpirun noticed that process rank 1 exited on signal 9 (Killed)."),  # the machine killed it before it could say anything
+])
+def test_what_is_said_of_the_model_is_of_the_process_that_broke_off(cluster, wrote, shown):
+    """Each process has a log, and the first one's just ends. One that an earlier start left says nothing of this one."""
+    (cluster.root / "wrf-breaks-off").write_text(wrote, encoding="utf-8")
+    (cluster.folder("root") / "rsl.error.0002").write_text("FATAL CALLED, in an earlier start", encoding="utf-8")
+    code, programs, said = cluster.start("root")
+    assert (code, programs) == (1, ALL) and said.rstrip().endswith("wrf: failed with code 137. The last lines of " + shown), said
