@@ -55,6 +55,7 @@
       "paletteOrder": 0,
       "source": "sources/stack-blocks.py",
       "starterIsContent": true,
+      "summary": "A tower of blocks on each building you mark",
       "widgets": [
         {
           "name": "heights",

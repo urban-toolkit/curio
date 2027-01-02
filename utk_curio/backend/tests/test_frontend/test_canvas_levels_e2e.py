@@ -18,6 +18,7 @@ gestures is checked here:
    its undo, and no key of theirs deletes the node.
 4. A summary's one button runs its node, and a change of level draws nothing
    again: the editor and the chart are the same elements, at the same size.
+5. What a node does, by its manifest, shows as many whole lines as fit.
 
 Run::
 
@@ -101,7 +102,7 @@ def _dataflow() -> dict:
     return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), *(_edge(CODE, chart) for chart in (CHART, BELOW, WIDE))])
 
 
-def _enter(page, app_frontend, current_server, username: str) -> None:
+def _enter(page, app_frontend, current_server, username: str, spec: dict | None = None, node_id: str = CHART) -> None:
     page.emulate_media(reduced_motion="reduce")
     stub_login_and_enter_workflow(
         page,
@@ -110,10 +111,10 @@ def _enter(page, app_frontend, current_server, username: str) -> None:
         name="Levels User",
         username=username,
         project_name="Levels of detail",
-        project_spec=_dataflow(),
+        project_spec=spec or _dataflow(),
     )
     require_owner_view(page)
-    expect(node_locator(page, CHART)).to_have_count(1, timeout=45000)
+    expect(node_locator(page, node_id)).to_have_count(1, timeout=45000)
     dismiss_toasts(page)
 
 
@@ -479,3 +480,50 @@ def test_a_summary_runs_its_node_and_a_change_of_level_draws_nothing_again(
     assert page.evaluate(chart, CHART) == [True, width, height], "the chart was drawn again"
     _at(page, 0.75, LOADER)
     assert page.evaluate(mark, LOADER)[0], "the editor was made again"
+
+
+# What node *id* says it does: on how many lines, whether that is all of it, and, in lines, how far the word of its last run
+# stands under the text, or under the name where no line of it shows, and how much of the card is free under that word.
+_DOES_JS = """(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const [does, status, name] = ['does', 'status', 'name'].map((part) => node.querySelector(`[data-curio-summary-${part}]`));
+    if (!status.getClientRects().length) return null;
+    const size = parseFloat(getComputedStyle(does).fontSize) * window.__curio_reactFlow.getViewport().zoom;
+    const shows = does.getClientRects().length > 0;
+    const [text, word, head] = [does, status, name.parentElement.parentElement].map((el) => el.getBoundingClientRect());
+    const line = size * 1.3;
+    return {
+        says: does.textContent, size, lines: shows ? text.height / line : 0, all: shows && does.scrollHeight <= does.clientHeight + 1,
+        under: (word.top - (shows ? text : head).bottom) / line, left: (node.getBoundingClientRect().bottom - word.bottom) / line,
+    };
+}"""
+
+
+def test_what_a_node_does_shows_as_many_whole_lines_as_fit(app_frontend: "FrontendPage", current_server: str, page):
+    """Its manifest says it in one text. Under a long name there is room for less of it, and the node's state follows right after."""
+    stats, long = "levels-stats", "levels-stats-long"
+    names = {stats: "Park statistics", long: "Statistics of the parks in each borough, by the hour"}
+    spec = _spec("What a node does", [
+        {**_node(node_id, "curio.builtin/data-summary", name, (0, at * 500)), "width": WIDTH, "height": HEIGHT}
+        for at, (node_id, name) in enumerate(names.items())
+    ], [])
+    _enter(page, app_frontend, current_server, "levels_does", spec, stats)
+    _at(page, 0.35, stats)
+    told = page.evaluate(_DOES_JS, stats)
+    assert told["says"] == "Types, gaps and statistics of each column" and abs(told["size"] - TEXT_PX) < 0.6, told
+    assert told["all"] and round(told["lines"]) == 2, told
+    expect(node_locator(page, stats).locator("[data-curio-summary-fact]")).to_have_count(0)
+
+    seen = {}
+    for node_id in names:
+        for zoom in (0.2, 0.24, 0.26, 0.28, 0.3, 0.32, 0.33, 0.34, 0.35, 0.42, 0.48):
+            _at(page, zoom, node_id)
+            seen[node_id, zoom] = page.evaluate(_DOES_JS, node_id)
+    shown = {at: it for at, it in seen.items() if it}
+    for at, it in shown.items():
+        assert abs(it["lines"] - round(it["lines"])) < 0.08, (at, "half a line", it)
+        assert -0.1 < it["under"] < 0.5 and it["left"] > 0, (at, "its state is not right under it, in its card", it)
+        # What is left out has no room: a line of it, its gap and the card's own edge.
+        assert it["all"] or it["lines"] > 2.9 or it["left"] < 2, (at, "room for one more line", it)
+    assert seen[stats, 0.2] is None and all(seen[node_id, 0.48]["all"] for node_id in names), seen
+    assert [at for at, it in shown.items() if 0.9 < it["lines"] and not it["all"]], ("no text was cut", shown)

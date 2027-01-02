@@ -46,6 +46,7 @@
       "paletteOrder": 0,
       "source": "sources/sample-views.py",
       "starterIsContent": true,
+      "summary": "Places and directions to look from",
       "widgets": [
         {"name": "spacing", "type": "number", "label": "Between places", "default": 30, "options": {"min": 1, "step": 1, "units": "m"}},
         {"name": "distance", "type": "number", "label": "From a building", "default": 2, "options": {"min": 0, "step": 1, "units": "m"}},
@@ -75,6 +76,7 @@
       "paletteOrder": 1,
       "source": "sources/train-view-field.py",
       "starterIsContent": true,
+      "summary": "Learns what can be seen from anywhere",
       "widgets": [
         {"name": "passes", "type": "number", "label": "Passes", "default": 20, "options": {"min": 1, "step": 1}},
         {"name": "seed", "type": "number", "label": "Seed", "default": 0, "options": {"min": 0, "step": 1}}
@@ -102,6 +104,7 @@
       "paletteOrder": 2,
       "source": "sources/estimate-views.py",
       "starterIsContent": true,
+      "summary": "What is seen from each place or window",
       "widgets": [
         {"name": "points", "type": "number", "label": "Points a window", "default": 10, "options": {"min": 1, "step": 1}}
       ]
