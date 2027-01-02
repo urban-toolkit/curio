@@ -15,6 +15,7 @@ card (``adapters/node/streetMarksPackage.test.tsx``), and in a browser
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import re
@@ -63,30 +64,50 @@ def _widgets(template_id: str, **values) -> list[dict]:
     return [{**widget, "value": values[widget["name"]]} if widget["name"] in values else widget for widget in widgets]
 
 
-def _filled(template_id: str, city: list[str] | None = None, **values) -> str:
+@functools.cache
+def _may_stay_empty(template_id: str) -> tuple[int, ...]:
+    """The circles of the node that may stay empty, as Curio reads them off its manifest."""
+    from utk_curio.backend.app.packages.application.templates import circles_that_may_stay_empty
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+    (template,) = [one for one in load_package_manifest(PACKAGE).templates if one.template_id == template_id]
+    return tuple(circles_that_may_stay_empty(template))
+
+
+def _filled(template_id: str, city: bool = False, **values) -> str:
     """The document as a run sends it, its widgets at *values*, else at their
-    defaults, with a city of the layers *city* on its second circle when there
-    is one."""
+    defaults, with something on its second circle when *city*."""
     from utk_curio.backend.app.execution.code_references import resolve_references
 
-    inputs = [{"slot": 0, "dataType": "geodataframe"}]
-    if template_id == NEAR:
-        inputs.append({"slot": 1, "dataType": "geodataframe"})
-    elif city is not None:
-        inputs.append({"slot": 1, "dataType": "list", "layers": [{"name": name} for name in city]})
-    text, problems = resolve_references(_document(template_id), _widgets(template_id, **values), "json", inputs=inputs, grammar="autk-grammar")
+    inputs = [{"slot": slot, "dataType": "geodataframe"} for slot in range(2 if city or template_id == NEAR else 1)]
+    text, problems = resolve_references(
+        _document(template_id), _widgets(template_id, **values), "json", inputs=inputs, grammar="autk-grammar", may_stay_empty=_may_stay_empty(template_id))
     assert problems == [], problems
     return text
 
 
-def _checked(template_id: str, text: str, city: bool = False) -> dict:
-    """What the check of an agent's document says of *text* in such a node."""
+def _checked(template_id: str, text: str, *tables: str) -> dict:
+    """What the check of an agent's document says of *text* in such a node,
+    which *tables* reach when they are known."""
     from utk_curio.backend.app.agents.domain import document_validation
+    from utk_curio.backend.app.execution import autk_spec_kind
 
+    named = {(None, name) for name in tables}
     return document_validation.validate(
-        f"curio.street-marks/{template_id}", text, grammar_id="autk-grammar", content_kind="grammar",
-        inputs=["input_0", "input_1"] if city or template_id == NEAR else ["input_0"],
+        f"curio.street-marks/{template_id}", text, grammar_id="autk-grammar", content_kind="grammar", inputs=["input_0", "input_1"],
+        arriving=autk_spec_kind.Arriving(autk_spec_kind.in_order(named), named) if tables else None,
     )
+
+
+def _drawn(text: str, *city: str) -> list[dict]:
+    """The layers that a map's document draws over a city of the layers
+    *city*, as its run finds them."""
+    from utk_curio.backend.app.agents.domain import contracts
+
+    layers = [[], [{"name": name, "rows": True} for name in city]]
+    found = contracts.with_layers_found(json.loads(text), lambda position, _workspace: layers[position])
+    assert found["missing"] is None and found["unread"] == [], found
+    return found["document"]["map"]["layerRefs"]
 
 
 def _marks(text: str) -> list[dict]:
@@ -143,24 +164,41 @@ def test_with_all_its_fields_empty_a_document_asks_for_nothing_and_add_nearby_fo
 
     empty = {widget["name"]: [] if widget["type"] == "text-list" else "" for widget in TEMPLATES[template_id]["widgets"] if widget["type"] in HELD}
     checked = _checked(template_id, _filled(template_id, **empty))
-    assert checked["status"] == (document_validation.STATUS_INVALID if template_id == NEAR else document_validation.STATUS_VALID), checked
+    asks = {"status": document_validation.STATUS_INVALID, "detail": "Name a column to take from the points: sum, mean, min and max are all empty."}
+    assert checked == (asks if template_id == NEAR else {"status": document_validation.STATUS_VALID})
+
+
+@pytest.mark.parametrize("template_id", TEMPLATES)
+def test_with_nothing_connected_a_node_says_once_which_circle_waits(template_id):
+    from utk_curio.backend.app.execution.code_references import CodeReferenceError
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+
+    roster = {f"curio.street-marks/{template_id}": {"contentKind": "grammar", "grammar": "autk-grammar", "hasWidgets": True, "mayStayEmpty": list(_may_stay_empty(template_id))}}
+    spec = parse_workflow_dict({"dataflow": {"nodes": [_node(template_id)], "edges": []}}, templates=roster)
+    with pytest.raises(CodeReferenceError) as told:
+        spec.node_code(spec.nodes[0], "json")
+    assert str(told.value).splitlines() == [
+        f"[!! input_{circle} !!]: input_{circle} has no edge. Connect one to that circle, or drag one of this node's input chips here."
+        for circle in range(2 if template_id == NEAR else 1)
+    ]
 
 
 @pytest.mark.parametrize("template_id", MAPS)
 def test_a_map_takes_a_city_by_the_kind_of_its_layers_and_leaves_out_what_it_lacks(template_id):
     from utk_curio.backend.app.agents.domain import document_validation
 
-    def under(city):
-        text = _filled(template_id, city)
-        assert _checked(template_id, text, city is not None) == {"status": document_validation.STATUS_VALID}, city
-        document = document_validation.contracts.without_absent_layers(json.loads(text))
-        return [layer["dataRef"] for layer in document["map"]["layerRefs"] if "mark" not in layer]
+    def under(*city):
+        text = _filled(template_id, bool(city))
+        # Before its inputs are read, and with what they bring.
+        assert _checked(template_id, text) == _checked(template_id, text, "input_0", *city) == {"status": document_validation.STATUS_VALID}, city
+        return [layer["dataRef"] for layer in _drawn(text, *city) if "mark" not in layer]
 
-    assert under(CITY) == CITY
-    assert under(["table_osm_surface", "table_osm_roads"]) == ["table_osm_surface", "table_osm_roads"]
+    assert _may_stay_empty(template_id) == (1,)
+    assert under(*CITY) == CITY
+    assert under("table_osm_surface", "table_osm_roads") == ["table_osm_surface", "table_osm_roads"]
     # An OpenStreetMap download's layers are called by their kind alone.
-    assert under(["roads", "surface"]) == ["surface", "roads"]
-    assert under(None) == []
+    assert under("roads", "surface") == ["surface", "roads"]
+    assert under() == []
 
 
 @pytest.mark.parametrize(("template_id", "values", "pairs"), [
@@ -202,15 +240,16 @@ def test_each_setting_of_the_three_tables_lands_where_the_grammar_reads_it():
 
 
 def test_each_setting_of_a_map_lands_where_the_grammar_reads_it():
-    bars = json.loads(_filled(
-        "street-bars", CITY, height="reports", highest=40, full=12, side="left", stand="upright", color="kind", kinds=["broken"], colors=["#0072b2"],
+    text = _filled(
+        "street-bars", True, height="reports", highest=40, full=12, side="left", stand="upright", color="kind", kinds=["broken"], colors=["#0072b2"],
         bristles="noise", bristles_side="right", bristles_color="#005f73", link_by=["piece_id"], tilt=45, buildings_as="polygons",
-    ))["map"]
+    )
+    bars, layers = json.loads(text)["map"], _drawn(text, *CITY)
     assert bars["basemap"] == {"source": "osmLight"} and bars["camera"] == {"pitch": 45}
-    assert bars["layerRefs"][4] == {"dataRef": "town_buildings", "layerType": "polygons"}
+    assert layers[4] == {"dataRef": "town_buildings", "layerType": "polygons"}
     size = {"domain": [0, 12], "range": [0, 40]}
     picks = {"dataRef": "input_0", "isPick": True, "selectFields": ["piece_id"]}
-    assert bars["layerRefs"][5:] == [
+    assert layers[5:] == [
         {**picks, "title": "Bristles: length noise, color #005f73", "color": "#005f73",
          "mark": {"orientation": "upright", "alignment": "right", "height": {"column": "noise", **size}}},
         {**picks, "title": "Bars: height reports, color kind", "color": "kind", "colorMapDomain": ["broken"], "colorMapCategoryColors": ["#0072b2"],
@@ -222,7 +261,7 @@ def test_each_setting_of_a_map_lands_where_the_grammar_reads_it():
 def test_each_mark_has_a_title_of_its_own_whatever_the_fields_hold_and_takes_clicks(template_id):
     texts = [widget["name"] for widget in TEMPLATES[template_id]["widgets"] if widget["type"] == "text"]
     for held in ("", "4", "reports", "Basemap", *CITY):
-        marks = _marks(_filled(template_id, CITY, link_by=["street_id"], **dict.fromkeys(texts, held)))
+        marks = _marks(_filled(template_id, True, link_by=["street_id"], **dict.fromkeys(texts, held)))
         titles = [layer["title"] for layer in marks]
         assert len(titles) == len(set(titles)) and not {*titles} & {"Basemap", "input_0", *CITY}, titles
         # Any of them can be the last one drawn, and that one takes the clicks.
@@ -384,8 +423,9 @@ def test_the_readme_credits_streetweave_and_autk_streets():
 @pytest.mark.parametrize("template_id", TEMPLATES)
 def test_the_skill_names_each_widget_with_its_default_and_its_choices(template_id):
     template = TEMPLATES[template_id]
-    (row,) = [row for row in _rows(SKILL) if row[0] == template["label"] and len(row) == 2]
-    (shared,) = [row for row in _rows(SKILL) if row[0] == "all seven maps"]
+    told = _rows(SKILL.split("\n### The widgets\n")[1].split("\n### ")[0])
+    (row,) = [row for row in told if row[0] == template["label"]]
+    (shared,) = [row for row in told if row[0] == "all seven maps"]
     for widget in template["widgets"]:
         held = shared[1] if widget["name"] in SHARED and template_id in MAPS else row[1]
         assert f"`{widget['name']}`" in held, (template_id, widget["name"])
@@ -412,13 +452,11 @@ def test_the_package_names_no_city_but_in_its_readme():
         assert not [city for city in cities if re.search(rf"\b{re.escape(city)}\b", text)], path.name
 
 
-def test_no_two_menus_of_a_map_say_the_same_word_for_another_thing():
-    """The menus show the grammar's own words: each choice is one the key it is written at takes."""
+def test_the_menus_show_the_grammars_own_words_and_any_two_go_together():
     from utk_curio.backend.app.agents.domain import document_validation
 
     said = {(template_id, widget["name"]): widget["options"]["choices"] for template_id in TEMPLATES for widget in TEMPLATES[template_id]["widgets"] if widget["type"] == "choice"}
     assert said[("street-bars", "stand")] == ["perpendicular", "upright"] and said[("street-lines", "buildings_as")] == ["buildings", "polygons"]
-    # Two menus set at once make a document the check accepts too.
     for template_id in TEMPLATES:
         menus = [(name, choices) for (held, name), choices in said.items() if held == template_id]
         for (one, ones), (other, others) in itertools.combinations(menus, 2):

@@ -64,15 +64,17 @@ def _reports():
     return made[(np.abs(near - REACH) > 0.5).all(axis=0)].reset_index(drop=True)
 
 
-def _document(template_id: str, **values) -> str:
-    """The document as a run sends it, its widgets at *values*, else at their defaults."""
+def _document(template_id: str, layer: str | None = None, **values) -> str:
+    """The document as a run on the server sends it, its widgets at *values*,
+    else at their defaults, and the tag of *layer*, when it is one of several
+    that the first circle brings, where the tag of that circle stands."""
     from utk_curio.backend.app.execution.code_references import resolve_references
 
     template = TEMPLATES[template_id]
     assert set(values) <= {widget["name"] for widget in template["widgets"]}
     widgets = [{**widget, "value": values[widget["name"]]} if widget["name"] in values else widget for widget in template["widgets"]]
-    inputs = [{"slot": slot, "dataType": "geodataframe"} for slot in range(len(template["inputPorts"]))]
-    text, problems = resolve_references((PACKAGE / template["source"]).read_text(encoding="utf-8"), widgets, "json", inputs=inputs, grammar="autk-grammar")
+    written = (PACKAGE / template["source"]).read_text(encoding="utf-8").replace("[!! input_0 !!]", f"[!! input_0:{layer} !!]" if layer else "[!! input_0 !!]")
+    text, problems = resolve_references(written, widgets, "json", inputs=[{"slot": slot} for slot in range(len(template["inputPorts"]))], grammar="autk-grammar")
     assert problems == [], problems
     return text
 
@@ -201,6 +203,17 @@ def test_it_cuts_each_block_into_equal_pieces_as_many_as_asked_or_by_a_column(to
     assert _near(_along(pieces), wanted), {name: (len(found), len(wanted.get(name, []))) for name, found in _along(pieces).items()}
 
 
+def test_it_cuts_the_roads_of_a_city_by_the_tag_the_guide_names(town):
+    import geopandas as gpd
+
+    ground = gpd.GeoDataFrame(geometry=[_streets().union_all().envelope.buffer(50)], crs=ZONE)
+    city = _stored({"table_osm_surface": ground, "table_osm_roads": _streets()})
+    _path, name, blocks = _handed(CUT, city, layer="table_osm_roads")
+    assert name == "pieces" and _near(_along(blocks), BLOCKS), _along(blocks)
+    for guide in ("README.md", "skills/street-marks/SKILL.md"):
+        assert "`[!! input_0:table_osm_roads !!]`" in PACKAGE.joinpath(guide).read_text(encoding="utf-8"), guide
+
+
 def test_at_bends_it_cuts_a_street_where_it_turns_too(town):
     _path, _name, pieces = _handed(CUT, town["streets"], at="bends")
     half = BLOCKS["Cedar"][0][1] / 2
@@ -287,20 +300,37 @@ def test_what_lies_near_a_corner_itself_is_added_up_there(town):
 
 #: What a node is given and set to, and what it says: each in the words the skill quotes.
 REFUSED = [
-    pytest.param(NEAR, ("blocks", "reports"), {}, "A street needs columns to take from the points", id="no-column-to-take"),
+    pytest.param(NEAR, ("blocks", "reports"), {}, "Name a column to take from the points", id="no-column-to-take"),
     pytest.param(NEAR, ("blocks", "reports"), {"sum": ["reports"], "mean": ["reports"]}, "is taken twice", id="a-column-taken-twice"),
     pytest.param(NEAR, ("blocks", "reports"), {"sum": ["thefts"]}, "No row of table", id="a-column-the-points-lack"),
     pytest.param(NEAR, ("blocks", "reports"), {"sum": ["1999_*"]}, "fits no column with numbers of", id="a-star-that-fits-none"),
-    pytest.param(NEAR, ("blocks", "reports"), {"take": "nearest", "amount": 2.5, "sum": ["reports"]}, "is a whole number above 0", id="half-a-point"),
+    pytest.param(NEAR, ("blocks", "reports"), {"take": "nearest", "amount": 2.5, "sum": ["reports"]}, "a whole number above 0", id="half-a-point"),
     pytest.param(CUT, ("streets",), {"density": "width"}, "No row of table", id="a-column-the-streets-lack"),
     pytest.param(CUT, ("reports",), {}, "Streets are lines, and", id="points-for-streets"),
 ]
 
 
+def _stops_with(template_id: str, *given: str, **values) -> str:
+    """What the node says: the words its document is refused with before it runs, else those its run fails with."""
+    from utk_curio.common.autk_data_compiler import AutkCompileError
+
+    try:
+        result = _ran(template_id, *given, **values)
+    except AutkCompileError as refused:
+        return str(refused)
+    assert not result["output"]["path"], result["stdout"]
+    return result["stderr"]
+
+
+def test_a_new_add_nearby_asks_for_a_column_in_plain_words(town):
+    said = _stops_with(NEAR, town["blocks"][0], town["reports"])
+    assert said == "Name a column to take from the points: sum, mean, min and max are all empty."
+
+
 @pytest.mark.parametrize(("template_id", "given", "values", "said"), REFUSED)
 def test_what_it_cannot_do_it_says_in_the_words_the_skill_explains(town, template_id, given, values, said):
     held = {name: town[name] if isinstance(town[name], str) else town[name][0] for name in given}
-    result = _ran(template_id, *(held[name] for name in given), **values)
-    assert not result["output"]["path"] and said in result["stderr"], result["stderr"]
+    words = _stops_with(template_id, *(held[name] for name in given), **values)
+    assert said in words, words
     stops = (PACKAGE / "skills" / "street-marks" / "SKILL.md").read_text(encoding="utf-8").split("\n### When one stops\n")[1]
     assert f"*{said}" in stops, f"the skill does not say what to do about: {said}"
