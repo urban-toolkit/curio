@@ -53,6 +53,10 @@ None of these renders a note (no presentation template is enlisted in this proje
 
 Installed but NOT enlisted in this project (you already have these; propose package.install with the named package to use one, and do NOT author a duplicate package):
 
+## template-document
+
+holds a JSON document by its package's rules, not code
+
 ## templates-left-out
 
 (and {count} more not listed)

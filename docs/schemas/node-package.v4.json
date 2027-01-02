@@ -146,6 +146,13 @@
       "description": "Tools this package defines for Curio's agents, 8 at most. Every agent on a dataflow that uses the package holds the tools that read, and an agent that changes dataflows holds those that change too. An agent calls one by the package's id and the tool's, '<packageId>/<toolId>'; a function of the package's modules answers it, and Curio makes any change it gives back. What an agent is told of each tool is its section of the package's tools.md, '## <id>': the tool's description, then, when the tool needs them, '### Native' (the description for a model that calls tools natively, at most 1,024 characters), '### Parameters' (a line '- <parameter>: <text>' for each) and '### Messages' (a line '- <message>: <text>' for each message of Curio's the tool says in its own words). A section '## parameters' holds the texts of the parameters several of its tools take.",
       "items": { "$ref": "#/$defs/tool" }
     },
+    "grammars": {
+      "type": "object",
+      "maxProperties": 8,
+      "description": "The grammars this package brings, by id, 8 at most: documents in JSON, in the package's own words, which its nodes hold and run. A template names one in grammarId. vega-lite and autk-grammar are Curio's own, and no package takes their names.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,62}$", "not": { "enum": ["vega-lite", "autk-grammar"] } },
+      "additionalProperties": { "$ref": "#/$defs/grammar" }
+    },
     "backend": {
       "type": "object",
       "description": "Optional server-side surface (memo dev/91): one Python entry file under backend/ exposing 'def handle(payload)', plus the declared handler names the package backend sandbox will accept. Requires the 'server-code' permission ('server-network' additionally when handlers use the network). Executed only in per-invocation sandboxed workers — never imported by the Curio host process.",
@@ -514,6 +521,24 @@
         }
       ]
     },
+    "grammar": {
+      "type": "object",
+      "description": "One grammar: the rules of its documents, and the function that takes one.",
+      "required": ["schema", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "type": "string",
+          "pattern": "^grammars/[^./][^/]*\\.json$",
+          "description": "The file of its rules in the package's grammars/, a JSON Schema of at most 256 KB, such as 'grammars/garden-plan.schema.json'. The node's editor suggests and underlines by them, and a run checks the document by them before the function takes it. docs/AUTHORING-NODES.md lists the keywords they are written in."
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:(?!checked$)[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The function that takes a document as the node runs, '<module>:<name>': a module this package ships in sources/, and a name its __all__ lists. Its first parameter gets the document, a dict, and every other one has a default. What it returns is the node's output."
+        }
+      }
+    },
     "toolParameter": {
       "description": "One parameter of a tool, or a part of one: a JSON Schema of these keywords alone, at most 5 deep. 'oneOf' lists the shapes one object may take, a property two of them give having one type in both.",
       "oneOf": [
@@ -668,7 +693,7 @@
         },
         "grammarId": {
           "type": "string",
-          "description": "Grammar-adapter key (e.g. 'vega-lite') when editor === 'grammar'."
+          "description": "The grammar of the document a node holds, when editor is 'grammar': 'vega-lite', 'autk-grammar', or one of this package's own grammars. One of its own needs behavior 'code' and engine 'python', since a function of the package takes the document as the node runs, and the template has neither hasCode nor a backendHandler."
         },
         "badge": {
           "type": "string",

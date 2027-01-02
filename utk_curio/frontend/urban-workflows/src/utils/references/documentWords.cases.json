@@ -1,0 +1,73 @@
+{
+  "_comment": "What is said of a wrong word in a document: by its editor (documentWords.ts) and by its run (sandbox/util/documents.py), in the same words. Read by src/tests/utils/documentWords.test.ts and by sandbox/tests/test_document_words.py. 'choices' are values where the rules take some values alone, 'names' names where an object takes some names alone. In 'documents', 'rules' are the rules of every case but those that bring their own; the mistake starts at the first 'at' of 'text' and is, in the run's list, at 'place'. A case with 'editor' null has words in the run alone: there the editor keeps Monaco's.",
+  "choices": [
+    { "name": "one letter wrong", "value": "Beens", "choices": ["Beans", "Maize"], "says": "'Beens' is not one of its choices. Did you mean Beans? It takes Beans, Maize" },
+    { "name": "the same but for its case", "value": "maize", "choices": ["Beans", "Maize"], "says": "'maize' is not one of its choices. Did you mean Maize? It takes Beans, Maize" },
+    { "name": "the start of one choice alone", "value": "Kain", "choices": ["Kain-Fritsch", "Tiedtke", "Grell"], "says": "'Kain' is not one of its choices. Did you mean Kain-Fritsch? It takes Kain-Fritsch, Tiedtke, Grell" },
+    { "name": "the start of two", "value": "Kain", "choices": ["Kain-Fritsch", "Kain-Fritsch old"], "says": "'Kain' is not one of its choices. It takes Kain-Fritsch, Kain-Fritsch old" },
+    { "name": "the nearest of two that are near", "value": "Onion", "choices": ["Union", "Onions"], "says": "'Onion' is not one of its choices. Did you mean Union? It takes Union, Onions" },
+    { "name": "one letter, which is near no other", "value": "b", "choices": ["a", "c"], "says": "'b' is not one of its choices. It takes a, c" },
+    { "name": "no word near", "value": "Carrots", "choices": ["Beans", "Maize"], "says": "'Carrots' is not one of its choices. It takes Beans, Maize" },
+    { "name": "a text with nothing in it", "value": "", "choices": ["Beans"], "says": "'' is not one of its choices. It takes Beans" },
+    { "name": "a number among texts", "value": 3, "choices": ["Beans", "Maize"], "says": "3 is not one of its choices. It takes Beans, Maize" },
+    { "name": "choices of several kinds", "value": "4", "choices": [3, 9, true, null, "none"], "says": "'4' is not one of its choices. It takes 3, 9, true, null, none" },
+    { "name": "a list among its choices", "value": ["a", 1], "choices": [["a", 2], { "b": [1, null] }], "says": "[\"a\",1] is not one of its choices. It takes [\"a\",2], {\"b\":[1,null]}" },
+    { "name": "true where it takes none", "value": true, "choices": ["Beans"], "says": "true is not one of its choices. It takes Beans" },
+    {
+      "name": "more choices than a mistake names",
+      "value": "z",
+      "choices": ["aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj", "kk", "ll", "mm", "nn", "oo", "pp", "qq", "rr", "ss", "tt", "uu", "vv", "ww", "xx", "yy", "ab"],
+      "says": "'z' is not one of its choices. It takes aa, bb, cc, dd, ee, ff, gg, hh, ii, jj, kk, ll, mm, nn, oo, pp, qq, rr, ss, tt, uu, vv, ww, xx and 2 more"
+    },
+    {
+      "name": "a long value, cut",
+      "value": "a word of more letters than a mistake quotes, which nobody meant as a choice",
+      "choices": ["Beans"],
+      "says": "'a word of more letters than a mistake quotes, which nobody m...' is not one of its choices. It takes Beans"
+    }
+  ],
+  "names": [
+    { "name": "one letter too many", "word": "crops", "names": ["name", "crop", "rows"], "says": "there is no 'crops' here. Did you mean crop? It takes crop, name, rows" },
+    { "name": "no name near", "word": "color", "names": ["rows", "name"], "says": "there is no 'color' here. It takes name, rows" },
+    { "name": "an object that takes none", "word": "color", "names": [], "says": "there is no 'color' here." }
+  ],
+  "rules": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "season": { "enum": ["spring", "summer", "fall"] },
+      "version": { "const": 1 },
+      "sun": { "oneOf": [{ "const": "full", "description": "all day" }, { "const": "half", "description": "half a day" }] },
+      "water": { "anyOf": [{ "type": "number" }, { "enum": ["rain", "hose"] }] },
+      "beds": { "type": "array", "items": { "$ref": "#/$defs/bed" } },
+      "corner": { "type": "array", "prefixItems": [{ "type": "number" }, { "enum": ["north", "south"] }] },
+      "notes": { "type": "object", "additionalProperties": { "enum": ["good", "bad"] } },
+      "fence": {
+        "anyOf": [
+          { "type": "object", "additionalProperties": false, "required": ["wood"], "properties": { "wood": { "type": "string" } } },
+          { "type": "object", "additionalProperties": false, "required": ["wire"], "properties": { "wire": { "type": "number" } } }
+        ]
+      }
+    },
+    "$defs": {
+      "bed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "name": { "type": "string" }, "crop": { "$ref": "#/$defs/crop" }, "next to": { "type": "string" } }
+      },
+      "crop": { "enum": ["Beans", "Maize"] }
+    }
+  },
+  "documents": [
+    { "name": "a choice at the top", "text": "{\"season\": \"sprin\"}", "at": "\"sprin\"", "place": "season", "says": "'sprin' is not one of its choices. Did you mean spring? It takes spring, summer, fall" },
+    { "name": "a value that takes one alone", "text": "{\"version\": 2}", "at": "2", "place": "version", "says": "2 is not one of its choices. It takes 1" },
+    { "name": "a choice of values that each say what they mean", "text": "{\"sun\": \"ful\"}", "at": "\"ful\"", "place": "sun", "says": "'ful' is not one of its choices. Did you mean full? It takes full, half" },
+    { "name": "a choice beside another kind of value", "text": "{\"water\": \"rian\"}", "at": "\"rian\"", "place": "water", "says": "'rian' is not one of its choices. It takes rain, hose" },
+    { "name": "a choice behind two references, in a list", "text": "{\"beds\": [{\"crop\": \"Beans\"}, {\"name\": \"b\", \"crop\": \"Bean\"}]}", "at": "\"Bean\"", "place": "beds[1].crop", "says": "'Bean' is not one of its choices. Did you mean Beans? It takes Beans, Maize" },
+    { "name": "a choice by its place in a list", "text": "{\"corner\": [4, \"nort\"]}", "at": "\"nort\"", "place": "corner[1]", "says": "'nort' is not one of its choices. Did you mean north? It takes north, south" },
+    { "name": "a choice under a name the rules do not say", "text": "{\"notes\": {\"2027 May\": \"god\"}}", "at": "\"god\"", "place": "notes[\"2027 May\"]", "says": "'god' is not one of its choices. Did you mean good? It takes good, bad" },
+    { "name": "a wrong name at the top", "text": "{\n  \"seasons\": \"spring\"\n}", "at": "\"seasons\"", "place": "the document", "says": "there is no 'seasons' here. Did you mean season? It takes beds, corner, fence, notes, season, sun, version, water" },
+    { "name": "a wrong name in a list's object", "text": "{\"beds\": [{\"next\": \"b\"}]}", "at": "\"next\"", "place": "beds[0]", "says": "there is no 'next' here. Did you mean next to? It takes crop, name, next to" },
+    { "name": "a name that no shape of a value has", "text": "{\"fence\": {\"wod\": \"oak\"}}", "at": "\"wod\"", "place": "fence", "says": "there is no 'wod' here. Did you mean wood? It takes wood", "editor": null, "beside": ["fence: 'wood' is missing"] }
+  ]
+}

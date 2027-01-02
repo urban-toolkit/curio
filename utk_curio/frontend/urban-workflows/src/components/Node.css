@@ -480,6 +480,45 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   --vscode-editorGutter-background: transparent;
 }
 
+/* What a node's editor suggests lies whole on top of the canvas. While the list
+   shows, the card that holds it cuts nothing, the node stands over every other,
+   a selected one (1000) among them, and the list over the marks on the card's
+   edges (InputIcon and OutputIcon, 50). */
+.react-flow__node:has(.suggest-widget.visible) {
+  z-index: 1001 !important;
+}
+
+.resizable:has(.suggest-widget.visible) {
+  overflow: visible;
+}
+
+.curio-node-input .monaco-editor .suggest-widget {
+  z-index: 51;
+}
+
+/* Monaco writes each word as a link that leads nowhere, and Bootstrap's rule
+   for links would underline it. */
+.curio-node-input .monaco-editor .suggest-widget .label-name {
+  text-decoration: none;
+}
+
+/* A word of a document's grammar and what it means (documentRules
+   `withMeanings`): the word whole, and the meaning, in the font for words, in
+   all the room beside it. Monaco gives it 70% of the row at most. */
+.curio-node-input .monaco-editor .suggest-widget .monaco-list .monaco-list-row:not(.string-label) > .contents > .main > .left {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.curio-node-input .monaco-editor .suggest-widget .monaco-list .monaco-list-row:not(.string-label) > .contents > .main > .right {
+  max-width: none;
+}
+
+.curio-node-input .monaco-editor .suggest-widget .monaco-list .monaco-list-row:not(.string-label) > .contents > .main > .right > .details-label {
+  font-family: var(--curio-font-family);
+  font-size: 12px;
+}
+
 .handle_top_left {
   left: -20px !important;
   width: 20px;

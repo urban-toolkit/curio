@@ -43,7 +43,10 @@ model's id may be written, as a package's node runs the package's own model.
 
 The source of a template that draws with a grammar is a document of that
 grammar, a Vega-Lite chart's ``.vl.json`` or an Autark map's ``.json``, not
-code, so it is left out.
+code, so it is left out. So is a document of a grammar the package brings
+(``packages/domain/grammars.py``), which is the node's settings, and whose one
+call Curio writes: it has to fit the grammar's own rules, so a new node runs as
+it opens.
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
+from utk_curio.backend.tests._support import garden_plans
 
 REPO = Path(__file__).resolve().parents[4]
 PACKAGES = REPO / "packages"
@@ -79,6 +83,23 @@ def _manifests() -> list[tuple[Path, dict]]:
     return [
         (path.parent, json.loads(path.read_text(encoding="utf-8")))
         for path in sorted(PACKAGES.glob("*/manifest.json"))
+    ]
+
+
+def _source_suffix(raw: dict, template: dict) -> str:
+    """How the source file of *template*, one of the manifest *raw*'s, ends."""
+    grammar = template.get("grammarId")
+    return ".json" if grammar in raw.get("grammars", {}) else DOCUMENT_SUFFIXES.get(grammar, CODE_SUFFIX)
+
+
+def _documents() -> list[tuple[Path, str]]:
+    """``(package folder, template id)`` of each template whose nodes hold a
+    document of their package's own grammar: the shipped packages', and the
+    test package's, so the rule is read whatever Curio ships."""
+    return [
+        (folder, template["id"])
+        for folder, raw in [*_manifests(), (garden_plans.GARDEN_PLANS_DIR, garden_plans.manifest())]
+        for template in raw.get("templates", []) if template.get("grammarId") in raw.get("grammars", {})
     ]
 
 
@@ -351,7 +372,7 @@ def test_the_rule_reads_every_shipped_packages_code_but_the_built_in_packages():
     with_code, builtin = set(), set()
     for folder, raw in _manifests():
         sources = [
-            (t["source"], DOCUMENT_SUFFIXES.get(t.get("grammarId"), CODE_SUFFIX))
+            (t["source"], _source_suffix(raw, t))
             for t in raw.get("templates", []) if isinstance(t.get("source"), str)
         ]
         if raw["id"] == BUILTIN_PACKAGE_ID:
@@ -362,6 +383,42 @@ def test_the_rule_reads_every_shipped_packages_code_but_the_built_in_packages():
             with_code.add(folder.name)
     assert builtin and not builtin & read, builtin
     assert read and read == with_code, (read, with_code)
+
+
+def _document_value(node: ast.expr) -> object:
+    """What a document's Python literal holds, as its run reads it: an input, or
+    a layer of one, is a thing that is no JSON, which the rules are not asked of."""
+    if isinstance(node, ast.Dict):
+        return {ast.literal_eval(key): _document_value(value) for key, value in zip(node.keys, node.values)}
+    if isinstance(node, ast.List):
+        return [_document_value(item) for item in node.elts]
+    return object() if isinstance(node, (ast.Name, ast.Call)) else ast.literal_eval(node)
+
+
+@pytest.mark.parametrize(
+    ("folder", "template_id"), _documents(), ids=[f"{folder.name}-{template_id}" for folder, template_id in _documents()],
+)
+def test_each_document_a_package_node_opens_with_fits_its_own_rules(folder, template_id):
+    """Its chips name widgets its template declares and circles it has, and the
+    rules take it with the widgets' defaults in it."""
+    from utk_curio.backend.app.execution.code_references import resolve_references
+    from utk_curio.backend.app.execution.document_call import as_call
+    from utk_curio.backend.app.packages.application.templates import _template_entry
+    from utk_curio.backend.app.packages.repositories.grammars import refusal, rules
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+    from utk_curio.sandbox.util.documents import problems_in
+
+    manifest = load_package_manifest(folder)
+    assert refusal(folder, manifest) is None
+    (template,) = [t for t in manifest.templates if t.template_id == template_id]
+    capacity = _template_entry(manifest.package_id, template)["maxIncomingEdges"]
+    call, mistake = as_call((folder / template.source).read_text(encoding="utf-8"), template.document_run)
+    assert mistake is None
+    circles = [{"slot": slot} for slot in range(capacity if capacity is not None else 8)]
+    code, problems = resolve_references(call, list(template.widgets or []), "python", circles)
+    assert problems == []
+    (given,) = ast.parse(code.replace("\nreturn ", "\n")).body[-1].value.args
+    assert problems_in(_document_value(given.args[0]), rules(folder, manifest.grammars[template.grammar_id])) == []
 
 
 def _plant(code: str, old: str, new: str) -> str:

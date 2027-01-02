@@ -99,7 +99,16 @@ import {
 import { INPUT_FIELD } from "../scenarios/stackedInputs";
 import { INPUTS_DATASET } from "../vegaDatasets";
 
-export type CodeLanguage = "python" | "javascript" | "json";
+/** What a node holds: code, the document of a grammar that the page draws
+ * (`json`), or a `document` that a function of its package takes as the node
+ * runs (documentCall): JSON as it is written, whose chips a run writes as in
+ * Python code. */
+export type CodeLanguage = "python" | "javascript" | "json" | "document";
+
+/** Whether text in *language* is JSON as it is written. */
+export const isJson = (language: CodeLanguage) => language === "json" || language === "document";
+/** Whether a run writes the chips of text in *language* as in Python code. */
+export const runsAsPython = (language: CodeLanguage) => language === "python" || language === "document";
 
 /** A reference as written: `[!! ... !!]`. Kept in sync with `REFERENCE_RE`
  * in `code_references.py`. */
@@ -505,7 +514,9 @@ export function findReferences(code: string): CodeReference[] {
   return out;
 }
 
-/** Where each reference sits: in code, in a comment, or in a string literal. */
+/** Where each reference sits: in code, in a comment, or in a string literal.
+ * In a `document`, an input's or a layer's chip that is alone in a value's
+ * quotes is that value, and not text (documentCall). */
 export function referenceContexts(code: string, refs: CodeReference[], language: CodeLanguage): ReferenceContext[] {
   const contexts: ReferenceContext[] = [];
   let state: "code" | "comment" | "block" | "string" = "code";
@@ -535,7 +546,7 @@ export function referenceContexts(code: string, refs: CodeReference[], language:
         state = "block";
         i += 2;
         continue;
-      } else if (ch === '"' || (language !== "json" && (ch === "'" || (language === "javascript" && ch === "`")))) {
+      } else if (ch === '"' || (!isJson(language) && (ch === "'" || (language === "javascript" && ch === "`")))) {
         if (language === "python" && code.startsWith(ch.repeat(3), i)) {
           quote = ch.repeat(3);
           state = "string";
@@ -573,7 +584,21 @@ export function referenceContexts(code: string, refs: CodeReference[], language:
     }
     i += 1;
   }
-  return contexts;
+  if (language !== "document") return contexts;
+  return contexts.map((context, at) => (isWholeInput(code, refs[at]) ? { kind: "code" } : context));
+}
+
+/** Whether *ref*, in a document, is a value of its own between quotes that
+ * names an input or a layer: `"beds": "[!! input_1 !!]"`. */
+function isWholeInput(code: string, ref: CodeReference): boolean {
+  const parsed = parseReference(ref.inner);
+  return (
+    parsed.kind === "input"
+    && parsed.column === undefined
+    && code[ref.start - 1] === '"'
+    && code[ref.end] === '"'
+    && !/^\s*:/.test(code.slice(ref.end + 1))
+  );
 }
 
 /**
@@ -635,7 +660,7 @@ function textOf(value: WidgetValue | undefined, language: CodeLanguage): string 
 function escapeFor(text: string, context: ReferenceContext, language: CodeLanguage): string {
   if (context.kind === "comment") return text.split("\r\n").join(" ").split("\n").join(" ");
   if (context.kind === "code") return text;
-  if (language === "json") return JSON.stringify(text).slice(1, -1);
+  if (isJson(language)) return JSON.stringify(text).slice(1, -1);
   const quote = context.quote;
   let out = text.split("\\").join("\\\\");
   if (quote === "`") return out.split("`").join("\\`").split("${").join("\\${");
@@ -966,7 +991,7 @@ export function pickedDataset(
 ): { id: string; problem: null } | { id: null; problem: string } {
   const label = widget.label || widget.name;
   const by = widget.options?.pickedBy;
-  if (language !== "python") {
+  if (!runsAsPython(language)) {
     return { id: null, problem: `${reference}: ${label} is picked by ${by}, and only a Python node's code reads it.` };
   }
   const problem = gonePick(widget) ?? pickProblem(widget);
@@ -1095,7 +1120,7 @@ function goneFromList(widget: WidgetDef, input: InputScope, choices: readonly st
 function menuProblem(widget: WidgetDef, inputs: readonly InputScope[], language: CodeLanguage): string | null {
   const label = widget.label || widget.name;
   const from = widget.options?.choicesFrom;
-  if (language !== "python") return `${label} takes its choices from ${from}, and only a Python node's code reads it.`;
+  if (!runsAsPython(language)) return `${label} takes its choices from ${from}, and only a Python node's code reads it.`;
   if (isGoneInput(from)) {
     return `${label} takes its choices from ${from}, and the edge for this input was deleted. `
       + "Edit the widget to take them from another input.";
@@ -1363,7 +1388,7 @@ export function describeEmptyInputs(slots: number[], inputs: InputScope[]): stri
  * `input_1`: outside strings, comments and references, or inside the braces
  * of a Python f-string or a JavaScript template literal, where it is code. */
 export function inputNamesIn(code: string, language: CodeLanguage): { start: number; end: number; slot: number }[] {
-  if (language === "json") return [];
+  if (isJson(language)) return [];
   const refs = findReferences(code);
   const found: CodeReference[] = [];
   const re = new RegExp(INPUT_NAME_PATTERN, "g");

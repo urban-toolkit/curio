@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import json
+import keyword
 import math
 import re
 from dataclasses import dataclass, replace
@@ -73,6 +74,15 @@ _LIST_KINDS = {"text": "text-list", "number": "number-list"}
 class FunctionSourceError(ValueError):
     """A module that does not parse, a function it does not define, one a node
     cannot call, or a parameter given nothing it can be called with."""
+
+
+def named_function(raw: object) -> tuple[str, str] | None:
+    """``(module, name)`` of *raw*, a manifest's ``"<module>:<name>"``, such as
+    ``line_tools.short:drop_short``: a function of a module in the package's
+    ``sources/``. None when *raw* names none."""
+    module, colon, name = raw.partition(":") if isinstance(raw, str) else ("", "", "")
+    named = colon and all(part.isidentifier() and not keyword.iskeyword(part) for part in (*module.split("."), name))
+    return (module, name) if named else None
 
 
 def _jsonable(value: object) -> bool:

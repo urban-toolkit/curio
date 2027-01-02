@@ -225,11 +225,14 @@ For how the code is laid out, see [A node's logic is in its package's functions]
 | Sliders, menus, check boxes | [Widgets](USAGE.md#widgets), which the dashboard shows too |
 | Drawing, moving or removing things on a map | The [Map Editor](USAGE.md#the-map-editor-node) |
 | Designs or what-ifs side by side | [Scenarios](USAGE.md#scenarios) |
+| A form or a file of settings that hang together, such as those of a model's runs | A node that holds [a document of your own](AUTHORING-NODES.md#a-document-of-your-own) |
 | A table, a gallery of images, a video | Simple View |
 | The whole screen | The dataflow's [dashboard](USAGE.md#dashboards) |
 | Charts or glyphs placed on a map | A chart beside the map that follows what is picked, or shapes the map draws as a layer |
 
 A port's views are new nodes of these types. It brings no page or screen of its own, and it lays nothing over an Autark map. A [node type with its own interface](AUTHORING-NODES.md#tier-2-a-node-with-its-own-interface) is for what none of these views can do: agree on it on the page first.
+
+**Many cases of one step are lines of one document, and not scenarios.** When a method runs many times and only its settings differ, one node holds the cases in a document, each a line that says what it changes, and the views compare the rows it gives. A document also suits settings that nest, or that only go together in some ways, since its rules and the function that takes it say which. A few values are widgets. A scenario is a design or a what-if: it changes nodes of its own, and people look at it beside another.
 
 **Before you call a view done:**
 

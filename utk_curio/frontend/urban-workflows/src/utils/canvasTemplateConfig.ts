@@ -138,8 +138,10 @@ export function resolveEditorTabFlags(
   widgets: boolean;
   provenance: boolean;
 } {
-  const code = config?.hasCode ?? desc.hasCode;
-  const grammar = config?.hasGrammar ?? desc.hasGrammar;
+  // A node whose document runs holds that document and no code, whatever its
+  // settings say.
+  const code = desc.document ? false : config?.hasCode ?? desc.hasCode;
+  const grammar = desc.document ? true : config?.hasGrammar ?? desc.hasGrammar;
   const widgets = config?.hasWidgets ?? desc.hasWidgets;
   return {
     code,

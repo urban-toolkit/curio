@@ -150,6 +150,10 @@ def passed_on(output: dict) -> dict:
     return {k: v for k, v in output.items() if k in _INPUT_KEYS}
 
 
+#: The function that stands in the call of a document whose package is not here (:func:`sent_code`).
+NOBODYS_FUNCTION = "a_package:its_function"
+
+
 def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None, node=None) -> str:
     """*step*'s code as a run sends it: its widgets, its wired circles and its
     selection tags written in, as the canvas and the headless runner resolve
@@ -161,12 +165,20 @@ def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None, node=No
     JavaScript goes as written, as ``JavaScriptInterpreter.ts`` posts it (an
     indented ``import`` is no longer a module's own), and so does an Autark
     document, one only a browser runs among them, whose references resolve as
-    a spec's do. Raises ``CodeReferenceError`` for a reference that names
-    nothing."""
+    a spec's do. A document that a function of its package takes goes as the
+    call of it, in Python (``document_call.as_call``), and so does one of a
+    node no installed package provides, whose function nobody here knows: no
+    run sends that code, and it tells the node's stored result. Raises
+    ``CodeReferenceError`` for a reference that names nothing."""
     document = step.autk_data or step.role == "browser"
     language = "json" if document else "javascript" if step.engine == "javascript" else "python"
     node = node or next(n for n in plan.spec.nodes if n.id == step.node_id)
-    code = plan.spec.node_code(node, language, step.content, picked=picked)
+    try:
+        code = plan.spec.node_code(node, language, step.content, picked=picked)
+    except CodeReferenceError:
+        if step.role != "missing":
+            raise
+        code = plan.spec.node_code(replace(node, runs=NOBODYS_FUNCTION), language, step.content, picked=picked)
     return play_indent(code) if language == "python" else code
 
 

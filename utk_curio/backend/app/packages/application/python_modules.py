@@ -24,6 +24,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import dir_name_from_no
 from utk_curio.backend.app.packages.domain.versions import parse_version
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
+from utk_curio.backend.app.packages.repositories import grammars as packages_grammars
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.python_modules import (
     SOURCES_DIR,
@@ -270,12 +271,37 @@ def node_template(user_key: str | None, node_type: object, project_id: str | Non
         dir_name = _installed_dir_for(node_type, package_id, majors_by_pkg, pins)
         if dir_name is None:
             return None
-        with package_seed_lock(user_key):
+        with package_seed_lock(user_key, shared=True):
             manifest = load_package_manifest(package_dir(user_key, dir_name))
     except Exception as exc:  # noqa: BLE001 - a node whose template cannot be read lists nothing
         log.warning("Could not read the template of %s: %s", node_type, exc)
         return None
     return next((template for template in manifest.templates if template.template_id == template_id), None)
+
+
+def document_rules_for_node(
+    user_key: str | None, node_type: object, project_id: str | None = None, *, owners=None,
+) -> dict | None:
+    """The rules of the document a node of *node_type* holds, for the sandbox,
+    when a function of its package takes it (``domain/grammars.py``): a JSON
+    Schema, from the copy of the package :func:`modules_for_node` takes the
+    function from, with *owners* as there. None for any other node. Rules that
+    cannot be read, which an install refuses, are ``{}``, which every document
+    fits: the function still says what it cannot take. Never raises."""
+    if packages_templates.canonical_template_id(node_type).startswith(f"{BUILTIN_PACKAGE_ID}/"):
+        return None
+    user_key = _store_of_node(user_key, node_type, project_id, owners)
+    template = node_template(user_key, node_type, project_id)
+    if template is None or template.document_run is None:
+        return None
+    try:
+        dir_name = _node_dir_name(user_key, node_type, project_id)
+        with package_seed_lock(user_key, shared=True):
+            root = package_dir(user_key, dir_name)
+            return packages_grammars.rules(root, load_package_manifest(root).grammars[template.grammar_id])
+    except Exception as exc:  # noqa: BLE001 - resolution must never fail the execution
+        log.warning("Could not read the rules of the document of %s for a run: %s", node_type, exc)
+        return {}
 
 
 def _python_code(template) -> bool:

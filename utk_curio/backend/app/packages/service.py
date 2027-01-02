@@ -52,6 +52,7 @@ from utk_curio.backend.app.packages.application.libraries import (
 )
 from utk_curio.backend.app.packages.application.prune import prune_unreferenced_packages
 from utk_curio.backend.app.packages.application.python_modules import (
+    document_rules_for_node,
     module_index,
     modules_for_node,
     package_a_link_lacks,
@@ -236,6 +237,7 @@ __all__ = [
     "provision_declared_deps",
     "provision_python_deps",
     "prune_unreferenced_packages",
+    "document_rules_for_node",
     "module_index",
     "modules_for_node",
     "package_a_link_lacks",

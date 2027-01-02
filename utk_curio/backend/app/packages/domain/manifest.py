@@ -13,6 +13,7 @@ import re
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from datetime import (
     datetime,
@@ -38,6 +39,13 @@ from utk_curio.backend.app.packages.domain.download_on_first_use import (
     FIELD as DOWNLOAD_ON_FIRST_USE,
     DownloadOnFirstUseError,
     clean_download_on_first_use,
+)
+from utk_curio.backend.app.packages.domain.grammars import (
+    CURIOS as CURIOS_GRAMMARS,
+    FIELD as GRAMMARS,
+    GrammarManifest,
+    GrammarsError,
+    parse_grammars,
 )
 from utk_curio.backend.app.packages.domain.package_channel import normalize_distribution_channel
 from utk_curio.backend.app.packages.domain.package_id import (
@@ -353,13 +361,12 @@ class TemplateManifest:
     has_code: bool
     has_widgets: bool
     has_grammar: bool
-    grammar_id: str | None  # grammar adapter key (e.g. "vega-lite") when editor=="grammar"
+    grammar_id: str | None  # the grammar of its document: Curio's ("vega-lite") or one of its package's ``grammars``
     badge: str | None  # palette card badge label (e.g. "VEGA", "AUTK", "PACKAGE")
     source: str | None  # package-relative path to one optional starter file
     bidirectional: bool  # adds the third "in/out" handle for interaction-loop templates
     container_style: dict | None  # {"nodeWidth": int?, "nodeHeight": int?, "noContent": bool?, "disablePlay": bool?}
     has_provenance: bool | None  # explicit override for the provenance editor tab (defaults to true client-side)
-    grammar_dir: str | None
     widget_dir: str | None
     # ``dataflowCategories``: the tags and data types a dataflow with a node
     # of this template shows on the Projects rail, ``{"tags", "dataTypes"}``
@@ -392,6 +399,10 @@ class TemplateManifest:
     # where a selection of it names the fields it is keyed by (``keyFields``).
     # None when the template declares no view.
     view: tuple[str, ...] | None = None
+    # The function a document of this template is the argument of as its node
+    # runs, ``<module>:<name>``: its grammar is one its package brings
+    # (``domain/grammars.py``). None for every other template.
+    document_run: str | None = None
     # ``dataIconRefs``: the icon of each type of data a node of this template
     # can load, named as ``icon_ref`` names the template's. None when it names none.
     data_icon_refs: dict[str, str] | None = None
@@ -499,7 +510,6 @@ class TemplateManifest:
             bidirectional=bool(raw.get("bidirectional", False)),
             container_style=container_style_raw,
             has_provenance=has_provenance_raw,
-            grammar_dir=raw.get("grammarDir") if isinstance(raw.get("grammarDir"), str) else None,
             widget_dir=raw.get("widgetDir") if isinstance(raw.get("widgetDir"), str) else None,
             dataflow_categories=dataflow_categories,
             backend_handler=backend_handler_raw,
@@ -558,6 +568,9 @@ class PackageManifest:
     # ``tools``: what the package defines for the agents on a dataflow that
     # uses it to call (``domain/tools.py``), in the manifest's order.
     tools: tuple[ToolManifest, ...] = ()
+    # ``grammars``: the documents in words of its own that its nodes hold and
+    # run (``domain/grammars.py``), by id.
+    grammars: dict[str, GrammarManifest] = field(default_factory=dict)
 
     @property
     def dir_name(self) -> str:
@@ -696,8 +709,14 @@ def package_manifest_from_dict(raw: object, *, manifest_path: Path, dir_name: st
     dataflow_categories = _parse_dataflow_categories(raw.get(DATAFLOW_CATEGORIES), where=str(manifest_path))
     try:
         tools = parse_tools(raw.get(TOOLS), templates=[t.template_id for t in templates])
-    except ToolsError as exc:
+        grammars = parse_grammars(raw.get(GRAMMARS))
+    except (ToolsError, GrammarsError) as exc:
         raise ManifestError(f"{manifest_path}.{exc}") from exc
+    templates = [
+        _with_its_grammar(template, grammars, draws=behavior_script is not None,
+                          where=f"{manifest_path}.templates[{template.template_id!r}]")
+        for template in templates
+    ]
 
     return PackageManifest(
         package_id=package_id,
@@ -724,7 +743,38 @@ def package_manifest_from_dict(raw: object, *, manifest_path: Path, dir_name: st
         model=model,
         dataflow_categories=dataflow_categories,
         tools=tools,
+        grammars=grammars,
     )
+
+
+def _with_its_grammar(
+    template: TemplateManifest, grammars: dict[str, GrammarManifest], *, draws: bool, where: str,
+) -> TemplateManifest:
+    """*template* with the function its documents are given to, when its
+    grammar is one of its package's *grammars*. Such a node runs as a Python
+    code node does, so its template says so. In a package that brings
+    grammars, a name that is neither Curio's nor one of theirs is refused, but
+    where the package has an interface of its own (*draws*, its
+    ``behaviorScript``), which may read it. In one that brings none, nothing
+    reads the name."""
+    if template.grammar_id is None or template.grammar_id in CURIOS_GRAMMARS:
+        return template
+    grammar = grammars.get(template.grammar_id)
+    if grammar is None:
+        if draws or not grammars:
+            return template
+        known = ", ".join((*CURIOS_GRAMMARS, *grammars))
+        raise ManifestError(f"{where}.grammarId {template.grammar_id!r} is no grammar of Curio's and none of this "
+                            f"package's {GRAMMARS}: it knows {known}")
+    wanted = {"editor": "grammar", "behavior": "code", "engine": "python", "hasGrammar": True, "hasCode": False,
+              "backendHandler": None}
+    given = {"editor": template.editor, "behavior": template.behavior, "engine": template.engine,
+             "hasGrammar": template.has_grammar, "hasCode": template.has_code, "backendHandler": template.backend_handler}
+    for name, value in wanted.items():
+        if given[name] != value:
+            must = "be left out" if value is None else f"be {str(value).lower() if isinstance(value, bool) else value}"
+            raise ManifestError(f"{where}.{name} must {must}: {grammar.run} takes the document of its nodes")
+    return replace(template, document_run=grammar.run)
 
 
 def _parse_kind_and_model(raw: dict, *, where: str) -> tuple[str, ModelBlock | None]:

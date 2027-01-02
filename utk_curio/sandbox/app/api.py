@@ -1731,6 +1731,12 @@ def exec():
     # templates, from the user's package store (#468). Both paths stage them
     # into a folder of the run's own and make them importable for the run.
     package_modules = package_modules_util.shape(request.json.get('package_modules'))
+    # The rules of the document the node holds, a JSON Schema from its
+    # package, when a function of that package takes it: the run checks it by
+    # them (util/documents.py). None for every other node.
+    document_rules = request.json.get('document_rules')
+    if not isinstance(document_rules, dict):
+        document_rules = None
     # {name: {path or session, dataType}}: the inputs that are saved outputs of
     # the run's dataflow, with the file its owner's store holds, or outputs its
     # runs kept, with the kept session that made them, resolved by the backend
@@ -1775,6 +1781,7 @@ def exec():
                 **({"model_weights": model_weights} if model_weights else {}),
                 **({"visitor": True} if visitor else {}),
                 **({"tiles": tiles} if tiles else {}),
+                **({"document_rules": document_rules} if document_rules is not None else {}),
             )
         return execute_code(
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
@@ -1786,6 +1793,7 @@ def exec():
             **({"accounts": accounts_read} if accounts_read else {}),
             **({"model_weights": model_weights} if model_weights else {}),
             **({"tiles": tiles} if tiles else {}),
+            **({"document_rules": document_rules} if document_rules is not None else {}),
         )
 
     return _reply_when_run('/exec', node_type, run, key=stop_key)

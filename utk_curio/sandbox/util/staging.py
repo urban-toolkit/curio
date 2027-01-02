@@ -1014,6 +1014,21 @@ def stage_package_modules(package_modules, run_dir):
     return {"root": PACKAGE_MODULES_DIR, "names": staged} if staged else None
 
 
+#: The file a run's rules of a document are staged as, inside the run's own folder.
+DOCUMENT_RULES_FILE = "document_rules.json"
+
+
+def stage_document_rules(rules, run_dir):
+    """Write *rules*, the rules of the document a node's code gives to a
+    function of its package (``util/documents.py``), into *run_dir*, and return
+    the file's name there; None for a run that has none. The run's request names
+    the file, since a request is read a byte at a time."""
+    if rules is None:
+        return None
+    (Path(run_dir) / DOCUMENT_RULES_FILE).write_text(json.dumps(rules, ensure_ascii=False), encoding="utf-8")
+    return DOCUMENT_RULES_FILE
+
+
 #: Where a run's map tiles are linked, inside the run's own folder.
 TILES_DIR = "tiles"
 

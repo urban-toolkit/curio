@@ -13,12 +13,13 @@ import type { SelectionView } from "../../hook/useSelectionViews";
 import {
     describeEmptyInputs,
     describeReferenceProblems,
-    resolveReferences,
+    runsAsPython,
     waitsForData,
     withMenu,
     type CodeLanguage,
     type InputScope,
 } from "../../utils/references/codeReferences";
+import { nodeCode } from "../../utils/references/documentCall";
 
 const NO_INPUTS: InputScope[] = [];
 const NO_SLOTS: number[] = [];
@@ -42,6 +43,8 @@ type WidgetsEditorProps = {
     /** The grammar of a JSON document: in a Vega-Lite spec (`VEGA_LITE`), a
      * column's name is written escaped where Vega-Lite reads a field. */
     grammar?: string;
+    /** The function that takes the node's document as it runs (`DocumentRun`). */
+    run?: string;
     /** A reference that cannot be resolved: the run ends with this message. */
     onResolveError: (message: string) => void;
     /** The node's wired inputs, which its input and column references name. */
@@ -86,6 +89,7 @@ function WidgetsEditor({
     onValueChange,
     language,
     grammar,
+    run,
     onResolveError,
     inputs = NO_INPUTS,
     onReadInputs,
@@ -108,13 +112,13 @@ function WidgetsEditor({
         [widgets, inputs, selections],
     );
     const shown = useMemo(() => widgets.map((widget) => withMenu(widget, inputs)), [widgets, inputs]);
-    // Only Python code reads a menu.
-    const sources = language === "python" ? inputs : NO_INPUTS;
-    useEffect(() => onReadInputs?.(editing !== null && language === "python"), [editing, language]);
+    // Only what runs as Python reads a menu.
+    const sources = runsAsPython(language) ? inputs : NO_INPUTS;
+    useEffect(() => onReadInputs?.(editing !== null && runsAsPython(language)), [editing, language]);
 
     useEffect(() => {
         if (markersDirtyBypass.current) {
-            const { code, problems } = resolveReferences(String(userCode ?? ""), scope, language, grammar);
+            const { code, problems } = nodeCode(String(userCode ?? ""), scope, language, { grammar, run });
             if (emptyInputs.length > 0) onResolveError(describeEmptyInputs(emptyInputs, inputs));
             else if (problems.length > 0) onResolveError(describeReferenceProblems(problems));
             else sendReplacedCode(code);
@@ -129,11 +133,12 @@ function WidgetsEditor({
     }, []);
 
     // An empty Data waits for its data, which its own control says
-    // (waitsForData); a run still refuses it.
+    // (waitsForData); a run still refuses it. Where a document is no JSON is
+    // for its editor and its run to say: it is no reference.
     const problems = useMemo(
-        () => resolveReferences(String(userCode ?? ""), scope, language, grammar).problems
-            .filter((problem) => !waitsForData(problem, scope)),
-        [userCode, scope, language, grammar],
+        () => nodeCode(String(userCode ?? ""), scope, language, { grammar, run }).problems
+            .filter((problem) => problem.reference !== "" && !waitsForData(problem, scope)),
+        [userCode, scope, language, grammar, run],
     );
 
     const setValue = (name: string, value: any) => {

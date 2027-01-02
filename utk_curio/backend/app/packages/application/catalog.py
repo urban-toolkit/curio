@@ -6,6 +6,7 @@ parse, call and serialize and carry no rules; every function keeps its body.
 
 from __future__ import annotations
 
+import json
 import logging
 
 from utk_curio.backend.app.agents.domain import skills as skill_format
@@ -26,6 +27,7 @@ from utk_curio.backend.app.packages.repositories import (
     catalog_dir as packages_catalog_dir,
     publisher_record,
 )
+from utk_curio.backend.app.packages.repositories import grammars as packages_grammars
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.python_modules import module_names
 from utk_curio.backend.app.packages.repositories.skills import skill_folders
@@ -63,6 +65,23 @@ def _listing_payload(manifest: PackageManifest, folder) -> dict:
     return payload
 
 
+def _with_its_grammars(payload: dict, manifest: PackageManifest, folder) -> dict:
+    """*payload* with ``grammars``, for a package that brings some: by id, the
+    function that takes a document of each (``run``) and its rules, by which
+    the page's editor suggests and checks, as JSON text, which keeps the order
+    their author gave the names. A grammar whose rules cannot be read, which
+    an install refuses, is left without them."""
+    grammars = {}
+    for grammar in manifest.grammars.values():
+        grammars[grammar.grammar_id] = {"run": grammar.run}
+        try:
+            rules = packages_grammars.rules(folder, grammar)
+            grammars[grammar.grammar_id]["rules"] = json.dumps(rules, ensure_ascii=False, separators=(",", ":"))
+        except (packages_grammars.GrammarsError, OSError) as exc:
+            log.warning("The editor goes without the rules of %s's grammar %s: %s", folder, grammar.grammar_id, exc)
+    return {**payload, "grammars": grammars} if grammars else payload
+
+
 def _with_catalog_flags(payload: dict) -> dict:
     """*payload* with each template flag (``TEMPLATE_FLAGS``) the catalog's copy
     of a template declares set on it, as ``templates.template_flags`` reads
@@ -97,7 +116,7 @@ def installed_package_payloads(user_key: str, kind: str | None = None, *, usage:
             store[package_path.name] = manifest
             if kind is not None and manifest.kind != kind:
                 continue
-            out.append(_with_catalog_flags(_listing_payload(manifest, package_path)))
+            out.append(_with_catalog_flags(_with_its_grammars(_listing_payload(manifest, package_path), manifest, package_path)))
     # Newest ``manifest.createdAt`` first - canonical authoring time / ordering.
     out.sort(
         key=lambda p: (-int(p.get("createdAtMs") or 0), p.get("dirName") or ""),
@@ -117,7 +136,8 @@ def dataflow_package_payloads(owners) -> list[dict]:
     :func:`installed_package_payloads` and in its order, each ``readOnly``.
     A canvas of the dataflow that is not its owner's, an invited editor's or
     a watcher's, draws the nodes of a package it does not hold from these.
-    Manifests only: nothing is copied or written. ``importableModules`` names
+    Manifests, and the rules of the grammars they bring, only: nothing is
+    copied or written. ``importableModules`` names
     the modules a node of the package can import, each with the package that
     ships it (``python_modules.importable_modules``): a node saved from such a
     canvas names that package among its needs (``factory_install``).
@@ -144,8 +164,8 @@ def dataflow_package_payloads(owners) -> list[dict]:
             except ManifestError as exc:
                 log.warning("Skipping malformed package %s: %s", package_path.name, exc)
                 continue
-            payload = _with_catalog_flags(_listing_payload(manifest, package_path))
-            # The manifest's, and nothing else of the folder.
+            payload = _with_catalog_flags(_with_its_grammars(_listing_payload(manifest, package_path), manifest, package_path))
+            # The manifest's, and nothing else of the folder but the rules its nodes' editors read.
             payload.pop("readme", None)
             payload["readOnly"] = True
             payload["importableModules"] = packages_python_modules.importable_modules(

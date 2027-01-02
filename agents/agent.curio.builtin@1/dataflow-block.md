@@ -18,6 +18,10 @@ Node code keys saved in API Settings, each with the host it is for, how that hos
 
 The template of the node being written, with its whole description:
 
+## rules
+
+It holds a document in JSON, where the chip of an input, a widget or a selection can stand for a value. As the node runs, this function of its package takes the document, and the run names each mistake in it with its place. The rules the document fits, a JSON Schema, follow it:
+
 ## starter
 
 Its starter:
@@ -49,6 +53,10 @@ the files of {count} datasets
 ## left-out-description
 
 {count} more characters of its description
+
+## left-out-rules
+
+the rules of its document, {count} characters
 
 ## left-out-starter
 

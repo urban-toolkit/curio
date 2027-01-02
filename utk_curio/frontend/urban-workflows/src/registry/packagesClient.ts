@@ -55,6 +55,7 @@ import {
 } from './nodeRegistry';
 import { registryFiller } from './registryFiller';
 import type {
+  DocumentRun,
   HandleDef,
   NodeCategory,
   NodeDescriptor,
@@ -112,6 +113,12 @@ interface RawPackageTemplate {
   view?: TemplateView | null;
 }
 
+/** A grammar a package brings, its rules as JSON text. */
+interface RawGrammar {
+  run: string;
+  rules?: string;
+}
+
 interface RawPackage {
   packageId: string;
   major: number;
@@ -122,6 +129,8 @@ interface RawPackage {
   license: string | null;
   permissions: string[];
   templates: RawPackageTemplate[];
+  /** The grammars it brings, by id, when it brings some. */
+  grammars?: Record<string, RawGrammar>;
   /** Path (relative to package dir) of a pre-built JS bundle to load before
    *  descriptor build. Registers this package's behavior hooks via
    *  `window.curio.registerBehavior`. See docs/EXTENDING.md §5. */
@@ -217,7 +226,15 @@ function portCardinalityIconType(ports: PortDef[]): '1' | '2' | 'N' | undefined 
   return ports.length > 1 ? '2' : '1';
 }
 
+/** How the document of a node of *template* runs, when *pkg* brings its grammar. */
+function documentRun(pkg: RawPackage, template: RawPackageTemplate): DocumentRun | undefined {
+  const grammar = template.grammarId ? pkg.grammars?.[template.grammarId] : undefined;
+  if (!grammar) return undefined;
+  return { run: grammar.run, ...(grammar.rules ? { rules: JSON.parse(grammar.rules) } : {}) };
+}
+
 function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: number): NodeDescriptor {
+  const document = documentRun(pkg, template);
   const inputPorts = template.inputPorts.map(asPortDef);
   const outputPorts = template.outputPorts.map(asPortDef);
 
@@ -325,6 +342,7 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
     ...(template.backendHandler ? { backendHandler: template.backendHandler } : {}),
     ...(normalizeWidgets(template.widgets).length > 0 ? { widgets: normalizeWidgets(template.widgets) } : {}),
     ...(template.grammarId ? { grammarId: template.grammarId } : {}),
+    ...(document ? { document } : {}),
     ...(template.behavior ? { behavior: template.behavior } : {}),
     ...(template.loadsDataset === true ? { loadsDataset: true } : {}),
     ...(template.dataIconRefs ? { dataIconRefs: template.dataIconRefs } : {}),

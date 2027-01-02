@@ -150,7 +150,7 @@ A run leaves out the nodes below one that needs a package. Each reads **Not run*
 
 ### Functions a node can call
 
-The header above a node's code lists, under **Functions**, what its code can call: the functions the modules of its package offer, then those of the packages in its `dependencies.packages`, but not of the packages those name in turn, then Curio's own, which need no import ([USAGE.md](USAGE.md#inside-a-node)). A module offers the functions its `__all__` names, else every public function it defines ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)). An Accumulated Shadow node lists `accumulated_shadow(value, season, model, output_file)` and `season_factor(season)` under `deep_umbra`, then Rasterization's under its `scout_rasters` modules. Hover a function to read its call and the first paragraph of its docstring; click it to write its call at the cursor, with its import line when the code lacks it. On a dataflow you edit at its owner's invitation, a node of a package the owner added lists the functions of the owner's copy, which your runs import. **View details** on a package lists the same functions under **Modules**, with what each one does.
+The header above a node's code lists, under **Functions**, what its code can call: the functions the modules of its package offer, then those of the packages in its `dependencies.packages`, but not of the packages those name in turn, then Curio's own, which need no import ([USAGE.md](USAGE.md#inside-a-node)). A module offers the functions its `__all__` names, else every public function it defines ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)). An Accumulated Shadow node lists `accumulated_shadow(value, season, model, output_file)` and `season_factor(season)` under `deep_umbra`, then Rasterization's under its `scout_rasters` modules. Hover a function to read its call and the first paragraph of its docstring; click it to write its call at the cursor, with its import line when the code lacks it. Above a document in a package's own words, it lists the one function that takes the document. On a dataflow you edit at its owner's invitation, a node of a package the owner added lists the functions of the owner's copy, which your runs import. **View details** on a package lists the same functions under **Modules**, with what each one does.
 
 ---
 
@@ -167,6 +167,8 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 5. After the save, the canvas node is rebound to the new package's kind. A node on someone else's dataflow stays as it is ([below](#on-someone-elses-dataflow)).
 
 The copy is a node of the kind you saved: a chart or a map draws its document, and a copy of a Simple View, a Data Pool, a Map Editor, a Data Summary, a Note or a JavaScript node works as that node does. A new node of the saved kind opens with the code, the document or the words the node held, and with its widgets' values as defaults, a Simple View's Time column among them. A Note's color, the image column picked in a Simple View and the two **Conflict** choices of a Data Pool are not saved with it.
+
+A node that holds a document in its package's own words is saved into that package only: its rules and the function that takes it are there.
 
 A new package from a node whose code loads one of your models (`curio_load_model("<id>")`) is a model package: it holds a copy of that model's weights and its `model` block, it is in the [Model Catalog](MODEL-CATALOG.md) rather than the Node Catalog, and its node names the new package's id.
 
@@ -300,6 +302,8 @@ A template whose nodes load a dataset into the dataflow declares `"loadsDataset"
 
 A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`, as the Vega-Lite and Autark nodes, the Vega-Lite package's charts and Media's Mosaic Map do, with `keyFields`, where the node's document names the fields a selection of the view is keyed by. The agents see such a node's view with `view.picture` and select in it with `view.select`, by the first of those fields, or in a Vega-Lite or Autark node as its grammar's selections name it ([Agent tools](AGENT-TOOLS.md#the-tools)); a view that names none takes no selection. The package ships a views skill for a view its own behavior draws; Curio's own skills serve one a built-in behavior draws ([Extending Curio](EXTENDING.md#9-writing-a-skill)).
 
+A package can bring **grammars** of its own, in `grammars`: documents in its own words, which its nodes hold in place of code. Each names a file of rules in the package's `grammars/` folder, a JSON Schema, and the function of the package's modules that takes such a document as the node runs. The node's editor suggests and underlines by the rules, and a run checks the document by them ([A document of your own](AUTHORING-NODES.md#a-document-of-your-own)).
+
 A template's `"iconRef"` names its icon, any solid or brands icon of Font Awesome, as `fa-solid:<name>` or `fa-brands:<name>`. The palette and the node show it. A template whose nodes load a dataset can also name an icon for each type of data with `"dataIconRefs"`, as Data Loading does, and a node's icon carries the one of its data as a small badge:
 
 ```json
@@ -355,6 +359,8 @@ A package you save or import lands in your package store:
   manifest.json
   sources/
     <template-id>.{py,js,...}
+  grammars/
+    <name>.json                  ← when the package brings grammars
   skills/
     <name>/SKILL.md
   tools.md                       ← when the package defines tools

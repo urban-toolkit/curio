@@ -331,7 +331,9 @@ def dataset_paths():
     ``modelWeights`` as ``node_exec.resolve_fetched_weights_for`` does for
     them, ``packageModules`` as
     ``node_exec.resolve_package_modules`` does for the node's package, as
-    that user or the shared guest, and ``tiles`` as ``run_tiles.look`` finds and
+    that user or the shared guest, ``documentRules`` as
+    ``node_exec.resolve_document_rules`` does for a node whose document runs,
+    and ``tiles`` as ``run_tiles.look`` finds and
     brings them for ``curio_load_tiles`` calls, or ``tilesRefused``, what the
     node would say instead. Ids that do not resolve are simply absent,
     matching production's fail-open behaviour.
@@ -347,6 +349,7 @@ def dataset_paths():
     from utk_curio.backend.app.execution.node_exec import (
         parse_input_slots,
         resolve_dataset_paths,
+        resolve_document_rules,
         resolve_fetched_weights_for,
         resolve_models_for,
         resolve_package_modules,
@@ -388,6 +391,7 @@ def dataset_paths():
     return jsonify({
         "paths": paths, "formats": formats, "collections": collections, "mediaDir": media_dir,
         "models": models, "modelWeights": model_weights, "packageModules": package_modules,
+        "documentRules": resolve_document_rules(body.get("nodeType"), user_key, body.get("dataflow_id")),
         "tiles": brought.tiles, "tilesRefused": str(brought.refused) if brought.refused else None,
     }), 200
 

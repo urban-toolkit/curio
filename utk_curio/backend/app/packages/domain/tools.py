@@ -25,6 +25,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 
+from utk_curio.backend.app.packages.domain.function_nodes import named_function
 from utk_curio.backend.app.packages.domain.package_id import TEMPLATE_ID_RE
 
 #: The manifest's field.
@@ -257,12 +258,11 @@ def _plain_text(raw: object, most: int, where: str) -> str:
 
 
 def _function(raw: object, where: str) -> tuple[str, str]:
-    module, colon, function = raw.partition(":") if isinstance(raw, str) else ("", "", "")
-    names = [*module.split("."), function]
-    if not colon or not all(name.isidentifier() and not keyword.iskeyword(name) for name in names):
+    function = named_function(raw)
+    if function is None:
         raise ToolsError(f"{where} must be '<module>:<name>', a function of a module in the package's sources/, "
                          f"not {raw!r}")
-    return module, function
+    return function
 
 
 def _rows(raw: object, effect: str, where: str) -> ToolRows:

@@ -10,7 +10,9 @@ node saved outside its package keeps the functions its code calls
 dataflow can need a package only its owner has
 (:func:`owners_packages_it_needs`): the shared catalog's copy comes with the
 save, and a save that the catalog cannot serve is refused
-(:func:`refuse_what_only_the_owner_has`).
+(:func:`refuse_what_only_the_owner_has`). A node whose document only its own
+package reads is saved into no other
+(:func:`refuse_a_document_of_another_package`).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from utk_curio.backend.app.packages.application import (
 )
 from utk_curio.backend.app.packages.domain.dependency_scanner import scan_imports_for_filename
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+from utk_curio.backend.app.packages.domain.grammars import CURIOS as CURIOS_GRAMMARS
 from utk_curio.backend.app.packages.builder.factory import (
     BuiltArchive,
     ModelSource,
@@ -320,6 +323,26 @@ def refuse_a_need_both_ways(
             )
 
 
+def refuse_a_document_of_another_package(user_key: str, draft: dict, existing_dir: Path | None) -> None:
+    """Refuse a draft that saves a node into a package that does not bring
+    the grammar of the node's document (``domain/grammars.py``): its rules and
+    the function that takes it are another package's, whose node it stays."""
+    manifest = draft.get("manifest")
+    saved_from, templates = draft.get("savedFrom"), manifest.get("templates") if isinstance(manifest, dict) else None
+    if not isinstance(saved_from, str) or not isinstance(templates, list):
+        return
+    installed = packages_store_reads._read_manifest(user_key, existing_dir.name) if existing_dir is not None else None
+    known = {*CURIOS_GRAMMARS, *(getattr(installed, "grammars", None) or {})}
+    for template in templates:
+        grammar = template.get("grammarId") if isinstance(template, dict) else None
+        if isinstance(grammar, str) and template.get("behavior") == "code" and grammar not in known:
+            owner = packages_package_skills.package_name(user_key, saved_from)
+            raise PackageServiceError(
+                f"This node's document is written in the words of {owner}, whose functions read it, so it cannot be "
+                f"saved into another package. Duplicate the node to have the document twice."
+            )
+
+
 def refuse_read_only_draft(user_key: str, manifest_raw: object) -> None:
     """Refuse a draft whose manifest says ``readOnly`` — or whose installed target does.
 
@@ -394,6 +417,7 @@ def _build_into(user_key: str, draft: dict, folder: Path, *, to_install: bool = 
     such a package, and says which of them the shared catalog adds with it.
     """
     existing_dir = installed_dir_for_draft(user_key, draft.get("manifest"))
+    refuse_a_document_of_another_package(user_key, draft, existing_dir)
     draft = depending_on_the_packages_it_calls(user_key, preserve_unedited_sources(draft, existing_dir))
     hers = owners_packages_it_needs(user_key, draft, existing_dir)
     lacked = [

@@ -41,7 +41,7 @@ from utk_curio.backend.app.datasets.domain.constants import is_layer_group_id, l
 from utk_curio.backend.app.datasets.domain.layer_group import group_base_title, ids_read, layer_group_formats
 from utk_curio.backend.app.datasets.domain.provenance import catalog_item_is_computed_provenance
 from utk_curio.backend.app.collaboration import dataflow_docs
-from utk_curio.backend.app.execution import workflow_spec
+from utk_curio.backend.app.execution import document_call, workflow_spec
 from utk_curio.backend.app.execution.code_references import (
     effective_value, is_picked, normalize_widgets, picked_choices, resolve_references, waits_for_data,
 )
@@ -1963,7 +1963,9 @@ def _document_refusal(
     Solve's document check says it (``document_validation``), or None; None
     for any other content. Its fields are not held to columns: a proposal's
     run is never handed its inputs' columns (DEC-063). Nor is an input it
-    draws as map tiles held to the node's: the node may be wired after."""
+    draws as map tiles held to the node's: the node may be wired after. Of a
+    document a function of the node's package takes, only where it is no JSON
+    (``execution/document_call.py``): its run says the rest."""
     if not isinstance(node_type, str) or not node_type or not isinstance(code, str):
         return None
     from utk_curio.backend.app.packages import service as packages_services
@@ -1973,6 +1975,10 @@ def _document_refusal(
     except Exception:  # noqa: BLE001 - an unreadable roster falls to the offline tables
         templates = {}
     grammar_id = workflow_spec.grammar_id_of(node_type, templates)
+    run = workflow_spec.document_run_of(node_type, templates)
+    if run is not None:
+        _call, mistake = document_call.as_call(code, run)
+        return mistake and document_validation.refusal_text(node_type, {"detail": mistake}, grammar_id=grammar_id)
     grammar = document_validation.grammar_of(node_type, grammar_id)
     if grammar is None:
         return None
@@ -2053,7 +2059,9 @@ def _chip_context(spec: dict | None, node_id: object = None, widgets=None, *, wi
         return None
 
 
-def _reference_problems(code: str, current: str, engine: str | None, chips: dict | None) -> list[str]:
+def _reference_problems(
+    code: str, current: str, engine: str | None, chips: dict | None, *, run: str | None = None,
+) -> list[str]:
     """The run's own words for each reference in *code*, an agent's code for
     a node, that the node's run would refuse: what
     ``code_references.resolve_references`` says over the node's chips
@@ -2061,11 +2069,14 @@ def _reference_problems(code: str, current: str, engine: str | None, chips: dict
     calls it, each once, in the code's order. None for content that is no
     code (no *engine*: a chart's or a map's spec, which
     :func:`_document_refusal` judges), and none where the dataflow cannot be
-    read (no *chips*). As the editor marks a node's chips, an empty Data
+    read (no *chips*). A document that *run*, a function of its package,
+    takes is read as that call, as its run reads it. As the editor marks a node's chips, an empty Data
     waiting for its data is not the code at fault (``waits_for_data``); and a
     reference the node's code holds now (*current*) is the user's own, however
     often *code* reads it. A node with no Widgets tab (*chips*' ``widgetsTab``
     false) is told so, as its run tells it."""
+    if run is not None:
+        code, current, engine = document_call.as_call(code, run)[0], document_call.as_call(current, run)[0], "python"
     if engine is None or chips is None:
         return []
     # The language a run resolves the code in (``run_engine.sent_code``).

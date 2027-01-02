@@ -3,7 +3,7 @@ import styles from "./WidgetTags.module.css";
 import { useTooltipContent } from "../../tooltip/useTooltipContent";
 import { ChipPreviewTip, FunctionPreview } from "./ChipPreview";
 import { ChipPreviewContext, type ChipPreviewSource } from "./chipPreviewSource";
-import { CURIO_FUNCTIONS, FUNCTION_HOW, FUNCTION_HOW_IMPORT, type FunctionGroup } from "./functionCalls";
+import { CURIO_FUNCTIONS, FUNCTION_HOW, FUNCTION_HOW_IMPORT, FUNCTION_TAKES_DOCUMENT, type FunctionGroup } from "./functionCalls";
 import type { OfferedFunctionPayload } from "../../../services/packages/types";
 import {
   INPUT_REF_MIME,
@@ -745,21 +745,24 @@ function InputsChips({
  * with its call and what it does (FunctionPreview), and a click that writes
  * its call at the cursor, with its import line when the code lacks it
  * (*onInsert*, `functionCalls.insertFunctionCall`). It does not drag: a call
- * is not a chip.
+ * is not a chip. Above a document (*takesDocument*), the function that takes
+ * it, whose call nobody writes.
  */
 function FunctionTag({
   fn,
   module,
+  takesDocument,
   onInsert,
   disabled,
 }: {
   fn: OfferedFunctionPayload;
   module: string | null;
+  takesDocument: boolean;
   onInsert?: (fn: OfferedFunctionPayload, module: string | null) => void;
   disabled: boolean;
 }) {
-  const how = module ? FUNCTION_HOW_IMPORT : FUNCTION_HOW;
-  const preview = useTooltipContent(<FunctionPreview fn={fn} module={module} />);
+  const how = takesDocument ? FUNCTION_TAKES_DOCUMENT : module ? FUNCTION_HOW_IMPORT : FUNCTION_HOW;
+  const preview = useTooltipContent(<FunctionPreview fn={fn} module={module} how={how} />);
   const insert = () => {
     if (!disabled) onInsert?.(fn, module);
   };
@@ -792,14 +795,17 @@ function FunctionTag({
  * Functions: a line per module that offers a function the node's code can
  * call, the module's name, then a tag per function, in the order its
  * `__all__` names them; the node's own package's modules first, then those of
- * the packages it depends on, then Curio's own, which need no import.
+ * the packages it depends on, then Curio's own, which need no import. Above a
+ * document (*takesDocument*), the one function that takes it.
  */
 function FunctionsChips({
   groups,
+  takesDocument,
   onInsert,
   disabled,
 }: {
   groups: FunctionGroup[];
+  takesDocument: boolean;
   onInsert?: (fn: OfferedFunctionPayload, module: string | null) => void;
   disabled: boolean;
 }) {
@@ -815,7 +821,7 @@ function FunctionsChips({
             </span>
             <span className={styles.functionTags}>
               {group.functions.map((fn) => (
-                <FunctionTag key={fn.name} fn={fn} module={group.module} onInsert={onInsert} disabled={disabled} />
+                <FunctionTag key={fn.name} fn={fn} module={group.module} takesDocument={takesDocument} onInsert={onInsert} disabled={disabled} />
               ))}
             </span>
           </div>
@@ -864,6 +870,8 @@ const CATEGORY_NAME_ATTRIBUTES: Partial<Record<StripCategory, string>> = {
  * - Functions, in code: what its code can call (*functions*, the node's list
  *   as `services/packages/nodeFunctions` reads it), a line per module, then
  *   Curio's own (`FunctionsChips`); a click writes a call (*onInsertFunction*).
+ *   Above a document that runs (*language* `document`), the one function that
+ *   takes it.
  * - Scenarios, in a spec (*language* `json`) whose node receives an edge from a
  *   scenario box: in a Vega-Lite spec the boxes' swatches, text colors and
  *   order, then, in a Vega-Lite or an Autark spec, a tag per input in its color
@@ -932,14 +940,16 @@ export function ReferenceStrip({
             nodeId={nodeId}
             inputs={inputs}
             stacked={stacked}
-            code={!spec}
+            code={!spec && language !== "document"}
             onInsert={onInsert}
             onLoadColumns={onLoadColumns}
             disabled={disabled}
           />
         );
       case "functions":
-        return <FunctionsChips groups={functions} onInsert={onInsertFunction} disabled={disabled} />;
+        return (
+          <FunctionsChips groups={functions} takesDocument={language === "document"} onInsert={onInsertFunction} disabled={disabled} />
+        );
       case "scenarios":
         return <ScenarioChips inputs={inputs} lists={vegaLite} onInsert={onInsert} disabled={disabled} />;
       case "widgets":

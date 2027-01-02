@@ -343,8 +343,9 @@ def _dep_route(has_backend: bool, has_warm_python: bool) -> tuple[str, str]:
     """dev/97: THE routing rule, one core with two manifest adapters below —
     ``"overlay"`` for a backend-bearing package (handlers are the consumer;
     workers see PYTHONPATH), ``"both"`` when the same manifest ALSO carries a
-    python-engine ``hasCode`` template (its node code runs in the warm
-    sandbox, which cannot see overlays), ``"host"`` when there is no backend.
+    python-engine ``hasCode`` template, or one whose document a function of the
+    package takes (its node code runs in the warm sandbox, which cannot see
+    overlays), ``"host"`` when there is no backend.
     Derived — no new schema key; ``dependencies.python`` stays the one
     declaration."""
     if not has_backend:
@@ -363,7 +364,7 @@ def dep_destinations(manifest) -> tuple[str, str]:
     """The routing rule over a TYPED ``PackageManifest``."""
     return _dep_route(
         manifest.backend is not None,
-        any(t.engine == "python" and t.has_code for t in manifest.templates),
+        any(t.engine == "python" and (t.has_code or t.document_run) for t in manifest.templates),
     )
 
 
@@ -372,10 +373,12 @@ def dep_destinations_raw(manifest: Mapping[str, Any]) -> tuple[str, str]:
     composer's input) — same core, so the card can never disagree with the
     promote (the A15 one-spelling rule)."""
     templates = manifest.get("templates") or []
+    grammars = manifest.get("grammars")
+    brought = list(grammars) if isinstance(grammars, Mapping) else []
     return _dep_route(
         bool(manifest.get("backend")),
         any(isinstance(t, dict) and t.get("engine") == "python"
-            and bool(t.get("hasCode")) for t in templates),
+            and (bool(t.get("hasCode")) or t.get("grammarId") in brought) for t in templates),
     )
 
 

@@ -212,8 +212,12 @@ def functions_on_the_node(user_key: str, node_type: object, project_id: str | No
     is, for a Python node, :func:`node_functions`'s modules that offer a
     function or carry a problem, its own package's first. Each function is
     ``{"name", "call", "doc", "insert"}``: its signature, the first paragraph
-    of its docstring, and the call a click on it writes."""
+    of its docstring, and the call a click on it writes. A node that holds a
+    document a function of its package takes (``TemplateManifest.document_run``)
+    lists that one alone, with no ``insert``: nobody writes its call."""
     template = packages_python_modules.node_template(user_key, node_type, project_id, owners=owners)
+    if template is not None and template.document_run is not None:
+        return _function_of_the_document(user_key, node_type, project_id, owners, template.document_run)
     code = template is not None and packages_templates.template_content_kind(template) == packages_templates.CONTENT_KIND_CODE
     engine = template.engine if code else None
     if engine not in curio_functions_page.ENGINES:
@@ -227,6 +231,18 @@ def functions_on_the_node(user_key: str, node_type: object, project_id: str | No
                     "functions": [{**_read_row(f), "insert": f.required_call} for f in functions],
                 })
     return {"engine": engine, "curio": _curio_functions(engine), "modules": modules}
+
+
+def _function_of_the_document(user_key: str, node_type: object, project_id: str | None, owners, run: str) -> dict:
+    """:func:`functions_on_the_node`'s list for a node whose document *run*,
+    ``<module>:<name>``, takes."""
+    named, _, name = run.partition(":")
+    modules = [
+        {"package": package, "module": module, "problem": problem,
+         "functions": [_read_row(f) for f in functions if f.name == name]}
+        for package, module, problem, functions in _node_modules(user_key, node_type, project_id, owners) if module == named
+    ]
+    return {"engine": "python", "curio": [], "modules": modules}
 
 
 def package_modules_functions(user_key: str, dir_name: str) -> dict:

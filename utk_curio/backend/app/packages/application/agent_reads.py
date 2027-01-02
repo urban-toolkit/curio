@@ -19,6 +19,7 @@ from utk_curio.backend.app.packages.application import (
     function_nodes as packages_function_nodes,
     package_dependencies as packages_dependencies,
     project_packages as packages_project_packages,
+    python_modules as packages_python_modules,
     starters as packages_starters,
     store_reads as packages_store_reads,
     templates as packages_templates,
@@ -146,22 +147,30 @@ def template_landscape(user_key: str, project_id: str, *, editor_key: str | None
 def template_for_writing(user_key: str, project_id: str, node_type: object) -> dict | None:
     """The template a node of *node_type* is made from, as a run that writes
     the node's code reads it: ``{"id", "label", "description", "starter",
-    "language", "functions"}``. The id, label and whole description are the
-    project's roster entry's, the starter the starters feed's
+    "language", "functions", "rules"}``. The id, label and whole description
+    are the project's roster entry's, the starter the starters feed's
     (``starters.template_starter``), and the functions those the node's code
-    can import (``function_nodes.node_functions``). None for a type the
-    project's roster does not hold."""
+    can import (``function_nodes.node_functions``). *rules* is None, but for
+    a node that holds a document of its package's grammar: then the
+    grammar's JSON Schema as text, and the one function is the one that takes
+    the document. None for a type the project's roster does not hold."""
     entry, _error = packages_templates.resolve_template(user_key, project_id, node_type)
     if entry is None:
         return None
     starter, language = packages_starters.template_starter(user_key, project_id, entry["id"])
+    rules = packages_python_modules.document_rules_for_node(user_key, node_type, project_id)
+    functions = (
+        packages_function_nodes.node_functions(user_key, node_type, project_id) if rules is None
+        else packages_function_nodes.functions_on_the_node(user_key, node_type, project_id)["modules"]
+    )
     return {
         "id": entry["id"],
         "label": entry.get("label") or entry["id"],
         "description": entry.get("description") or "",
         "starter": starter,
         "language": language,
-        "functions": packages_function_nodes.node_functions(user_key, node_type, project_id),
+        "functions": functions,
+        "rules": None if rules is None else json.dumps(rules, ensure_ascii=False, separators=(",", ":")),
     }
 
 

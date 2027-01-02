@@ -294,6 +294,7 @@ def execute_isolated(
     visitor=False,
     tiles=None,
     output_session=None,
+    document_rules=None,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
 
@@ -325,6 +326,10 @@ def execute_isolated(
     the packages it depends on. The package store is out of the
     child's reach, so they are staged into the scratch directory, as models
     are, and the child makes that folder importable for the run.
+
+    *document_rules* are the rules of the document the node's code gives to a
+    function of its package (``util/documents.py``), staged as a file of the
+    scratch directory: the child alone works through them.
 
     *input_slots* are the wired circles, in circle order: the value on circle k
     is the code's ``input_k``, as in process.
@@ -391,6 +396,7 @@ def execute_isolated(
         staged_models = staging.stage_model_dirs(models or {}, scratch_dir)
         # So are the package's modules, the in-process path's way too.
         staged_modules = staging.stage_package_modules(package_modules, scratch_dir)
+        staged_rules = staging.stage_document_rules(document_rules, scratch_dir)
         try:
             staged_tiles = staging.stage_source_tiles(tiles, scratch_dir)
         except staging.TilesNotStaged as refused:
@@ -408,6 +414,7 @@ def execute_isolated(
             models=staged_models,
             model_weights=model_weights,
             package_modules=staged_modules,
+            document_rules=staged_rules,
             dataset_formats=dataset_formats,
             collections=collections,
             media_dir=media_dir,

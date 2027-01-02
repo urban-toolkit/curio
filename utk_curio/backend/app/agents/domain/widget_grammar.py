@@ -458,7 +458,8 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     :func:`template_problems`, set over *template_widgets*, its template's,
     by name). A node whose template holds no widgets (``hasWidgets``), such
     as a Map Editor, takes none; nor does a chart's or a map's spec, whose
-    document check reads only the widgets its node holds: either is told so
+    document check reads only the widgets its node holds, where a document
+    that runs (``runs``) is read with them: either is told so
     before any widget's form is judged. A name the node holds is refused,
     since its code reads that one; and the node holds no more than
     :data:`MAX_WIDGETS` in all. *raw* None, or an empty list, declares none
@@ -468,7 +469,7 @@ def content_widgets(entry: dict, raw: object, held: list, template_widgets: list
     label = entry.get("label") or entry.get("id")
     if not entry.get("hasWidgets"):
         return [], [agent_text.message("solve.widgets-not-held", label=label)]
-    if entry.get("contentKind") == CONTENT_KIND_GRAMMAR:
+    if entry.get("contentKind") == CONTENT_KIND_GRAMMAR and not entry.get("runs"):
         return [], [agent_text.message("solve.widgets-in-a-spec", label=label)]
     written, problems = read_widgets(raw, "widgets")
     problems = problems or template_problems(written, template_widgets, "widgets")

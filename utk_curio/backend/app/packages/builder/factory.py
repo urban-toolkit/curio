@@ -97,6 +97,7 @@ from utk_curio.backend.app.packages.domain.manifest import (
 from utk_curio.backend.app.packages.domain.package_id import TEMPLATE_ID_RE
 import tempfile
 from utk_curio.backend.app.packages.repositories.archive import is_non_content_filename
+from utk_curio.backend.app.packages.repositories.grammars import GRAMMARS_DIR, refusal as grammars_refusal
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.tools import TOOLS_FILE, refusal as tools_refusal
 from utk_curio.backend.app.packages.domain.python_modules import SOURCES_DIR, module_names_in
@@ -622,23 +623,24 @@ class _Prepared:
         return f"{self.manifest.dir_name}-{self.manifest.version}.curio.zip"
 
 
-def _refuse_unusable_tools(prepared: _Prepared) -> None:
-    """Refuse a draft whose files do not hold the tools its manifest defines,
-    as an install of it would (``tools.refusal``): the ``tools.md`` and the
-    modules the package it is saved into carries forward, beside the sources
-    the draft writes."""
+def _refuse_unusable_tools_and_grammars(prepared: _Prepared) -> None:
+    """Refuse a draft whose files do not hold the tools and the grammars its
+    manifest names, as an install of it would (``tools.refusal``,
+    ``grammars.refusal``): the ``tools.md``, the rules and the modules the
+    package it is saved into carries forward, beside the sources the draft
+    writes."""
     files = dict(prepared.base.files) if prepared.base else {}
-    if not prepared.manifest.tools and TOOLS_FILE not in files:
+    if not prepared.manifest.tools and TOOLS_FILE not in files and not prepared.manifest.grammars:
         return
     files.update({f"{SOURCES_DIR}/{entry['filename']}": entry["code"].encode("utf-8")
                   for entry in prepared.sources.values()})
     with tempfile.TemporaryDirectory() as td:
         for name, body in files.items():
-            if name == TOOLS_FILE or name.startswith(f"{SOURCES_DIR}/"):
+            if name == TOOLS_FILE or name.startswith((f"{SOURCES_DIR}/", f"{GRAMMARS_DIR}/")):
                 path = Path(td) / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(body)
-        reason = tools_refusal(Path(td), prepared.manifest)
+        reason = tools_refusal(Path(td), prepared.manifest) or grammars_refusal(Path(td), prepared.manifest)
     if reason is not None:
         raise FactoryError(reason)
 
@@ -685,7 +687,7 @@ def _prepare(
         base=base,
         model=model,
     )
-    _refuse_unusable_tools(prepared)
+    _refuse_unusable_tools_and_grammars(prepared)
     return prepared
 
 

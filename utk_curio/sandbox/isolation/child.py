@@ -1010,6 +1010,7 @@ def run_node(request, namespace_factory):
     import traceback
     import warnings
 
+    from utk_curio.sandbox.util import documents
     from utk_curio.sandbox.util.codec import NOT_KEPT_NOW, RasterNotWhole, TableNotWritten
     from utk_curio.sandbox.util.package_modules import importable
 
@@ -1101,6 +1102,11 @@ def run_node(request, namespace_factory):
                 except Exception:
                     continue
 
+            if request.get("document_rules"):
+                # Last, so no name an earlier node imported takes its place.
+                with open(os.path.join(scratch_dir, request["document_rules"]), encoding="utf-8") as handle:
+                    namespace["checked"] = documents.checker(json.load(handle))
+
             # A relative path in docs/ that the folder the child runs in does
             # not hold reads the file Curio ships, as in-process.
             exec(compile_user_code(code, os.getcwd()), namespace)
@@ -1127,8 +1133,9 @@ def run_node(request, namespace_factory):
         # error the store's keep says in words, or a GeoTIFF of the run was
         # left cut short: the run fails in those words, as in process.
         captured_stderr.write(str(unwritten))
-    except BaseException:  # noqa: BLE001 - mirrors execute_code's catch-all
-        captured_stderr.write(traceback.format_exc())
+    except BaseException as error:  # noqa: BLE001 - mirrors execute_code's catch-all
+        words = documents.words_of(error, module_names) if request.get("document_rules") else None
+        captured_stderr.write(traceback.format_exc() if words is None else words)
 
     # dev/116: redacted before the manifest is written — a printed key never
     # touches the scratch directory or the parent. stderr, which holds the

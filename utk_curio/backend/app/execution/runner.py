@@ -834,7 +834,7 @@ def run_through_node(
         if is_py:
             # The modules the node's package ships beside its templates, as
             # /processPythonCode resolves them (#468).
-            from utk_curio.backend.app.execution.node_exec import resolve_package_modules
+            from utk_curio.backend.app.execution.node_exec import resolve_document_rules, resolve_package_modules
 
             if owners is None:
                 package_modules = resolve_package_modules(
@@ -848,6 +848,13 @@ def run_through_node(
                 )
             if package_modules:
                 payload["package_modules"] = package_modules
+            if node.runs:
+                # The rules of the document one of its functions takes, from
+                # the same copy of the package.
+                payload["document_rules"] = resolve_document_rules(
+                    node.raw_type, acting_key if owners is not None else exec_user_key or user_key, project_id,
+                    owners=owners,
+                ) or {}
         endpoint = "/exec" if is_py else "/execJs"
         if looked is not None and code_problem is None and download_problem is None:
             # They come last: a node that fails before it runs asks for none.

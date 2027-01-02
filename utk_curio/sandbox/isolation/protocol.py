@@ -554,6 +554,7 @@ def build_exec_request(
     model_weights=None,
     tiles=None,
     accounts=None,
+    document_rules=None,
 ):
     """Assemble the request the parent hands to the zygote.
 
@@ -581,6 +582,10 @@ def build_exec_request(
     modules beside its templates (#468): ``root`` is the folder they were
     staged into, relative to ``scratch_dir``, which the child makes importable
     for the run. None for every other node.
+
+    ``document_rules`` is the file, relative to ``scratch_dir``, of the rules
+    of the document the node's code gives to a function of its package
+    (``util/documents.py``). None for every other node.
 
     ``accounts`` are the storage keys of the accounts whose files the run
     opens, its own first (``util/own_files.py``).
@@ -610,6 +615,7 @@ def build_exec_request(
         "model_weights": dict(model_weights or {}),
         # {"root": staged folder, relative to scratch_dir, "names": [...]}.
         "package_modules": dict(package_modules) if package_modules else None,
+        "document_rules": document_rules,
         # {datasetId: {"format", "layerType"}}: how curio_load_data reads each.
         "dataset_formats": dict(dataset_formats or {}),
         "collections": dict(collections or {}),

@@ -27,6 +27,7 @@ from utk_curio.backend.tests._support.offline_wheels import (
     build_wheel,
     wheel_file_name,
 )
+from utk_curio.backend.tests._support.garden_plans import GARDEN_PLANS
 from utk_curio.backend.tests._support.tools_test_package import LINE_TOOLS
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE
 
@@ -181,10 +182,12 @@ def test_the_e2e_tests_have_a_test_package_each():
         "test.wheelhouse-probe@1",
         "test.wheelhouse-retry@1",
     ]
-    # Beside them, the two test packages with no library, the node that draws
-    # its own interface and the package that defines tools for agents, and one
-    # whose libraries the built-in package brings (#154's install dialog).
-    assert ALL_TEST_PACKAGE_DIRS == sorted([*TEST_PACKAGE_DIRS, UI_TEST_PACKAGE, LINE_TOOLS, "test.heat-tools@1"])
+    # Beside them, the three test packages with no library, the node that draws
+    # its own interface, the package that defines tools for agents and the one
+    # that brings grammars of its own, and one whose libraries the built-in
+    # package brings (#154's install dialog).
+    assert ALL_TEST_PACKAGE_DIRS == sorted(
+        [*TEST_PACKAGE_DIRS, UI_TEST_PACKAGE, LINE_TOOLS, GARDEN_PLANS, "test.heat-tools@1"])
 
 
 def test_the_ui_test_package_plants_with_its_bundle_and_no_library_and_is_removed(client, catalog):

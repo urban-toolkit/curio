@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The plan of a garden",
+  "type": "object",
+  "required": ["season", "beds"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "description": "What the plan is for" },
+    "season": { "enum": ["spring", "summer", "fall"], "description": "When the beds are planted" },
+    "spacing": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100,
+      "default": 25,
+      "description": "From one plant to the next, in cm"
+    },
+    "plots": {
+      "type": "array",
+      "description": "How long each bed is, in m: a table with the columns name and length, from an input, or a list",
+      "items": {
+        "type": "object",
+        "required": ["name", "length"],
+        "properties": { "name": { "type": "string" }, "length": { "type": "number" } }
+      }
+    },
+    "beds": {
+      "type": "array",
+      "minItems": 1,
+      "description": "A line for each bed: its name, its crop, and the bed it stands beside",
+      "items": { "$ref": "#/$defs/bed" }
+    }
+  },
+  "$defs": {
+    "bed": {
+      "type": "object",
+      "required": ["name", "crop"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$",
+          "description": "lower-case letters and -, since a label carries it"
+        },
+        "crop": {
+          "enum": ["Beans", "Maize", "Squash", "Onions"],
+          "enumDescriptions": [
+            "climb on maize, and feed the soil",
+            "tall, in the middle of a bed",
+            "shade the ground",
+            "keep the flies away, but not beside beans"
+          ],
+          "description": "What the bed grows"
+        },
+        "beside": { "type": "string", "description": "The name of a bed next to it" },
+        "rows": { "type": "integer", "minimum": 1, "maximum": 40, "default": 2 },
+        "mulch": { "type": "boolean" }
+      }
+    }
+  }
+}

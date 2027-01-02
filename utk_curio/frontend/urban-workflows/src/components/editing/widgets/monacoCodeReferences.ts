@@ -2,7 +2,8 @@
  * References inside a Monaco editor (#662): inserting one where a tag is
  * dropped or clicked, drawing each one as a chip whose hover says what it
  * stands for, and, in a JSON editor, hiding the syntax errors a reference
- * causes (`[!! name !!]` is not JSON until it is resolved).
+ * causes (`[!! name !!]` is not JSON until it is resolved), and saying what is
+ * wrong with a word of a document in its run's words.
  *
  * Widget tags and input tags drag with their own types, so each can be told
  * apart, and both insert their reference the same way.
@@ -36,6 +37,7 @@ import {
   type CodeLanguage,
   type ReferenceScope,
 } from "../../../utils/references/codeReferences";
+import { wordsAt, type Rules } from "../../../utils/references/documentWords";
 
 /** What a dragged widget tag carries: the widget's name. Its text/plain twin is
  * the reference itself, so a drop anywhere that takes text gets the reference. */
@@ -319,9 +321,15 @@ export function useCodeReferences(
   monaco: any,
   scope: ReferenceScope,
   language: CodeLanguage,
-  options: { hideJsonMarkers?: boolean } = {},
+  options: {
+    hideJsonMarkers?: boolean;
+    /** The rules Monaco checks the document by, when its node holds one of
+     * its package's grammar (components/editing/documentRules). */
+    rules?: Rules;
+  } = {},
 ): void {
   const hideJsonMarkers = options.hideJsonMarkers === true;
+  const { rules } = options;
 
   useEffect(() => {
     const collection = editor?.createDecorationsCollection?.([]);
@@ -429,16 +437,23 @@ export function useCodeReferences(
     const model = editor.getModel?.();
     if (!model) return;
     const filter = () => {
-      const refs = referenceMarks(model.getValue(), scope, language).map((m) => m.range);
-      if (refs.length === 0) return;
-      const markers = monaco.editor.getModelMarkers({ resource: model.uri, owner: "json" });
-      const kept = markersOutsideReferences(markers, refs);
-      if (kept.length !== markers.length) monaco.editor.setModelMarkers(model, "json", kept);
+      const text = model.getValue();
+      const refs = referenceMarks(text, scope, language).map((m) => m.range);
+      if (refs.length === 0 && !rules) return;
+      const markers: (LineRange & { message: string })[] = monaco.editor.getModelMarkers({ resource: model.uri, owner: "json" });
+      const kept = markersOutsideReferences(markers, refs).map((marker) => {
+        const at = { lineNumber: marker.startLineNumber, column: marker.startColumn };
+        const message = rules ? wordsAt(rules, text, model.getOffsetAt(at)) ?? marker.message : marker.message;
+        return message === marker.message ? marker : { ...marker, message };
+      });
+      if (kept.length !== markers.length || kept.some((marker) => !markers.includes(marker))) {
+        monaco.editor.setModelMarkers(model, "json", kept);
+      }
     };
     const sub = monaco.editor.onDidChangeMarkers((uris: any[]) => {
       if (uris.some((u) => String(u) === String(model.uri))) filter();
     });
     filter();
     return () => sub?.dispose?.();
-  }, [editor, monaco, scope, language, hideJsonMarkers]);
+  }, [editor, monaco, scope, language, hideJsonMarkers, rules]);
 }

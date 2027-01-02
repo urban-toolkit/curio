@@ -254,6 +254,9 @@ def _template_entry(package_id: str, template) -> dict:
         # document, and a wired node has nothing to author at all.
         "hasGrammar": bool(template.has_grammar),
         **({"grammar": template.grammar_id} if template.grammar_id else {}),
+        # The function its document is given to as a node of it runs, for a
+        # grammar its package brings (``domain/grammars.py``).
+        **({"runs": template.document_run} if template.document_run else {}),
         "contentKind": template_content_kind(template),
         "inputs": inputs,
         "maxIncomingEdges": max_incoming,
@@ -291,8 +294,9 @@ def template_content_kind(template) -> str:
     (``DEC-076``'s rule, the same one ``template_is_executable`` follows):
 
     - ``code``    — an editable code surface the sandbox runs (``hasCode``);
-    - ``grammar`` — an authored DOCUMENT, validated but never executed
-      (``hasGrammar``; ``grammarId`` says which grammar);
+    - ``grammar``: an authored DOCUMENT (``hasGrammar``; ``grammarId`` says
+      which grammar), drawn in the page, or given to a function of its package
+      as the node runs (``document_run``);
     - ``none``    — nothing is authored: the node renders or forwards its INPUT
       and everything it does comes from the wiring (``editor: "none"`` with an
       input port, or an explicit ``containerStyle.noContent``). Asking a model
@@ -329,10 +333,11 @@ def is_note_template(template) -> bool:
 
 
 def template_is_executable(template) -> bool:
-    """dev/119 (DEC-076): whether the sandbox can RUN a node of this template.
+    """dev/119 (DEC-076): whether the sandbox can RUN a node of this template:
+    its code, or the document a function of its package takes (``document_run``).
     Derived from the manifest's required fields, never from its name."""
     return bool(
-        getattr(template, "has_code", False)
+        (getattr(template, "has_code", False) or getattr(template, "document_run", None))
         and getattr(template, "engine", None) in ("python", "javascript")
         and not getattr(template, "backend_handler", None)
     )
@@ -353,6 +358,7 @@ def roster_templates(user_key: str, project_id: str) -> dict | None:
                 # dev/134: the write gate's routing rides the same snapshot.
                 "contentKind": t.get("contentKind") or "none",
                 **({"grammar": t["grammar"]} if t.get("grammar") else {}),
+                **({"runs": t["runs"]} if t.get("runs") else {}),
                 **({"hasWidgets": True} if t.get("hasWidgets") else {}),
                 **{key: True for key in TEMPLATE_FLAGS if t.get(key)},
             }

@@ -6,6 +6,7 @@ import { INodeData, ICodeData } from '../types';
 import { IPropagation } from '../providers/FlowProvider';
 import type { OutputOptions } from '../providers/flow/flowTypes';
 import type { NeededPackage } from '../services/packages/types';
+import type { Rules } from '../utils/references/documentWords';
 import type { WidgetDef } from '../utils/widgets/widgetModel';
 import type { ScenarioLabel } from '../utils/scenarios/scenarioColors';
 
@@ -306,6 +307,16 @@ export interface TemplateView {
   keyFields?: string[];
 }
 
+/** How a node that holds a document of a grammar its package brings (the
+ *  manifest's `grammars`) runs: one function of the package takes it. */
+export interface DocumentRun {
+  /** That function: `<module>:<name>`. */
+  run: string;
+  /** The grammar's rules, a JSON Schema, by which the node's editor suggests
+   *  and checks. */
+  rules?: Rules;
+}
+
 export interface NodeDescriptor {
   /**
    * Dispatch key. Either a built-in `NodeType` enum value (default) or a
@@ -324,6 +335,9 @@ export interface NodeDescriptor {
   outputPorts: PortDef[];
   editor: EditorType;
   grammarId?: string;
+  /** How the node's document runs, when its `grammarId` is one of its
+   *  package's own (`documentRunOf` in `registry/declaredNodes`). */
+  document?: DocumentRun;
   /** The behavior key the template declares (its manifest's `behavior`):
    *  what the node is to every rule that asks `registry/declaredNodes`. */
   behavior?: string;

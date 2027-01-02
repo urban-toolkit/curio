@@ -18,7 +18,7 @@ import { NodeType } from '../constants';
 import type { CanvasRole } from '../providers/collab/participants';
 import { getBehavior, isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
-import type { ByTabs } from './types';
+import type { ByTabs, DocumentRun } from './types';
 
 /** The name a dataflow saved before node packages gives the Data Loading node. */
 const LEGACY_DATA_LOADING = 'DATA_LOADING';
@@ -134,6 +134,16 @@ export function runsJavaScript(nodeType: string | null | undefined): boolean {
   if (!nodeType) return false;
   const engine = tryGetNodeDescriptor(nodeType)?.engine;
   return engine === undefined ? withoutMajor(nodeType) === NodeType.JS_COMPUTATION : engine === 'javascript';
+}
+
+/**
+ * How the document a node of *nodeType* holds runs, or null for a node that
+ * holds none of its package's grammars: one that runs code, and a chart or a
+ * map, whose document the page draws. The server tells it by the same
+ * manifest (`document_run_of` in `execution/workflow_spec.py`).
+ */
+export function documentRunOf(nodeType: string | null | undefined): DocumentRun | null {
+  return (nodeType && tryGetNodeDescriptor(nodeType)?.document) || null;
 }
 
 /**
