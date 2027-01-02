@@ -57,7 +57,8 @@
         }
       ],
       "paletteOrder": 0,
-      "source": "sources/wrf-settings.json"
+      "source": "sources/wrf-settings.json",
+      "summary": "Sets up an ensemble of weather runs for WRF"
     }
   ],
   "version": "1.0.0"

@@ -2,7 +2,7 @@
   "sha256": {
     "README.md": "8a7b1f64bc558e9564f76f72302616acd0379a446c6feed6b83ca3d63247caa9",
     "grammars/wrf-ensemble.schema.json": "997269eb22490a944ecdcc74c102d3f14752b512a24951c77949646050427049",
-    "manifest.json": "cb77d97ca109089686399d812e277bea30f870ccf53ca702b24102369cdc8392",
+    "manifest.json": "99a91b1da32e319fc758389257d8998db0ee07d0f1309ee74fbcd3888f21d26b",
     "sources/wrf-settings.json": "f84905c0828de99035190b7c86c09d39d00afe20cfecbf0f8f38111e878f0f19",
     "sources/wrf_settings/SOURCE.json": "add2a3dbec2dc4e6cae02bb36040d982785b10d717be17ee88809f46ea619fb1",
     "sources/wrf_settings/__init__.py": "d22086cd09038b9aeea54622575060209667516752bc0cc0ae387ed9d3d01be7",
