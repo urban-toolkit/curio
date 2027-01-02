@@ -695,7 +695,9 @@ def run_through_node(
         try:
             resolved = spec.node_code(
                 node, "json" if is_load else "python" if is_py else "javascript", content_text,
-                picked=None if is_load else _picked_values(
+                # A load's layer chips go by what each circle holds, as on its page.
+                picked={slot: {"dataType": (outputs.get(source) or {}).get("dataType")} for slot, source in zip(
+                    spec.input_slots(node.id), spec.upstream_nodes(node.id))} if is_load else _picked_values(
                     spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
             if is_load:

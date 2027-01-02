@@ -685,6 +685,18 @@ class TestAnAutarkNodeThatLoadsData:
         load = rec.calls[1][1]
         assert (load["file_path"], load["dataType"]) == ("art-1", "dataframe") and "input_slots" not in load, load
 
+    @pytest.mark.parametrize("held, named", [("dataframe", "input_0"), ("dict", "labels")], ids=["one-table", "layers"])
+    def test_a_layer_chip_of_it_names_the_table_its_page_names(self, tmp_curio, held, named):
+        """On a circle that holds one table the page reads the chip as that
+        table, whatever layer it names, and the run looked for the layer."""
+        from utk_curio.common.autk_data_compiler import compile_data_spec
+
+        rec = _RecordingExec(data_type=held)
+        chip = BINS_ITS_INPUT.replace("input_0", "[!! input_0:labels !!]")
+        report = runner.run_through_node(KEY, PID, self._flow(chip, above=[_node("labels")]), "count", exec_fn=rec)
+        assert report["ok"] is True, report
+        assert rec.calls[1][1]["code"] == compile_data_spec(BINS_ITS_INPUT.replace("input_0", named))
+
     def test_a_map_above_a_node_still_hands_on_its_input_and_loads_nothing(self, tmp_curio):
         """A guard: only a document that does nothing but load is what its
         node puts out. What a map or a GPU pass makes, only a browser does."""

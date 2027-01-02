@@ -829,14 +829,9 @@ def test_another_account_opens_it_through_its_link_alone_with_the_same_results(
     assert [(o["node_id"], o["filename"]) for o in link.get_json()["outputs"]] == [("a", made)]
 
 
-def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_and_token, sandbox):
-    """What a run on the server's steps made shows as a play's does: the
-    canvas no longer restores the last run's steps itself."""
+def _run_on_the_server(client, token, project_id) -> None:
     from utk_curio.backend.app.runs import jobs
     from utk_curio.backend.extensions import db
-
-    user, token = user_and_token
-    project_id = _create(client, token, [_node("a"), _node("b")], [_edge("a", "b")])
 
     resp = client.post(f"/api/projects/{project_id}/runs", data=json.dumps({}), headers=auth_headers(token))
     assert resp.status_code in (200, 201, 202), resp.get_data(as_text=True)
@@ -844,6 +839,49 @@ def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_an
     job.thread.join(timeout=30)
     assert not job.thread.is_alive()
     db.session.rollback()
+
+
+def test_a_gpu_step_whose_document_has_a_layer_chip_shows_what_its_page_made(client, user_and_token, sandbox):
+    """On a circle that holds one table its page reads the chip as that table,
+    ``input_0``. The open read it as the layer, and showed nothing of the step."""
+    user, token = user_and_token
+
+    def document(table) -> dict:
+        return {"compute": [{"type": "gpgpu", "dataRef": table, "shader": "x"}]}
+
+    project_id = _create(client, token, [_node("a"), _gpu(document("[!! input_0:labels !!]"))], AROUND[:1])
+    made = {"a": _play(client, token, project_id, "a")}
+    made["gpu"] = _drew(client, token, project_id, made["a"], document=document("input_0"))
+
+    assert _opens(client, token, project_id) == (made, [])
+
+
+def test_a_load_whose_document_has_a_layer_chip_reopens_with_its_run_on_the_server(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    from utk_curio.common import autk_data_compiler
+
+    monkeypatch.setattr(autk_data_compiler, "compile_data_spec", lambda text: f"// # node bins\n{text}")
+    user, token = user_and_token
+    bins = {"data": [{"type": "heatmap", "outputTableName": "bins", "joinDataRef": "[!! input_0:labels !!]"}]}
+    project_id = _create(client, token, [
+        _node("a"), {"id": "bins", "type": GRAMMAR, "content": json.dumps(bins)}], [_edge("a", "bins")])
+
+    _run_on_the_server(client, token, project_id)
+
+    opened, out_of_date = _opens(client, token, project_id)
+    assert (sorted(opened), out_of_date) == (["a", "bins"], [])
+    [load] = [body["code"] for body in sandbox["sent"] if "# node bins" in body["code"]]
+    assert '"joinDataRef": "input_0"' in load, load
+
+
+def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_and_token, sandbox):
+    """What a run on the server's steps made shows as a play's does: the
+    canvas no longer restores the last run's steps itself."""
+    user, token = user_and_token
+    project_id = _create(client, token, [_node("a"), _node("b")], [_edge("a", "b")])
+
+    _run_on_the_server(client, token, project_id)
 
     opened = _open(client, token, project_id)
     assert sorted(opened) == ["a", "b"]
