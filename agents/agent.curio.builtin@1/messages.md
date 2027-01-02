@@ -1799,6 +1799,10 @@ the agent asked for datasets
 
 your previous reply's datasetCandidates block does not parse ({error}). Reply again with the whole block, as valid JSON with every object and list closed, and a one-line summary; nothing else
 
+## dataset.candidates-block-missing
+
+your previous reply holds no datasetCandidates block, so nobody can pick from it. Reply again with the whole block, as valid JSON, and a one-line summary; nothing else. Its rows are the datasets you found; when you found none, both lanes are empty lists: never add a row to fill one
+
 ## dataset.finder-could-not-read
 
 I offered no candidates{for_node}: Curio could not read a list of candidates in my reply.

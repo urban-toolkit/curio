@@ -72,6 +72,27 @@ def _extract_candidates_reply(child_text: str) -> dict | None:
     return block if isinstance(block, dict) and isinstance(block.get("lanes"), dict) else None
 
 
+def _with_the_lists_before(child_text: str, lanes: dict) -> dict:
+    """*lanes*, those of the answer of a Finder's reply, and the rows the lists
+    before it name that they do not: a Finder may write a list for each lane,
+    or for each kind of data, and a chat makes a card of each
+    (``content.extract_content``). Here one card holds them all, since a node
+    waits for the pick of one. A list before the answer counts when it reads
+    whole, and adds rows while its lane has room for them."""
+    before = [content._parse_dataset_candidates((block.payload or {}).get("datasetCandidates"))
+              for block in content.candidates_blocks(child_text)[:-1]]
+    if not any(before):
+        return lanes
+    # Each list's fits are read by its own rule before the rows stand together.
+    lanes = {**lanes, **(content._parse_dataset_candidates({"lanes": lanes}) or {}).get("lanes", {})}
+    for lane, rows in (one for part in before if part for one in part["lanes"].items()):
+        held = lanes[lane] if isinstance(lanes.get(lane), list) else []
+        named = {content.candidate_key(row) for row in held if isinstance(row, dict)}
+        new = [row for row in rows if content.candidate_key(row) not in named]
+        lanes[lane] = [*held, *new[:max(0, content._CANDIDATES_MAX_ROWS_PER_LANE - len(held))]]
+    return lanes
+
+
 #: Where :func:`_mint_candidates_from_delegate` leaves, on its loop context,
 #: why it made no card: how many rows the reply named, how many named a
 #: dataset the Data Catalog does not hold (``dropped``), how many were rated
@@ -178,7 +199,7 @@ def _mint_candidates_from_delegate(
     if block is None:
         loop_ctx[NO_CARD] = {"named": 0, "unread": True}
         return None, agent_text.message("dataset.candidates-unrecognized", who=who), "no-candidates"
-    lanes = block.get("lanes") or {}
+    lanes = _with_the_lists_before(child_text, block.get("lanes") or {})
     catalog_raw = lanes.get("catalog") if isinstance(lanes.get("catalog"), list) else []
     external_raw = lanes.get("external") if isinstance(lanes.get("external"), list) else []
     kept, dropped = agents_grounding._grounded_catalog_rows(catalog_raw, catalog_rows)
@@ -1369,12 +1390,13 @@ def _mint_package_draft_from_delegate(
             "validationError": last_error[:2000],
         })
         if status != "ok":
-            return None, agent_text.message(
+            return None, agents_mint.DraftRefusal(agent_text.message(
                 "delegate.draft-rerun-failed", attempt_text=attempt_text or agent_text.message("delegate.draft-rerun-failed-no-reply"), last_error=last_error,
-            ), "failed"
+            ), last_error), "failed"
 
     spent = " " + agent_text.message("delegate.draft-unusable-attempts", rounds=rounds) if rounds > 1 else ""
-    return None, agent_text.message("delegate.draft-unusable", spent=spent, last_error=last_error), "failed"
+    return None, agents_mint.DraftRefusal(
+        agent_text.message("delegate.draft-unusable", spent=spent, last_error=last_error), last_error), "failed"
 
 
 def _draft_corrector(
@@ -1457,23 +1479,24 @@ def _candidates_block_error(child_text: str) -> str | None:
 def _asked_again_for_the_block(child_text: str, ask_again) -> str:
     """The reply of a delegated Dataset Finder to mint its candidates from:
     *child_text*, or, when its candidates block does not parse
-    (:func:`_candidates_block_error`), the reply of the same Finder asked
-    once more for the block. *ask_again* ``(extra inputs) -> (status,
-    text)`` runs it with the inputs of its first run and these: the reply,
-    and the parse error named (``previousAttempt``, ``validationError``), the
-    inputs of every delegate's correction (:func:`_draft_corrector`). It is
-    asked once: a block that still does not parse counts as found nothing,
-    as a reply with no block does. A run that fails, or raises, leaves the
-    first reply. A Solve's ask (``dataset_resolution.initiate``) and a chat's
-    delegation (``turn_loop``) both read their Finder's reply through it."""
-    why = _candidates_block_error(child_text)
-    if why is None or ask_again is None:
+    (:func:`_candidates_block_error`) or it holds none, as one in prose alone,
+    the reply of the same Finder asked once more for the block: one that found
+    nothing answers with a block too, its lanes empty. *ask_again* ``(extra
+    inputs) -> (status, text)`` runs it with the inputs of its first run and
+    these: the reply, and what is wrong with it (``previousAttempt``,
+    ``validationError``), the inputs of every delegate's correction
+    (:func:`_draft_corrector`). It is asked once: a block that still does not
+    parse, or is not there, counts as found nothing. A run that fails, or
+    raises, leaves the first reply. A Solve's ask
+    (``dataset_resolution.initiate``) and a chat's delegation (``turn_loop``)
+    both read their Finder's reply through it."""
+    if ask_again is None or not isinstance(child_text, str) or _extract_candidates_reply(child_text) is not None:
         return child_text
+    why = _candidates_block_error(child_text)
+    wrong = (agent_text.message("dataset.candidates-block-unparsed", error=why) if why
+             else agent_text.message("dataset.candidates-block-missing"))
     try:
-        status, again = ask_again({
-            "previousAttempt": child_text[:6000],
-            "validationError": agent_text.message("dataset.candidates-block-unparsed", error=why)[:2000],
-        })
+        status, again = ask_again({"previousAttempt": child_text[:6000], "validationError": wrong[:2000]})
     except Exception:  # noqa: BLE001 - the first reply counts as it is
         log.warning("The Dataset Finder could not be asked again for its candidates block", exc_info=True)
         return child_text
