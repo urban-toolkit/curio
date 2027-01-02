@@ -108,6 +108,10 @@ def _dataflow_of(path) -> dict:
 MAPS_BELOW_A_STEP = [os.path.basename(path) for path in WORKFLOW_FILES
                      if maps_below_a_step(_dataflow_of(os.path.join(REPO_ROOT, path)))]
 
+#: Of these, the one whose step hands its map more than Solve reads of an output:
+#: downtown Chicago's OpenStreetMap layers, whole.
+MORE_THAN_SOLVE_READS = "chicago-loop-layers.json"
+
 #: The canvas's smallest node, by its box: framed alone it is whole, and so is every other.
 _SMALLEST_NODE_JS = """() => window.__curio_reactFlow.getNodes()
     .reduce((least, node) => (node.width * node.height < least.width * least.height ? node : least)).id"""
@@ -2649,8 +2653,9 @@ class TestWorkflowCanvas:
     def test_solve_takes_each_map_whose_tables_a_step_made(self, loaded_workflow, current_server):
         """Solve this node takes each map and plot as it ships, once the steps
         above it ran here, and knows the tables of all but those below an Autark
-        node that computes, which only a browser makes. Last of the class: a
-        node Solve worked on shows its agent, which no frame before it does."""
+        node that computes, which only a browser makes, and below the one step
+        that hands on too much. Last of the class: a node Solve worked on shows
+        its agent, which no frame before it does."""
         # A file is loaded as a new dataflow, which its first save gives an id.
         project_id = save_dataflow_and_settle_header(self.page)["id"]
         self._execute_all_playable_nodes()
@@ -2659,5 +2664,6 @@ class TestWorkflowCanvas:
 
         known = assert_solve_takes_them(current_server, self.token, project_id, maps)
 
-        assert known == {node_id for node_id, there in maps.items() if there}, (
+        read = os.path.basename(self.spec.filepath) != MORE_THAN_SOLVE_READS
+        assert known == {node_id for node_id, there in maps.items() if there and read}, (
             f"of the maps and plots {maps}, Solve knew the tables of {known}")

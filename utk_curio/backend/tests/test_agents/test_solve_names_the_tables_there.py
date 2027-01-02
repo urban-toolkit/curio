@@ -471,6 +471,15 @@ class TestAStepAPersonPlayed:
             assert is_kept_session(read["sessionId"]), read
         assert self._found(app, people, project_id, None) is None, "a Solve nobody asked for read it"
 
+    def test_one_that_holds_more_than_is_read_says_nothing(self, app, client, people, sandbox):  # noqa: F811
+        from utk_curio.backend.app.agents.application.solve import fed_tables
+
+        project_id = _with_a_map(client, people)
+        played = node_output_read._play(client, people.tokens["alice"], project_id, "a")
+        sandbox["cells"][played] = "x" * fed_tables.MAX_BYTES
+
+        assert self._found(app, people, project_id, "alice") is None
+
     def test_one_changed_since_says_nothing(self, app, client, people, sandbox):  # noqa: F811
         project_id = _with_a_map(client, people)
         node_output_read._play(client, people.tokens["alice"], project_id, "a")

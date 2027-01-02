@@ -136,4 +136,7 @@ class _Above:
                 return None, None
             read = output_reads.output_read(asker, shown.dataflow, ref["path"], sign_in=None)
             account = output_reads.reader_account(asker, shown.dataflow, read)
-        return ref, output_reads.first_rows(read, 1, MAX_BYTES, account=account)
+        try:
+            return ref, output_reads.first_rows(read, 1, MAX_BYTES, account=account)
+        except output_reads.OutputTooLarge:
+            return None, None
