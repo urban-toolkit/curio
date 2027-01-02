@@ -7,9 +7,9 @@ reads a file sets its time, and the sweep of the runs' outputs removes those no
 run read for ``runs/kept.py``'s ``KEPT_DAYS``, then, past :data:`MOST_HELD` in
 all, those unread the longest.
 
-``asked/<output>.json`` is a note of what a run asked a server about: the setup
-it read from its input, the stored output of that name, with the package whose
-node asked. Only a lookup of what the server has now reads it
+``asked/<output>.json`` is a note of what a server last answered a run about: the
+setup that run read from its input, the stored output of that name, with the
+package whose node asked. Only a lookup of what the server has now reads it
 (``run_servers.seen``), so as not to read the output again. The sweep removes a
 note once no output has its name.
 """

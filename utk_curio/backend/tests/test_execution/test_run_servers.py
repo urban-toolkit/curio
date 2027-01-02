@@ -208,8 +208,9 @@ def test_an_address_no_server_has_is_never_looked_up_or_called(server, monkeypat
         f"This Curio sends no runs to {address.replace(chr(0), '')}. "
         "Its administrator names the servers that it may use."
     )
-    # Nor as a dataflow opens, which asks by what that run wrote down.
-    assert store.noted(OUTPUT)["server"] == address
+    # Nor as a dataflow opens, whatever is written down of that input.
+    assert store.noted(OUTPUT) is None
+    _noted(server=address)
     assert len(_seen()) == 1 and server.asked == []
 
 
@@ -610,6 +611,31 @@ def test_a_lookup_finds_what_a_run_was_given_until_the_server_has_more(server):
     assert _seen() == brought.stamps
     server.compute(2)
     assert _seen().keys() == brought.stamps.keys() and _seen() != brought.stamps
+
+
+def test_who_gets_no_answer_about_a_setup_leaves_what_another_node_is_looked_up_by(server):
+    """Somebody else's node, or a second one of the same dataflow, asks about the
+    same input with a package that the server does not go by."""
+    _started(server, hours=1)
+    brought = _bring()
+
+    server.instead = saying(422, {"refused": "This server runs example.model alone."})
+    for other in ({"package": "", "version": ""}, {"package": "example.other", "version": "1.0.0"}):
+        refused = run_servers.bring(LOADS, lambda _circle: (OUTPUT, SETUP), **other)
+        assert refused.refused == "This server runs example.model alone."
+    server.instead = None
+
+    assert store.noted(OUTPUT) == {**SETUP, **MODEL} and _seen() == brought.stamps
+
+
+def test_each_input_that_brings_the_same_setup_is_written_down(server):
+    first, second = OUTPUT, "1700000000001_0123abcd"
+    code = "    return [curio_load_runs(input_0), curio_load_runs(input_1)]\n"
+
+    brought = run_servers.bring(code, lambda circle: ([first, second][circle], SETUP), **MODEL)
+
+    assert len(brought.handed) == len(server.asked) == 1
+    assert store.noted(first) == store.noted(second) == {**SETUP, **MODEL}
 
 
 def test_an_input_nobody_asked_about_is_like_no_other(server):

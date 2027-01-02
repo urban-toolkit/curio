@@ -193,9 +193,10 @@ def bring(
                 return Brought(refused=server_runs.NO_SERVER)
             if not isinstance(document, dict):
                 return Brought(refused="The node above names a server, and no runs to ask it for.")
-            _note(name, {"server": address, "ensemble": document, "package": package, "version": version})
+            asked = {"server": address, "ensemble": document, "package": package, "version": version}
             digest = server_runs.digest(address, document)
             if digest in handed:
+                _note(name, asked)
                 continue
             server = run_servers.typed(address, config.RUN_SERVERS)
             if server is None:
@@ -206,6 +207,7 @@ def bring(
             answer = ask(
                 server, document, package=package, version=version, asker=asker and asker(circle), within=ASK_S,
             )
+            _note(name, asked)
             _bring_files(server, answer, until, stopped)
             stamps[f"runs:{digest}"] = stamp(answer)
             handed[digest] = {
@@ -220,8 +222,11 @@ def bring(
 
 
 def _note(name: str, asked: dict) -> None:
-    """Write down what the run asks about (``server_runs_store.note``). Without
-    it the node is out of date the next time, and nothing else."""
+    """Write down what a run *asked* about by its input, the output *name*, once
+    the server has answered it (``server_runs_store.note``): the lookups of every
+    node on that input ask with the package named there, and a server refuses
+    one that is not its own. Without a note the node is out of date the next
+    time, and nothing else."""
     try:
         server_runs_store.note(name, asked)
     except OSError:
