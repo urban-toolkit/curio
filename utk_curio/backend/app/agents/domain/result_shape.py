@@ -222,7 +222,7 @@ def _written_by_call(call: ast.Call, *, in_a_column: bool) -> set[str] | None:
         if called != "dict" and not all(isinstance(held, ast.Dict) for held in unnamed):
             return None
         return {name for name in given if name}
-    listed = given.get("names", given.get("columns") if called in _MAKES_TABLE else None)
+    listed = given.get("columns" if called in _MAKES_TABLE else "names" if called.startswith("read_") else "")
     return set() if listed is None else _names_in(listed)
 
 
