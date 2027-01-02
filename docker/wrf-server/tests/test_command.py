@@ -112,3 +112,24 @@ def test_a_key_is_made_once_and_printed_as_a_section_of_the_servers_file(machine
     assert lines[0] == f"dev.example.org {found[1]}" and [line.split()[0] for line in lines] == ["dev.example.org", "flow.example.org"]
     for name in ("Dev.example.org", "dev example", "dev\nflow", "-dev", ""):
         assert machine("key", name)[0].returncode
+
+
+def test_a_new_key_gets_a_line_of_its_own_when_the_last_one_has_no_end(machine):
+    keys = machine.place / "secrets/keys"
+    keys.write_text(f"dev.example.org {'5' * 64}")
+    flow, _asked = machine("key", "flow.example.org")
+
+    made = re.search(r"^key=(.*)$", flow.stdout, re.M)[1]
+    assert keys.read_text() == f"dev.example.org {'5' * 64}\nflow.example.org {made}\n"
+
+
+@pytest.mark.parametrize("line", ["flow.example.org", "flow.example.org  ", "flow.example.org " + "6" * 63, "6" * 64, f"flow.example.org {'6' * 64} dev", f"# flow.example.org {'6' * 64}",
+                                  f"#flow.example.org {'6' * 64}", f"flow.example.org {'G' * 64}", f"flow.example.org {'6' * 64}dev.example.net {'7' * 64}"])
+def test_a_line_that_is_no_name_and_key_stops_the_command_which_names_it_and_not_the_key(machine, line):
+    keys = machine.place / "secrets/keys"
+    text = f"dev.example.org {'5' * 64}\n\n{line}\n"
+    keys.write_text(text)
+    done, _asked = machine("key", "new.example.org")
+
+    assert done.returncode and done.stderr == f"Line 3 of {keys} is not the name of a Curio and its key. Mend it, or take it out.\n"
+    assert done.stdout == "" and keys.read_text() == text

@@ -22,6 +22,8 @@ from pathlib import Path
 
 PLACE = Path(os.environ.get("WRF_PLACE") or Path.home() / "wrf")
 SERVICE, QUEUE = "wrf-service", "wrf-queue"
+#: The name of a Curio. Its line in secrets/keys has it before the key, and service/server.py reads the same.
+HOST = r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?"
 
 
 def plain(text):
@@ -75,14 +77,20 @@ def settings():
 
 def key(curio):
     """Print the section for a Curio's servers' file. Its key is made the first time."""
-    if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?", curio):
+    if not re.fullmatch(HOST, curio):
         sys.exit("Name the Curio by its host, such as curio.your-uni.edu.")
     file = PLACE / "secrets/keys"
-    keys = dict(line.split() for line in file.read_text().splitlines() if line.strip())
+    text, keys = file.read_text(), {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        known = re.fullmatch(rf"\s*({HOST})\s+([0-9a-f]{{64}})\s*", line)
+        if known:
+            keys[known[1]] = known[2]
+        elif line.strip():
+            sys.exit(f"Line {number} of {file} is not the name of a Curio and its key. Mend it, or take it out.")
     if curio not in keys:
         keys[curio] = secrets.token_hex(32)
         with os.fdopen(os.open(file, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as out:
-            out.write(f"{curio} {keys[curio]}\n")
+            out.write(("" if text.endswith("\n") or not text else "\n") + f"{curio} {keys[curio]}\n")
     certificate = "".join(line for line in (PLACE / "secrets/server.crt").read_text().splitlines() if "-----" not in line)
     print(f"[{settings()['NAME']}]\nport={settings()['PORT']}\nkey={keys[curio]}\ncertificate={certificate}")
 
