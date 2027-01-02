@@ -82,9 +82,9 @@ const PICKED = { map: { layerRefs: [{ dataRef: "input_0", isPick: true }] } };
 const DREW = { code: "success", content: "" };
 
 const handedOn = jest.fn();
-/** The node holding *spec*, fed *input*, and its run. */
-function mount(input: unknown, spec: object) {
-    const node = mountAutkNode("map", undefined, { input, code: JSON.stringify(spec), data: { outputCallback: handedOn } });
+/** The node holding *spec*, fed *input*, with *data* beside them, and its run. */
+function mount(input: unknown, spec: object, data: object = {}) {
+    const node = mountAutkNode("map", undefined, { input, code: JSON.stringify(spec), data: { outputCallback: handedOn, ...data } });
     return { ...node, play: () => node.run(spec) };
 }
 /** What the page reads of the node's map: the rows it lights, by their table. */
@@ -262,6 +262,113 @@ describe("a document that only draws its input", () => {
     test("hands its input on as it came", async () => {
         await mount(FROM_STREETS, PICKED).play();
         expect(handedOn.mock.calls).toEqual([["map", FROM_STREETS]]);
+    });
+});
+
+describe("a map that draws marks of its streets", () => {
+    const piece = (id: number, loud: number, quiet: number) => ({ type: "Feature", geometry: line(id), properties: { id, name: `street ${id}`, loud, quiet } });
+    const FROM_PIECES = { path: "pieces", dataType: "geodataframe" };
+    const across = (title: string, alignment: string, height: string, more: object = {}) =>
+        ({ title, dataRef: "input_0", isPick: true, mark: { orientation: "perpendicular", alignment, height }, ...more });
+    /** A bristle at each side of a street. Street 0 has nothing quiet, and street 2 nothing loud, so each layer draws two of the three. */
+    const [LOUD, QUIET] = [across("Loud", "left", "loud"), across("Quiet", "right", "quiet", { selectFields: ["name"] })];
+    const marksDrawn = () => mapsMade[mapsMade.length - 1].layerManager.layers.map((layer: any) => [layer.layerInfo.id, layer.components.length]);
+    /** Say, as autk-map does after a click, that the marks at *selection* of the layer *layerId* are now picked on the node's last map. */
+    const click = async (layerId: string, selection: number[]) => {
+        act(() => { mapsMade[mapsMade.length - 1].events.emit(MapEvent.CLICK, { layerId, selection }); });
+        await settled();
+    };
+    const told = (node: ReturnType<typeof mount>) =>
+        node.interactions.mock.calls.map(([{ autk_selection: select }]) => [select.layerRef, select.data]);
+    const chart = (data: number[]) => [{ nodeId: "chart", details: { pick: { type: "POINT", data, priority: 1 } }, priority: 1 }];
+
+    beforeEach(() => {
+        inputsByPath.current.pieces = table(collection(piece(0, 4, 0), piece(1, 2, 3), piece(2, 0, 5)));
+    });
+
+    test("draws them with no database, and a click on one tells the linked nodes the key columns of its row", async () => {
+        const node = mount(FROM_PIECES, { map: { layerRefs: [LOUD, QUIET] } });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(marksDrawn()).toEqual([["Loud", 2], ["Quiet", 2]]);
+        expect(mockMade).toEqual([]);
+        // Its second mark is street 2's, the third row.
+        await click("Quiet", [1]);
+        expect(told(node)).toEqual([["input_0", [{ name: "street 2" }]]]);
+    });
+
+    test("lights the marks of a selected row in every layer of them, where the one that takes the clicks has none of it too", async () => {
+        const node = mount(FROM_PIECES, { map: { layerRefs: [LOUD, QUIET] } });
+        await node.play();
+        await node.receive(chart([0]));
+        expect(await mapState()).toMatchObject({ Loud: { lit: [{ id: 0 }], pick: false }, Quiet: { lit: [], pick: true } });
+        await node.receive(chart([1, 2]));
+        expect(await mapState()).toMatchObject({ Loud: { lit: [{ id: 1 }] }, Quiet: { lit: [{ id: 1 }, { id: 2 }] } });
+        await node.receive([]);
+        expect(await mapState()).toMatchObject({ Loud: { lit: [] }, Quiet: { lit: [] } });
+    });
+
+    test("tells a row once for two marks of it, and lights both", async () => {
+        const corner = (id: number, loud: number, quiet: number) => ({ ...piece(id, loud, quiet), geometry: { type: "Point", coordinates: [-87.65 + id / 1000, 41.84] } });
+        inputsByPath.current.pieces = table(collection(corner(0, 0, 3), corner(1, 2, 4)));
+        // A ring has a part for each column of a row: one at the first corner, two at the second.
+        const ring = { title: "Rings", dataRef: "input_0", isPick: true, mark: { chart: { type: "ring", columns: ["loud", "quiet"] } } };
+        const node = mount(FROM_PIECES, { map: { layerRefs: [ring] } });
+        await node.play();
+        expect(marksDrawn()).toEqual([["Rings", 3]]);
+        await click("Rings", [1, 2]);
+        expect(told(node)).toEqual([["input_0", [1]]]);
+        await node.receive(chart([1]));
+        expect(await mapState()).toMatchObject({ Rings: { positions: [1, 2], lit: [{ id: 1, column: "loud" }, { id: 1, column: "quiet" }] } });
+    });
+
+    test("counts no layer whose mark names no column, and says so of a map that draws no mark", async () => {
+        const unnamed = [across("Unnamed", "left", ""), across("A column of its own", "right", "", { mark: { width: { column: "", range: [0, 4] } } })];
+        const node = mount(FROM_PIECES, { map: { layerRefs: [...unnamed, QUIET] } });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(marksDrawn()).toEqual([["Quiet", 2]]);
+        await node.run({ map: { layerRefs: unnamed } });
+        const said = "The map draws no mark: a column or a size is missing, or every value of the column is 0.";
+        expect(node.lastOutput()).toEqual({ code: "success", content: said });
+    });
+
+    test("lists the columns of its rows when a mark names none of them, and not the row Curio tags them with", async () => {
+        const node = mount(FROM_PIECES, { map: { layerRefs: [across("Loud", "left", "lowd")] } });
+        await node.play();
+        const said = 'Layer "Loud": No row has a number in "lowd". The first row has: id, name, loud, quiet.';
+        expect(node.lastOutput()).toMatchObject({ code: "error", content: said });
+    });
+
+    test("draws marks of a table the document loads itself, and a click on one tells the row of that table", async () => {
+        inputsByPath.current.own = { dataType: "list", data: [{ name: "pieces", type: "polylines", geojson: (inputsByPath.current.pieces as any).data }] };
+        const interpretCode = jest.fn((_written, _code, _input, _types, cb) => cb({ stdout: [], stderr: "", output: { path: "own", dataType: "list" } }));
+        const spec = {
+            data: [{ type: "geojson", outputTableName: "pieces", geojsonFileUrl: "pieces.geojson" }],
+            map: { layerRefs: [{ ...LOUD, dataRef: "pieces" }, { ...QUIET, dataRef: "pieces", selectFields: [] }] },
+        };
+        const node = mount(undefined, spec, { jsInterpreter: { interpretCode } });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(marksDrawn()).toEqual([["Loud", 2], ["Quiet", 2]]);
+        await click("Quiet", [1]);
+        expect(told(node)).toEqual([["pieces", [2]]]);
+    });
+
+    test("draws every piece of street whole beside a city smaller than the streets, and with no database", async () => {
+        const [west, south, east, north] = [-87.652, 41.8405, -87.648, 41.8415];
+        const surface = { type: "Polygon", coordinates: [[[west, south], [east, south], [east, north], [west, north], [west, south]]] };
+        const road = { type: "LineString", coordinates: [[west, 41.841], [east, 41.841]] };
+        inputsByPath.current.town = { dataType: "list", data: [
+            { name: "town_surface", type: "surface", geojson: collection(row(0, surface)) },
+            { name: "town_roads", type: "roads", geojson: collection(row(0, road)) },
+        ] };
+        const node = mount({ dataType: "outputs", data: [FROM_PIECES, { path: "town", dataType: "list" }] },
+            { map: { layerRefs: [{ dataRef: "town_surface" }, { dataRef: "town_roads" }, LOUD, QUIET] } });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(marksDrawn()).toEqual([["town_surface", 1], ["town_roads", 1], ["Loud", 2], ["Quiet", 2]]);
+        expect(mockMade).toEqual([]);
     });
 });
 

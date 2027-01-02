@@ -230,6 +230,13 @@ describe('the line around the tables of a workspace', () => {
     }
   });
 
+  test('goes around the tables of a map that draws marks, which the city it draws under them could cut', async () => {
+    const marks = { layerRefs: [{ dataRef: 'city' }, { dataRef: 'eyes', mark: { width: 6 } }] };
+    const lines = await areaLines({ map: marks }, [city, eyes]);
+    expect(lines.map(boxOf)).toEqual([[X - 10, Y - 60, X + 50, Y + 30]]);
+    expect(await areaLines({ map: marks }, [eyes])).toEqual([]);
+  });
+
   test('is none for a document that sees nothing from places, or a workspace of one table, and is of its own workspace', async () => {
     expect(await areaLines(OLDER, [city, eyes])).toEqual([]);
     expect(await areaLines({ map: standing }, [eyes])).toEqual([]);
