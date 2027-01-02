@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import ConfirmDialog from "../../ConfirmDialog";
+import { matchesWords } from "../../../contracts/textMatch";
 import { useSharedView } from "../../../hook/useSharedView";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import type { ScenarioSortMode } from "../../../services/scenarioCatalog";
@@ -66,15 +67,12 @@ export function InProjectScenarios({ scenarios, search, sort, presented }: InPro
 
   // The search and the sort the drawer's row sets, as Browse all reads them:
   // the name or the description; by name, or in the dataflow's own order.
-  const query = search.trim().toLowerCase();
   const shown = useMemo(() => {
-    const matching = query
-      ? cards.filter(({ scenario }) => `${scenario.name} ${scenario.description ?? ""}`.toLowerCase().includes(query))
-      : cards;
+    const matching = cards.filter(({ scenario }) => matchesWords(search, scenario.name, scenario.description));
     return sort === "name"
-      ? [...matching].sort((a, b) => a.scenario.name.localeCompare(b.scenario.name))
+      ? matching.sort((a, b) => a.scenario.name.localeCompare(b.scenario.name))
       : matching;
-  }, [cards, query, sort]);
+  }, [cards, search, sort]);
 
   // Under a heading per set, in the dataflow's order of sets; a scenario in no
   // set yet (made before its first save) under its own.

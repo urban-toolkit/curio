@@ -104,6 +104,8 @@ REASONS = {
         "values used only to take saved keys out of an artifact's summary",
     ('agents/application/solve/batch.py', 'SolveBatch._run_verified_worker', 'agents_grounding._exec_secrets_resolver( agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user))'):
         "its values go with a check's run to runner.run_through_node, a choke",
+    ('agents/application/solve/fed_tables.py', 'arriving', 'agents_grounding._saved_key_values( agents_grounding._keys_of(loop.grounding_base, loop.user_key, loop.acting_user))'):
+        "values used only to take saved keys out of the names a refusal tells",
     ('agents/application/solve/node_solve.py', '_run_node_loop', 'agents_grounding._exec_secrets_resolver(keys)'):
         "its values go with a check's run to runner.run_through_node, a choke",
     ('agents/application/solve/rounds.py', '_keys_held_back', 'source_grounding.key_for(ctx, name, u)'):

@@ -42,9 +42,10 @@ from contextvars import ContextVar
 TEXT_FIELDS = ("stdoutTail", "stderrTail")
 #: What a record whose text is withheld from its reader says so with.
 WITHHELD = "textWithheld"
-#: What a record keeps of who ran it and what its run read, which is the
-#: rule's and no reader's (:meth:`RunText.shown` leaves them out).
-FACTS = ("ranBy", "reads")
+#: What a record keeps of who ran it, what its run read and what it made its
+#: output from (``runtime_journal.made_of``), which is the rules' and no
+#: reader's (:meth:`RunText.shown` leaves them out).
+FACTS = ("ranBy", "reads", "madeOf")
 
 #: The lock the reads of :class:`RunText` hold on a thread of a plan's
 #: Solve's pool: its batch's lock over the database reads of those threads
@@ -206,7 +207,7 @@ class RunText:
 
     def shown(self, record, *, ran_by=None):
         """*record* as the reader reads it: whole, or with what its run
-        printed withheld (:func:`withheld`); never who ran it or what it read."""
+        printed withheld (:func:`withheld`); never its :data:`FACTS`."""
         if not isinstance(record, dict):
             return record
         if self.may_read(record, ran_by=ran_by):

@@ -28,6 +28,7 @@ import styles from "./ProjectsBrowseLayout.module.css";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import PromptDialog from "../../components/PromptDialog";
 import DataflowCategoriesDialog from "../../components/projects/DataflowCategoriesDialog";
+import { matchesWords } from "../../contracts/textMatch";
 import { UNREADABLE_FILE_MESSAGE } from "../../utils/dataflowImport";
 import { backendUrl } from "../../utils/backendUrl";
 import { countLabel } from "../../utils/countLabel";
@@ -200,19 +201,13 @@ const ProjectsList: React.FC = () => {
 
   // What the search box leaves; the rail counts and filters within it.
   const searched = useMemo(() => {
-    // Trim first, the same normalization the catalog predicates this page's chrome
-    // mirrors already do (packageUtils.matchesSearch, agentListUtils.matchesAgentSearch)
-    // - so a name pasted with a trailing space still matches (#231). No empty-query
-    // short-circuit: `"anything".includes("")` is already true, and keeping the
-    // `.filter()` keeps `filtered` a fresh array every render, which is what the
-    // tri-state auto-select effect below is written against. A category matches
-    // too, so "Autark" finds every dataflow with an Autark node.
-    const needle = search.trim().toLowerCase();
-    return projects.filter(
-      (p) =>
-        p.name.toLowerCase().includes(needle) ||
-        allCategoryValues(p.categories).some((v) => v.toLowerCase().includes(needle)),
-    );
+    // By words, as every catalog searches (contracts/textMatch.ts), so a name
+    // pasted with a trailing space still matches (#231). No empty-query
+    // short-circuit: no words find every project, and keeping the `.filter()`
+    // keeps `filtered` a fresh array every render, which is what the tri-state
+    // auto-select effect below is written against. A category matches too, so
+    // "Autark" finds every dataflow with an Autark node.
+    return projects.filter((p) => matchesWords(search, p.name, ...allCategoryValues(p.categories)));
   }, [projects, search]);
 
   const filtered = useMemo(

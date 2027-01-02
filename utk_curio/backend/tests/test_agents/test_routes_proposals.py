@@ -2000,8 +2000,7 @@ class TestPackageBuilderTools:
                     "category": "visualization", "engine": "python",
                     "editor": "code", "hasCode": True, "hasWidgets": False,
                     "hasGrammar": False, "inputPorts": [], "outputPorts": [],
-                    "templateDir": f"starters/{template_id}",
-                    "defaultTemplate": f"starters/{template_id}/Default.py",
+                    "source": f"starters/{template_id}/Default.py",
                 }],
             },
             "files": {
@@ -2242,10 +2241,11 @@ class TestPackageBuilderTargetErgonomics:
 class TestNewNodeTypesInADraft:
     """A package draft is the one way an agent makes a node type. Before the
     build, every template a draft adds (all of a create's, the new ones of an
-    extend) passes the three checks the retired one-template tool had: a
+    extend) passes the three checks the retired one-template tool had, a
     justification the user judges on the card, a label no available template
-    has (reuse territory), and code that reads only grounded sources. Each
-    refusal says what to change."""
+    has (reuse territory), and code that reads only grounded sources, and one
+    more: a new node of it opens with its code. Each refusal says what to
+    change."""
 
     @pytest.fixture(autouse=True)
     def _fresh_build_jobs(self):
@@ -2323,6 +2323,102 @@ class TestNewNodeTypesInADraft:
         assert "note-kind" in refusal
         assert "a label no existing template has" in refusal
 
+    #: What a template that opens empty lacks, as its draft's refusal says it.
+    NO_SOURCE = ('- \'{id}\' names no "source": in the manifest, give it "source": "{path}", and add that file to '
+                 '"files", with the whole code')
+    NO_FILE = '- \'{id}\' names \'{path}\' as its "source", which "files" lacks: add that file, with the whole code'
+
+    def _says_it_opens_empty(self, refusal, *lines):
+        """*refusal* is that of a draft whose node types open empty, each
+        named by its line of *lines*, in order, and no other."""
+        assert ("every new node of these templates would open empty, with none of its code:\n" + "\n".join(lines)
+                + '\nNo other key of a template holds code, and "nodes" only adds nodes to this dataflow') in refusal, refusal
+
+    @pytest.mark.parametrize("changed, line", [
+        # The code is in the node the draft adds to this dataflow, and nowhere else.
+        ({}, NO_SOURCE.format(id="note-kind", path="sources/note-kind.py")),
+        # It is in the template, under a key nothing reads.
+        ({"content": "return input_0\n"}, NO_SOURCE.format(id="note-kind", path="sources/note-kind.py")),
+        ({"defaultContent": "return input_0\n"}, NO_SOURCE.format(id="note-kind", path="sources/note-kind.py")),
+        ({"engine": "javascript"}, NO_SOURCE.format(id="note-kind", path="sources/note-kind.js")),
+        # The file the template names is not in the draft.
+        ({"source": "sources/note_kind.py"}, NO_FILE.format(id="note-kind", path="sources/note_kind.py")),
+    ], ids=["in-a-node", "content", "defaultContent", "javascript", "no-file"])
+    def test_a_new_node_type_whose_nodes_hold_code_opens_with_it(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch, changed, line):
+        _, token = user_and_token
+        params = TestPackageBuilderTools()._draft_params()
+        [template] = params["manifest"]["templates"]
+        params["nodes"][0]["content"] = params["files"].pop(template.pop("source"))["text"]
+        template.update(changed)
+        self._says_it_opens_empty(self._refusal(client, token, alice_project, monkeypatch, params), line)
+
+    def test_every_new_node_type_that_opens_empty_is_named_in_one_refusal(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """The writing mode corrects a draft twice at most. A template with a
+        look of its own and no code names no source, and is left out."""
+        _, token = user_and_token
+        params = TestPackageBuilderTools()._draft_params()
+        [kept] = params["manifest"]["templates"]
+        bare = {key: value for key, value in kept.items() if key != "source"}
+        params["manifest"]["templates"] += [
+            {**bare, "id": "count-kind", "label": "Count of the notes"},
+            {**bare, "id": "badge-kind", "label": "Note badge", "editor": "none", "hasCode": False, "behavior": "badge"},
+            {**bare, "id": "sum-kind", "label": "Sum of the notes", "source": "sources/sum.py"},
+        ]
+        self._says_it_opens_empty(
+            self._refusal(client, token, alice_project, monkeypatch, params),
+            self.NO_SOURCE.format(id="count-kind", path="sources/count-kind.py"),
+            self.NO_FILE.format(id="sum-kind", path="sources/sum.py"))
+
+    def test_an_extend_keeps_an_old_node_type_that_opens_empty(
+            self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """The user's own package may hold a node type that opens empty. An
+        agent's extend of it builds with that one as it was, and holds only
+        the node types it adds to the rule."""
+        from utk_curio.backend.app.packages.builder.extension import installed_package_digest
+        from utk_curio.backend.app.packages.repositories.store import package_dir
+
+        user, token = user_and_token
+        key = _user_dir_key(user)
+        helper = TestPackageBuilderTools()
+        manifest = helper._draft_params()["manifest"]
+        [old] = manifest["templates"]
+        del old["source"]
+        folder = package_dir(key, helper.TARGET)
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        def extend(*templates, **extra):
+            return {"mode": "extend", "baseDigest": installed_package_digest(key, helper.TARGET),
+                    "manifest": {**manifest, "version": "1.1.0", "templates": list(templates)}, **extra}
+
+        revised = {**old, "description": "A research note, revised."}
+        _, parts, _ = self._mint(client, token, alice_project, monkeypatch, extend(revised))
+        assert [p["tool"] for p in parts if p["type"] == "proposal"] == ["package.draft.apply"], parts
+        added = {**old, "id": "summary-kind", "label": "Research summary"}
+        refusal = self._refusal(client, token, alice_project, monkeypatch,
+                                extend(old, added, justification=DRAFT_JUSTIFICATION))
+        self._says_it_opens_empty(refusal, self.NO_SOURCE.format(id="summary-kind", path="sources/summary-kind.py"))
+        _, parts, _ = self._mint(client, token, alice_project, monkeypatch, extend(
+            old, {**added, "source": "sources/summary-kind.py"}, justification=DRAFT_JUSTIFICATION,
+            files={"sources/summary-kind.py": {"text": "return input_0\n"}}))
+        assert [p["tool"] for p in parts if p["type"] == "proposal"] == ["package.draft.apply"], parts
+
+    def test_a_model_packages_node_type_opens_with_the_cell_curio_writes(self):
+        """A model package's template that names no source is never told it
+        opens empty (``packages/application/starters.py``)."""
+        from utk_curio.backend.app.agents.application.proposals import mint
+        from utk_curio.backend.app.packages.builder import models as build_models
+
+        params = TestPackageBuilderTools()._draft_params()
+        del params["justification"], params["manifest"]["templates"][0]["source"]
+        empty = {}
+        for kind in ("node", "model"):
+            request = build_models.parse_build_request({**params, "manifest": {**params["manifest"], "kind": kind}})
+            empty[kind] = mint._opens_empty("guest", request, request.manifest["templates"])
+        assert empty == {"node": self.NO_SOURCE.format(id="note-kind", path="sources/note-kind.py"), "model": ""}
+
     @pytest.mark.parametrize("where", [
         "its source file sources/note_kind.py",
         "nodes[0].content",
@@ -2346,6 +2442,7 @@ class TestNewNodeTypesInADraft:
     def test_a_justified_draft_mints_with_its_reasoning_and_its_type_is_reusable(
             self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         from utk_curio.backend.app.agents.application import attachments
+        from utk_curio.backend.app.packages.application import starters as packages_starters
         from utk_curio.backend.app.packages.application import templates as packages_templates
         from utk_curio.backend.app.projects import storage as projects_storage
 
@@ -2375,6 +2472,9 @@ class TestNewNodeTypesInADraft:
         assert resp.status_code == 200, resp.get_data(as_text=True)
         available = {t["id"] for t in packages_templates.available_templates(key, alice_project)}
         assert "ai.agent.notes/note-kind" in available
+        # And every node a person drops opens with its code.
+        opens_with = packages_starters.template_starter(key, alice_project, "ai.agent.notes/note-kind")
+        assert opens_with == ("return input_0\n", "python")
 
     def test_an_extend_justifies_only_the_templates_it_adds(
             self, client, user_and_token, tmp_curio, alice_project, monkeypatch):

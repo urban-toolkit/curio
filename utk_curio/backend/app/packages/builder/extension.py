@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -127,7 +128,8 @@ def snapshot_installed_package(user_key: str, dir_name: str) -> ExtensionSnapsho
     try:
         manifest = load_package_manifest(root)
     except ManifestError as exc:
-        raise ExtensionError(f"package {dir_name} has an invalid manifest: {exc}") from exc
+        why = str(exc).replace(f"{root}{os.sep}", "")  # the field it names, not the account's folder
+        raise ExtensionError(f"package {dir_name} has an invalid manifest: {why}") from exc
     if manifest.read_only:
         raise ExtensionError(
             f"package {dir_name} is read-only — extend by creating a new "

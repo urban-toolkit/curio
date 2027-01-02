@@ -171,10 +171,11 @@ def execution_outcomes(
             status = str(verification["status"])
         else:
             status = str(result.get("status") or "")
-        if status in ("not-executable", "document-valid", "no-content"):
+        if status in ("not-executable", "document-valid", "no-content", "not-run"):
             # dev/134: a validated DOCUMENT and a wired node are both "not an
             # execution" — the template facts already say so, and saying it
-            # here too keeps a roster gap from crediting one.
+            # here too keeps a roster gap from crediting one. Nor is code that
+            # reads what only a browser makes, whose template runs elsewhere.
             executable = False
         if status == "solved" and executable:
             status = "verified"

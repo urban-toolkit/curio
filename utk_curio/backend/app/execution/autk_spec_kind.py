@@ -17,10 +17,17 @@ Also which tables of the node's input a document's data section reads
 ``adapters/node/autkDataCompile.ts``, with the cases both run in
 ``autkSectionInputs.cases.json`` beside it: a data node that reads some
 runs on its input on the server too.
+
+And the tables the documents above a node give it by name
+(:func:`tables_arriving`), which what its maps and plots draw
+(:func:`tables_drawn`) is held against. Below a node that runs code, no document
+says them: its stored output does, and the page names them
+(``agents/application/solve/fed_tables.py``).
 """
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
 
 from utk_curio.common import shared_constants
 
@@ -140,29 +147,57 @@ def _table_key(workspace: str | None, name: str) -> str:
     return name if workspace is None else f"{workspace}/{name}"
 
 
+#: A table as documents name it: the workspace it is in, None for the default
+#: one, and its name there.
+Table = tuple[str | None, str]
+
+
+class Arriving(NamedTuple):
+    """The tables a node's input gives it: *tables*, each once, by its own
+    name, and *names*, every name a document can read one of them by. Those by
+    a number, ``input_1``, are among the names only when *numbered*. *kinds* is
+    the data type of what each of its circles holds, where that is known."""
+
+    tables: list[Table]
+    names: set[Table]
+    numbered: bool = False
+    kinds: tuple = ()
+
+
+def _listed(held) -> list[dict]:
+    """The objects of *held*, one or a list of them."""
+    return [each for each in (held if isinstance(held, list) else [held]) if isinstance(each, dict)]
+
+
+def _made_tables(sources) -> set[Table]:
+    """The tables a data section's sources load and make, as
+    ``requestedLayerTables`` names them: an OSM load's layers
+    ``<outputTableName>_<layer>`` and tag sets ``<outputTableName>_<name>_<type>``,
+    and any other source's ``outputTableName``. A join, an update and a drop
+    make none."""
+    tables: set[Table] = set()
+    for source in _listed(sources):
+        out, workspace = source.get("outputTableName"), _workspace_of(source)
+        if not isinstance(out, str) or not out:
+            continue
+        if source.get("type") != "osm":
+            tables.add((workspace, out))
+            continue
+        auto, tag_sets = source.get("autoLoadLayers"), source.get("tagSets")
+        layers = auto.get("layers") if isinstance(auto, dict) else None
+        tables.update((workspace, f"{out}_{layer}") for layer in (layers if isinstance(layers, list) else []))
+        tables.update((workspace, f"{out}_{each['name']}_{each['type']}")
+                      for each in _listed(tag_sets) if each.get("name") and each.get("type"))
+    return tables
+
+
 def _loaded_tables(sources: list) -> set[str]:
     """The keys of a data section's own tables: those its sources load and
-    make, as ``requestedLayerTables`` names them (an OSM load's layers
-    ``<outputTableName>_<layer>`` and tag sets ``<outputTableName>_<name>_<type>``),
-    and every name a source gives its table (``outputTableName``, an OSM load's
-    and a SQL source's included). A join, an update and a drop make none."""
-    keys: set[str] = set()
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        kind, out, workspace = source.get("type"), source.get("outputTableName"), _workspace_of(source)
-        if kind == "osm" and isinstance(out, str) and out:
-            auto = source.get("autoLoadLayers")
-            layers = auto.get("layers") if isinstance(auto, dict) else None
-            if isinstance(layers, list):
-                keys.update(_table_key(workspace, f"{out}_{layer}") for layer in layers)
-            tag_sets = source.get("tagSets")
-            for tag_set in tag_sets if isinstance(tag_sets, list) else []:
-                if isinstance(tag_set, dict) and tag_set.get("name") and tag_set.get("type"):
-                    keys.add(_table_key(workspace, f"{out}_{tag_set['name']}_{tag_set['type']}"))
-        if isinstance(out, str) and out:
-            keys.add(_table_key(workspace, out))
-    return keys
+    make (:func:`_made_tables`), and every name a source gives its table
+    (``outputTableName``, an OSM load's and a SQL source's included)."""
+    named = {(_workspace_of(source), source["outputTableName"]) for source in _listed(sources)
+             if isinstance(source.get("outputTableName"), str) and source["outputTableName"]}
+    return {_table_key(*table) for table in _made_tables(sources) | named}
 
 
 #: The tables each kind of source reads by name: a heatmap bins one, a join
@@ -218,3 +253,122 @@ def reads_input_tables(node: dict) -> bool:
     except ValueError:
         return False
     return bool(section_input_tables(spec))
+
+
+def loads_data(spec_text) -> bool:
+    """Whether a node loads data where it loads the data section of its
+    document, given as text: the document has a data source, and, when it has
+    compute passes, one that waits for none of them (``after``), as
+    ``loadedSources`` of ``autkDataCompile.ts`` tells them."""
+    spec = _parsed(spec_text)
+    if not isinstance(spec, dict) or not _names(spec, "data"):
+        return False
+    return not _names(spec, "compute") or any(
+        isinstance(source, dict) and "after" not in source for source in spec["data"])
+
+
+def hands_on_its_own(spec_text) -> bool:
+    """Whether a node hands on tables its document, given as text, loads or
+    computes, rather than its input as it came: never one that holds no Autark
+    document."""
+    spec = _parsed(spec_text)
+    return classify_autk_spec(spec) != "unknown" and not only_draws_its_input(spec)
+
+
+def only_a_browser_makes(spec_text) -> bool:
+    """Whether what an Autark node hands on, its document given as text, only
+    a browser makes: it computes, or it draws and loads data of its own. One
+    that only loads is run on the server, and one that only draws hands on its
+    input (:func:`only_draws_its_input`)."""
+    spec = _parsed(spec_text)
+    return classify_autk_spec(spec) in ("render", "compute") and not only_draws_its_input(spec)
+
+
+def tables_drawn(spec: dict) -> list[Table]:
+    """The tables the layers of a parsed document's maps and its plots read,
+    each in the workspace of its map or plot, in the document's order."""
+    read = [(view, layer) for view in _listed(spec.get("map")) for layer in _listed(view.get("layerRefs"))]
+    read += [(plot, plot) for plot in _listed(spec.get("plot"))]
+    return list(dict.fromkeys(
+        (_workspace_of(view), held["dataRef"]) for view, held in read
+        if isinstance(held.get("dataRef"), str) and held["dataRef"]))
+
+
+def _tables_a_pass_reads(held: dict) -> set[str]:
+    """The names of the tables the compute pass *held* reads in its own
+    workspace, its sun's aside (``documentTableRefs`` of ``autkInput.ts``)."""
+    groups = [group for key in ("uniforms", "uniformMatrices") if isinstance(group := held.get(key), dict)]
+    names = [held.get("dataRef")]
+    names += [each.get("dataRef") for key in ("viewpoints", "receivers") for each in _listed(held.get(key))]
+    names += [layer.get(key) for layer in _listed(held.get("layers")) for key in ("dataRef", "afterRef")]
+    names += [each.get("layer") for group in groups for value in _listed(list(group.values()))
+              for each in _listed(value.get("fromFeature"))]
+    return {name for name in names if isinstance(name, str) and name}
+
+
+def tables_made(spec: dict, arrived: set[Table]) -> set[Table]:
+    """The tables a parsed document loads, and those its compute passes write
+    anew over them and the tables that *arrived*. A pass that names no
+    workspace writes in the one its tables came in, as its node places it
+    (``inItsTablesWorkspace`` of ``autkInput.ts``): the only other one that
+    holds every table it reads, where the default one holds none."""
+    made = _made_tables(spec.get("data"))
+    for held in _listed(spec.get("compute")):
+        out, workspace, known = held.get("outputTableName"), _workspace_of(held), arrived | made
+        reads = _tables_a_pass_reads(held)
+        if not held.get("workspace") and reads and not any((None, name) in known for name in reads):
+            others = {other for other, _name in known if other and all((other, name) in known for name in reads)}
+            workspace = others.pop() if len(others) == 1 else None
+        if isinstance(out, str) and out:
+            made.add((workspace, out))
+    return made
+
+
+def tables_arriving(graph, node_id: str, is_autark) -> Arriving | None:
+    """The tables the input of the node *node_id* of *graph* (a parsed
+    dataflow, ``workflow_spec.WorkflowSpec``) gives it by their names, read in
+    the documents above it (:func:`tables_handed_on`); None when those do not
+    say."""
+    known = _all_of([tables_handed_on(graph, source, is_autark, (node_id,)) for source in graph.upstream_nodes(node_id)])
+    return None if known is None else Arriving(in_order(known), known)
+
+
+def in_order(tables) -> list[Table]:
+    """*tables* as a refusal lists them: the default workspace's first."""
+    return sorted(tables, key=lambda table: (table[0] or "", table[1]))
+
+
+def tables_handed_on(graph, source: str, is_autark, below: tuple = ()) -> set[Table] | None:
+    """The tables the node *source* of *graph* hands the nodes under it, which
+    *below* lists, by their names, read in its document and those above it;
+    None when those do not say, as for a node that runs code, which names its
+    own. *is_autark* tells a node that holds an Autark document. One that only
+    loads data hands on what it loads, and the tables of its input a join or an
+    update of it changes; one that computes, or draws and loads, hands its
+    input on beside what it makes; any other node with no code, a Data Pool or
+    a chart, hands on its input as it came."""
+    node = next((node for node in graph.nodes if node.id == source), None)
+    if node is None or node.category == "code" or source in below:
+        return None
+    autark, upstream = is_autark(node), graph.upstream_nodes(source)
+    spec = None
+    if autark and not is_unwritten(node.content):
+        try:
+            spec = _parsed(graph.node_code(node, "json"))
+        except ValueError:
+            return None
+        if classify_autk_spec(spec) == "data":
+            changed = [each for each in _listed(spec["data"]) if each.get("type") in ("join", "update")]
+            return _made_tables(spec["data"]) | {
+                (_workspace_of(each), str(each.get("dataRef"))) for each in changed}
+        if classify_autk_spec(spec) == "unknown":
+            return None
+    elif not upstream:
+        return set() if autark else None
+    above = _all_of([tables_handed_on(graph, each, is_autark, (*below, source)) for each in upstream])
+    return above if spec is None or above is None else above | tables_made(spec, above)
+
+
+def _all_of(given: list) -> set[Table] | None:
+    """The tables of every one of *given*, None when one of them is."""
+    return None if any(tables is None for tables in given) else {table for tables in given for table in tables}

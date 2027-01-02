@@ -50,6 +50,8 @@ DFB = "agent.curio.dataflow-builder@1"
 DL = "curio.builtin/data-loading"
 CA = "curio.builtin/python-computation"
 
+#: What a Finder that found nothing answers.
+FOUND_NOTHING = json.dumps({"datasetCandidates": {"lanes": {"external": [], "catalog": []}}})
 CANDIDATES = json.dumps({"datasetCandidates": {"lanes": {
     "external": [{
         "name": "Chicago community areas", "sourceType": "portal",
@@ -568,7 +570,7 @@ class TestDiscoveryIsInitiated:
             prepare = _a_task_naming("Ward offices")
         h = _Harness(
             client, user, token, monkeypatch,
-            discover_replies=["No source covers that."],
+            discover_replies=[FOUND_NOTHING],
             dl_replies=['import pandas as pd\nreturn pd.read_csv("invented.csv")'],
             prepare=prepare,
         )
@@ -3471,7 +3473,7 @@ class TestTheFinderAfterTheRounds:
         On 271aec86a4 the loader failed, and the Finder was not asked again."""
         user, token = user_and_token
         _a_dataset(user, TIED)
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES],
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[FOUND_NOTHING, CANDIDATES],
                      prepare=_a_task_naming(TIED))
         offered = _during_the_loaders_first_round(
             h, monkeypatch, lambda: dr.offer_from_chat(h.ukey, h.pid, h.finder_attachment_id(), _a_card("its-own")),
@@ -3492,7 +3494,7 @@ class TestTheFinderAfterTheRounds:
         beside the waiting card."""
         user, token = user_and_token
         _a_dataset(user, TIED)
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."],
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[FOUND_NOTHING],
                      prepare=_a_task_naming(TIED))
         left = _during_the_loaders_first_round(h, monkeypatch, lambda: _candidates_another_ask_left(h, "another-ask"))
         done = h.validate("load")[-1][1]
@@ -3506,7 +3508,8 @@ class TestTheFinderAfterTheRounds:
     ):
         """Nothing came since the Finder found nothing: the loader keeps its
         own failure, whose evidence says why discovery found nothing
-        (``discovery``), and the Finder was asked once."""
+        (``discovery``), and the Finder was asked once, and once more for the
+        block its reply in prose alone did not hold."""
         user, token = user_and_token
         _a_dataset(user, TIED)
         h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that."],
@@ -3515,7 +3518,8 @@ class TestTheFinderAfterTheRounds:
         evidence = done.get("evidence") or {}
         assert (done.get("verdict"), evidence.get("kind")) == ("fail", "ungrounded-source"), done
         assert "no recognizable datasetCandidates block" in str(evidence.get("discovery")), evidence
-        assert len(h.discover_calls) == 1
+        assert len(h.discover_calls) == 2
+        assert "previousAttempt" in h.discover_calls[1] and "both lanes are empty lists" in h.discover_calls[1]
 
     @pytest.mark.parametrize("since", ["another-card", "a-pick-that-waits"])
     def test_each_half_of_what_came_since_the_finders_ask_is_read(
@@ -3531,7 +3535,7 @@ class TestTheFinderAfterTheRounds:
         waits for the install."""
         user, token = user_and_token
         dataset_id = _a_dataset(user, TIED)
-        h = _Harness(client, user, token, monkeypatch, discover_replies=["No source covers that.", CANDIDATES],
+        h = _Harness(client, user, token, monkeypatch, discover_replies=[FOUND_NOTHING, CANDIDATES],
                      prepare=_a_task_naming(TIED))
         _offered_while_nothing_waits(h, {**_a_card("before"), "lanes": {"external": [], "catalog": [
             {"datasetId": dataset_id, "name": "Ward offices", "sourceType": "catalog", "installed": False},

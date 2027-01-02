@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.projects.scenarios import kept_scenarios, scenario_summaries
 from utk_curio.backend.app.scenario_catalog.domain.copy import copy_plan, node_label, requirements
 from utk_curio.backend.app.scenario_catalog.domain.parts import (
@@ -99,6 +100,9 @@ class ScenarioCatalogService:
         self.user = user
 
     def list_catalog(self, *, q: str | None = None) -> dict[str, Any]:
+        """Every scenario, or those a search finds: each word of *q* is in a
+        scenario's name, its description or its project's name, in any order
+        (``text_match.matches``)."""
         items: list[dict[str, Any]] = []
         for summary in projects.project_summaries(self.user):
             if not summary.scenarios:
@@ -111,13 +115,10 @@ class ScenarioCatalogService:
             }
             for scenario in summary.scenarios:
                 items.append(scenario_row(scenario, project, summary.graph_preview))
-        if q:
-            needle = q.strip().lower()
-            items = [
-                item for item in items
-                if needle in " ".join([item["name"], item["description"], item["project"]["name"]]).lower()
-            ]
-        return {"items": items}
+        return {"items": [
+            item for item in items
+            if text_match.matches(q, item["name"], item["description"], item["project"]["name"])
+        ]}
 
     def _project(self, project_id: str, *, own: bool = False) -> tuple[Any, dict, bool]:
         """A project the catalog lists, or, with *own*, one of the account's

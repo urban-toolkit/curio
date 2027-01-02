@@ -26,13 +26,14 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import pytest
 
+from utk_curio.backend.app.common import text_match
 from utk_curio.backend.app.common.user_storage import users_base
 from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
 from utk_curio.backend.app.discovery.application import bucket_mount_sources, service_acquire, source_checks
 from utk_curio.backend.app.discovery.application import jobs as job_store
 from utk_curio.backend.app.discovery.application.exec_collections import resolve_exec_collections
 from utk_curio.backend.app.discovery.domain import manifest as M
-from utk_curio.backend.app.discovery.domain import request_form, text_match
+from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure import media_dirs, ratelimit, storage, tile_store

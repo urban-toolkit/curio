@@ -63,9 +63,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
+from utk_curio.backend.app.execution import autk_spec_kind
 
 log = logging.getLogger(__name__)
 
@@ -359,9 +361,63 @@ def _vega_message(exc: Exception) -> str:
 _MAX_SCHEMA_ERRORS = 5
 
 
+#: A table a document names by its place among the node's inputs, ``input_1``,
+#: or in one of them, ``input_1_2``, rather than by a name of its own.
+_BY_NUMBER_RE = re.compile(r"input_\d+(?:_\d+)?")
+#: How many characters a refusal gives the tables that are there, and those the
+#: document asks for: with its own words, which say what to do between the two,
+#: they stay inside ``_DETAIL_CHARS``.
+_THERE_CHARS, _ASKED_CHARS = 240, 160
+
+
+def _draws_no_table_there(payload: dict, arriving: autk_spec_kind.Arriving | None) -> str | None:
+    """What a document is told when its maps and plots draw none of the tables
+    that are there to draw, which its node's page says once it is drawn (the
+    first rule of ``utils/renderOutcome.ts``): none of those its input gives,
+    *arriving*, by any name they have there, and none of its own. None where
+    what arrives is not known or nothing is there at all, for a document that
+    draws an input by its number where the numbers are not known, and for one
+    with a map that draws an input as map tiles. A table of another workspace
+    is another table."""
+    from utk_curio.backend.app.agents.domain import contracts
+
+    drawn = autk_spec_kind.tables_drawn(payload)
+    if arriving is None or not drawn or contracts.autk_map_tiles(payload):
+        return None
+    made = autk_spec_kind.tables_made(payload, arriving.names)
+    there = arriving.names | made
+    if not there or any(
+        table in there or (not arriving.numbered and _BY_NUMBER_RE.fullmatch(table[1])) for table in drawn
+    ):
+        return None
+    return agent_text.message(
+        "document.autk-tables-not-there", asked=tables_by_place(drawn, _ASKED_CHARS),
+        there=tables_by_place([*arriving.tables, *autk_spec_kind.in_order(made - set(arriving.tables))], _THERE_CHARS),
+    )
+
+
+def tables_by_place(tables, room: int) -> str:
+    """*tables* by the workspace they are in, each workspace with as many of
+    its names, one at least, as its share of *room* characters holds, and how
+    many more it has."""
+    places: dict = {}
+    for workspace, name in tables:
+        place = f"in the workspace {workspace!r}: " if workspace else "in the default workspace: "
+        places.setdefault(place, []).append(name)
+    share = (room - sum(map(len, places))) // len(places)
+    said = []
+    for place, names in places.items():
+        shown = names[:1]
+        while len(shown) < len(names) and len(", ".join(names[:len(shown) + 1])) <= share:
+            shown = names[:len(shown) + 1]
+        left = len(names) - len(shown)
+        said.append(place + ", ".join(shown) + (f" and {left} more" if left else ""))
+    return "; ".join(said)
+
+
 def validate_autk_grammar(
     content: str, *, columns: list | None = None, geometry_columns: list | None = None,
-    inputs: list | None = None,
+    inputs: list | None = None, arriving: autk_spec_kind.Arriving | None = None,
 ) -> dict:
     """An Autark document, against the grammar's own JSON Schema. A map reads
     each table with its geometry, so *geometry_columns* change nothing here.
@@ -391,7 +447,10 @@ def validate_autk_grammar(
     no key a node refuses. And one it takes must load, compute or draw
     something, and each map must list a layer or have a basemap
     (``_draws_nothing``), which something must place, else it is refused in
-    the words the node's run says (``contracts.autk_origin_refusal``).
+    the words the node's run says (``contracts.autk_origin_refusal``). Last, a
+    document whose maps and plots draw none of the tables that are there is
+    refused, where the tables its input gives, *arriving*, are known
+    (``_draws_no_table_there``).
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -437,7 +496,8 @@ def validate_autk_grammar(
         # only the grammar's own, which holds that key.
         messages = said(contracts.autk_schema_curio_runs(schema)) or messages
         return {"status": STATUS_INVALID, "detail": _detail("; ".join(messages[:_MAX_SCHEMA_ERRORS]))}
-    undrawn = _draws_nothing(payload, schema) or contracts.autk_origin_refusal(payload)
+    undrawn = (_draws_nothing(payload, schema) or contracts.autk_origin_refusal(payload)
+               or _draws_no_table_there(payload, arriving))
     if undrawn:
         return {"status": STATUS_INVALID, "detail": _detail(undrawn)}
     return {"status": STATUS_VALID}
@@ -682,6 +742,11 @@ def grammar_of(node_type: object, grammar_id: object = None) -> str | None:
     return _SUFFIX_GRAMMARS.get(canonical_suffix(node_type))
 
 
+def holds_autark(node_type: object, grammar_id: object = None) -> bool:
+    """Whether a node of this kind holds an Autark document (:func:`grammar_of`)."""
+    return grammar_of(node_type, grammar_id) == "autk-grammar"
+
+
 def validate(
     node_type: object,
     content: object,
@@ -691,6 +756,7 @@ def validate(
     columns: list | None = None,
     geometry_columns: list | None = None,
     inputs: list | None = None,
+    arriving: autk_spec_kind.Arriving | None = None,
 ) -> dict:
     """Validate a non-executable node's content. See the module docstring.
 
@@ -698,7 +764,8 @@ def validate(
     and *geometry_columns* those of them only a GeoDataFrame's geometry fills
     (``upstream_schema.geometry_columns_of``). *inputs* are the names an Autark
     document reads those inputs by (``input_contract.input_names``), or None
-    where the caller does not know them.
+    where the caller does not know them, and *arriving* the tables they give
+    an Autark document (``autk_spec_kind.Arriving``), or None alike.
 
     ``content_kind`` is the roster's for this template; a kind of ``none``
     authors nothing (it renders or forwards its input), so a marker in its
@@ -761,7 +828,8 @@ def validate(
         # The chip's own refusal, not the schema's reading of it as text.
         return {"status": STATUS_INVALID, "detail": _detail(" ".join(refused_chips))}
     try:
-        return validator(text, columns=columns, geometry_columns=geometry_columns, inputs=inputs)
+        known = {} if arriving is None or grammar != "autk-grammar" else {"arriving": arriving}
+        return validator(text, columns=columns, geometry_columns=geometry_columns, inputs=inputs, **known)
     except Exception as exc:  # noqa: BLE001
         log.warning("Document validation failed for %s", grammar or suffix, exc_info=True)
         return {"status": STATUS_UNCHECKED,

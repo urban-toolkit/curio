@@ -9,6 +9,7 @@ fake registry fetcher from the sibling test modules.
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 
 import pytest
@@ -223,6 +224,53 @@ class TestExtendPipeline:
         assert "starters/extra-kind/Default.py" in names
         assert preserved == b"def run():\n    return {}\n"
         assert job.result.diff["files"]["preserved"] == ["starters/demo-kind/Default.py"]
+
+    def _extended(self, install_package, manifest_dict, *, code="return 2\n", dependencies=None) -> tuple[dict, dict]:
+        """What an extend of a package with libraries of its own declares,
+        whose draft adds a node that holds *code*, and its build's result."""
+        install_package("guest", manifest=manifest_dict("ai.test.lib", version="1.2.0"))
+        base = manifest_dict(kinds=[_plain_kind()], python_deps={"shapely": "==2.0.6", "scikit-learn": ">=1.4"},
+                             package_deps={"ai.test.lib@1": "^1.0.0"})
+        base["dependencies"]["js"] = {"@turf/turf": "^6.5.0"}
+        install_package("guest", manifest=base, sources={"demo-kind": {"Default.py": "import shapely\nreturn 1\n"}})
+        draft = dict(base, version="1.1.0", templates=[*base["templates"], _plain_kind("extra-kind")])
+        del draft["dependencies"]
+        request = parse_build_request({
+            "mode": "extend", "target": "ai.test.demo@1",
+            "baseDigest": installed_package_digest("guest", "ai.test.demo@1"), "manifest": draft,
+            "files": {"starters/extra-kind/Default.py": {"text": code}},
+            **({"dependencies": dependencies} if dependencies else {}),
+        })
+        job = run_build("guest", request, toolchain=None, preview_runner=None, policy=DependencyPolicy())
+        assert job.phase == "ready", job.to_payload()
+        with zipfile.ZipFile(io.BytesIO(build_staging.read_artifact("guest", job.result.artifact_digest))) as zf:
+            return json.loads(zf.read("manifest.json"))["dependencies"], job.result.to_payload()
+
+    def test_an_extend_keeps_the_libraries_its_package_declares(self, tmp_curio, install_package, manifest_dict):
+        """A draft that named none of them built a package without them, whose
+        kept nodes no longer imported. None is looked up: this Curio has no
+        JavaScript registry, which blocks a draft that asks for a library."""
+        declared, result = self._extended(install_package, manifest_dict)
+
+        assert declared == {"python": {"scikit-learn": ">=1.4", "shapely": "==2.0.6"}, "js": {"@turf/turf": "^6.5.0"},
+                            "packages": {"ai.test.lib@1": "^1.0.0"}}
+        assert result["policyFindings"] == []
+
+    def test_an_extends_own_version_of_a_library_wins(self, tmp_curio, install_package, manifest_dict):
+        """However its name is written, and though the installed package it
+        takes the place of asks for another."""
+        declared, _result = self._extended(install_package, manifest_dict, dependencies={
+            "python": {"Shapely": ">=2.1", "scikit_learn": ">=1.5"}, "packages": {"ai.test.lib": "^1.2.0"}})
+
+        assert declared == {"python": {"Shapely": ">=2.1", "scikit_learn": ">=1.5"}, "js": {"@turf/turf": "^6.5.0"},
+                            "packages": {"ai.test.lib": "^1.2.0"}}
+
+    def test_a_library_an_extend_imports_keeps_its_packages_version(self, tmp_curio, install_package, manifest_dict):
+        """It was declared with no version, as one the package did not have."""
+        declared, result = self._extended(install_package, manifest_dict, code="import shapely\nreturn 2\n")
+
+        assert declared["python"] == {"scikit-learn": ">=1.4", "shapely": "==2.0.6"}
+        assert result["policyFindings"] == []
 
     def test_stale_base_fails_before_expensive_work(self, tmp_curio,
                                                     install_package, manifest_dict):

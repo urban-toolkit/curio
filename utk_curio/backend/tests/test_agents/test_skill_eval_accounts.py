@@ -13,7 +13,8 @@ worker's first is, with the same display name. Of the account before it, it
 keeps only what the endpoint was found to do beyond text
 (``chat_capabilities``): whether its model calls tools natively, which Curio
 asks an endpoint its table does not know once, with a charged request, and
-each account remembers.
+each account remembers. The other dataflows a test case names (``projects``)
+are saved in its run's account alone too.
 
 The runs are the worker's own (``Worker.run``, its seams installed as a
 worker's are, by ``test_skill_eval_calls._worker``, which puts them back
@@ -41,15 +42,16 @@ PACKAGE = "curio.vega-lite@1"
 ACCOUNT_NAME = "Skill evaluation"
 
 
-def _task(run: int, *, models: tuple = (), dataflow: Path | None = None):
+def _task(run: int, *, models: tuple = (), dataflow: Path | None = None, projects: tuple = ()):
     """Run *run* of scenarios' case 2 with the skill, on the Dataflow
-    Builder's chat, its case naming *models* and its dataflow *dataflow*."""
+    Builder's chat, its case naming *models* and the other dataflows
+    *projects*, and its dataflow *dataflow*."""
     from utk_curio.backend.app.agents.evaluation import skill_evals
 
     return skill_evals.Task(
         kind=skill_evals.TASK, skill="scenarios", key=f"eval-2/with_skill/run-{run}",
         condition=skill_evals.WITH_SKILL, run=run, message=calls.MESSAGE,
-        context=skill_evals.Context(agent=calls.DFB, dataflow=dataflow, models=models), case=2,
+        context=skill_evals.Context(agent=calls.DFB, dataflow=dataflow, models=models, projects=projects), case=2,
         expected_output="A plan with a scenario, and a duplicate of it whose values double the height factor.",
         assertions=calls.ASSERTIONS,
     )
@@ -102,6 +104,29 @@ def test_a_run_holds_no_model_or_package_an_earlier_run_s_case_added(
     assert second != first, "the second run was in the first run's account"
     names = {_user_dir_key(user): user.name for user in User.query.all()}
     assert names[first] == names[second] == ACCOUNT_NAME
+
+
+@pytest.mark.usefixtures("scripted")
+def test_a_run_s_account_holds_the_other_dataflows_its_case_names_and_the_next_run_s_none(
+        client, user_and_token, tmp_path, monkeypatch):
+    """The first run's case names two other dataflows: its account holds each,
+    under its own name, so its Scenario Catalog lists their scenarios. The
+    worker's next run names none, and its account holds none."""
+    flows = [REPO_ROOT / "docs" / "examples" / name for name in (
+        "06-back-bay-road-sunlight.json", "dataflows/lower-manhattan-park-shade.json")]
+    worker = calls._worker(client, user_and_token, tmp_path, monkeypatch)
+    seen = []
+    for task in (_task(1, projects=tuple(flows)), _task(2)):
+        testing_provider.push_replies("The plan is in.", calls._grade(task))
+        record = worker.run(task)
+        assert "error" not in record, record
+        resp = worker.client.get("/api/scenarios/catalog", headers=worker.headers)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        seen.append({(item["project"]["name"], item["name"]) for item in resp.get_json()["items"]})
+    saved = {(flow["name"], scenario["name"]) for flow in
+             (json.loads(path.read_text(encoding="utf-8"))["dataflow"] for path in flows) for scenario in flow["scenarios"]}
+    assert ("Back Bay road sunlight when buildings change", "Two towers removed") in saved
+    assert seen == [saved, set()]
 
 
 @pytest.mark.usefixtures("scripted")

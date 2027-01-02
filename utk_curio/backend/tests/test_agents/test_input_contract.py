@@ -11,6 +11,10 @@ as a list, and that is where reading the list as a frame is refused.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from utk_curio.backend.app.agents.domain import input_contract as ic
 
 MULTI_INPUT_SPEC = {
@@ -184,6 +188,61 @@ POOL_SPEC = {"dataflow": {
         {"id": "e2", "source": "pool", "target": "a", "targetHandle": "in"},
     ],
 }}
+
+
+#: An OpenStreetMap load of two layers, and what a document does beside it.
+LOAD = {"data": [{"type": "osm", "outputTableName": "table_osm", "pbfFileUrl": "loop.osm.pbf",
+                  "autoLoadLayers": {"layers": ["roads", "parks"]}}]}
+DRAWS = {"map": {"layerRefs": [{"dataRef": "table_osm_roads"}]}}
+COMPUTES = {"compute": [{"dataRef": "input_0", "attributes": {"h": "height"}, "outputColumnName": "twice",
+                         "wgslFunction": "return h * 2.0;"}]}
+
+
+def _below_autark(document: dict, *, pool: bool = False, both: bool = False) -> dict:
+    """A Python node below the Autark node ``city`` of *document*, whose input
+    is the loader ``b``; with *pool* through a Data Pool, and with *both* that
+    pool gathers ``p`` too."""
+    last = "pool" if pool else "a"
+    return {"dataflow": {
+        "nodes": POOL_SPEC["dataflow"]["nodes"] + [
+            {"id": "city", "type": "curio.builtin/autk-grammar", "goal": "City", "content": json.dumps(document)}],
+        "edges": [
+            {"id": "e0", "source": "b", "target": "city", "targetHandle": "in"},
+            {"id": "e1", "source": "city", "target": last, "targetHandle": "in"},
+            *([{"id": "e2", "source": "pool", "target": "a", "targetHandle": "in"}] if pool else []),
+            *([{"id": "e3", "source": "p", "target": "pool", "targetHandle": "in_1"}] if both else []),
+        ],
+    }}
+
+
+class TestBelowAnAutarkNode:
+    """The step below an OpenStreetMap load was told it has no input: the walk
+    looked through the load, as through a pool, and nothing feeds a load."""
+
+    @pytest.mark.parametrize("pool", [False, True], ids=["straight", "through-a-pool"])
+    @pytest.mark.parametrize("document", [LOAD, {**LOAD, **DRAWS}], ids=["loads", "loads-and-draws"])
+    def test_what_it_loads_is_the_input_and_its_layers_are_named(self, document, pool):
+        shape = ic.arg_shape(_below_autark(document, pool=pool), "a")
+        assert (shape["kind"], shape["upstreamNodeId"], shape["chip"]) == ("single", "city", "[!! input_0 !!]")
+        if document is LOAD:
+            assert shape["layers"] == ["table_osm_parks", "table_osm_roads"]
+        # A map below it that draws an input by its number is not told it has none.
+        assert ic.input_names(shape) is None
+
+    def test_what_it_computes_is_the_input_and_never_what_it_computed_on(self):
+        shape = ic.arg_shape(_below_autark(COMPUTES), "a")
+        assert (shape["kind"], shape["upstreamNodeId"]) == ("single", "city")
+        assert "layers" not in shape, "no document says what the loader above it returns"
+
+    def test_each_item_a_pool_gathers_names_its_own_layers(self):
+        first, second = ic.arg_shape(_below_autark(LOAD, pool=True, both=True), "a")["slots"]
+        assert (first["upstreamNodeId"], first["layers"]) == ("city", ["table_osm_parks", "table_osm_roads"])
+        assert second["upstreamNodeId"] == "p" and "layers" not in second
+
+    @pytest.mark.parametrize("document", [DRAWS, {}], ids=["draws", "unwritten"])
+    def test_a_map_that_only_draws_hands_on_its_input(self, document):
+        """A guard: it is looked through, as a chart is."""
+        assert ic.arg_shape(_below_autark(document), "a")["upstreamNodeId"] == "b"
 
 
 class TestTheKinds:

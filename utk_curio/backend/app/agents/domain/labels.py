@@ -153,6 +153,12 @@ def planned_goal(title: str, intent: str) -> str:
     return f"{title}{'; ' if ':' in title else ': '}{intent}"
 
 
+def what_ran(evidence: Mapping | None) -> tuple[str, str]:
+    """What a round that passed ran, and how that is said: its node's code,
+    or an Autark document that only loads data, which the server loaded."""
+    return ("document", "loaded its data") if (evidence or {}).get("documentValidated") else ("code", "ran successfully")
+
+
 def document_validated(verdict: object, evidence: Mapping | None) -> bool:
     """Whether a Solve's *verdict*, with its *evidence*, is a chart's or a
     map's document that its grammar's schema validated: the sandbox does not

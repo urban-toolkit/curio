@@ -210,6 +210,14 @@
     "browserOnlyKinds": [
       "curio.builtin/vis-vega"
     ],
+    "drawsNothing": {
+      "nodes": [
+        "f5626141-f328-514e-be15-779e1cf43cbc",
+        "e789669d-c845-5d49-a4ec-ae2212a535ad"
+      ],
+      "asked": false,
+      "reason": "One chart's frame has no rows and another's has only null geometries. The prompt asks for neither, so a build of it draws every view."
+    },
     "notes": null
   },
   "capability": {

@@ -53,10 +53,11 @@ CATEGORIES = (
 #: never ran) and ``no-content`` (a wired node with nothing to author) join the
 #: statuses that are reported and not measured — a document that validates is
 #: not an execution, and crediting it as one would over-credit exactly the way
-#: dev/118 F6 warned about.
+#: dev/118 F6 warned about. ``not-run`` is code that reads what only a browser
+#: makes.
 _NOT_MEASURED_STATUSES = (
     "pending", "not-executable", "skipped", "not-attempted",
-    "document-valid", "no-content",
+    "document-valid", "no-content", "not-run",
 )
 
 

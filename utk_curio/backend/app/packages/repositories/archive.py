@@ -24,7 +24,7 @@ from utk_curio.backend.app.common.safe_paths import (
     is_within,
     PathTraversalError,
 )
-from utk_curio.backend.app.packages.domain.manifest import PackageManifest
+from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
 from utk_curio.backend.app.packages.domain.model_block import MODELS_DIR
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
@@ -469,6 +469,9 @@ def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
         validate_root.mkdir()
         shutil.copyfile(manifest_path, validate_root / "manifest.json")
         manifest = load_package_manifest(validate_root, sources_from=package_root)
+    except ManifestError as exc:
+        # Of the package's own files, not of the folder it was read from.
+        raise ManifestError(str(exc).replace(f"{validate_root}{os.sep}", "")) from exc
     finally:
         shutil.rmtree(side_parent, ignore_errors=True)
     refuse_unreadable_skills(package_root)

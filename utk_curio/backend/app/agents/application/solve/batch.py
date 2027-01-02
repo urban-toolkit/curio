@@ -102,6 +102,17 @@ PERSON_EDITING = "{name} was editing it, so Solve wrote nothing there"
 #: no pass of it builds (:meth:`SolveBatch._nothing_can_move`).
 ENDED_HELD = "held"
 
+#: The verification of code a Solve wrote and could not run, as only a browser
+#: makes what it reads (``browserInput``): no check of its row's.
+NOT_RUN = "not-run"
+#: What the sentence that ends a Solve says of the nodes it solved that only a
+#: run of the dataflow shows, by their verification: one, and several.
+_SEEN_IN_A_RUN = {
+    "document-valid": ("holds a document only a browser runs", "hold a document only a browser runs"),
+    NOT_RUN: ("reads what only a browser makes, so its code was not run",
+              "read what only a browser makes, so their code was not run"),
+}
+
 #: What the plan's ledger keeps of the last Solve's word on its nodes, which
 #: the plan's line and its card's rows say after a reload and in every tab, as
 #: the stream says it live: why each pending, skipped or failed node is so, by
@@ -419,7 +430,8 @@ class SolveBatch:
         # the pass that DID try left the user with a bare "pending". So the
         # record is merged: a result carrying attempts always wins; one without
         # them keeps the earlier trail and updates only the reason.
-        previous = dict(self.results.get(node_id) or {})
+        held = self.results.get(node_id)
+        previous = dict(held or {})
         if previous.get("status") == "solved" and status != "verified":
             # dev/131: a session NEVER un-solves a node. A later pass exists to
             # pick up work that became possible, not to downgrade a node whose
@@ -428,7 +440,8 @@ class SolveBatch:
             return None
         event = self._record_outcome_inner(node_id, status, text, child)
         fresh = self.results.get(node_id)
-        if isinstance(fresh, dict):
+        # A node a Stop kept from this pass's rounds keeps the record it had.
+        if isinstance(fresh, dict) and fresh is not held:
             self._merge_trail(node_id, fresh, previous, event)
         return event
 
@@ -672,11 +685,14 @@ class SolveBatch:
             )
             self.results[node_id] = {"status": "pending", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "pending", "reason": reason, **trail}
+        loaded = ", its data loaded" if evidence.get("dataLoaded") else ""
         verification = (
             {"status": "document-valid",
-             "reason": f"{evidence['documentValidated']} document validated, not executed"}
+             "reason": f"{evidence['documentValidated']} document validated{loaded}, not executed: "
+                       "only a browser runs it"}
             if evidence.get("documentValidated") else
-            {"status": "not-executable", "reason": kept_text.kept(evidence.get("detail"), None, 300)}
+            {"status": NOT_RUN if evidence.get("browserInput") else "not-executable",
+             "reason": kept_text.kept(evidence.get("detail"), None, 300)}
         )
         self.results[node_id] = {"status": "solved", "verification": verification, **trail}
         self.applied_contents.append({"nodeId": node_id, "content": candidate, **_declares(outcome)})
@@ -1266,12 +1282,20 @@ class SolveBatch:
     def _append_transcript_card(self, solved: int, cancelled: bool) -> None:
         lines, attempt_parts = self._transcript_lines(cancelled)
         config = self.config
+        # A document only a browser runs, and code that reads what only one
+        # makes, are solved as far as the server can say: the sentence that
+        # counts them says so.
+        statuses = [(each.get("verification") or {}).get("status") for each in self.results.values()]
+        unrun = "".join(
+            f" {statuses.count(status)} of them {words[statuses.count(status) > 1]}: run the dataflow to see "
+            f"{'it' if statuses.count(status) == 1 else 'them'}."
+            for status, words in _SEEN_IN_A_RUN.items() if status in statuses)
         sessions.append_turns(
             self.user_key, self.project_id, self.session_id, self.attachment_id,
             [
                 sessions.make_turn(
                     "agent",
-                    f"Solved {solved} of {len(self.targets)} plan nodes."
+                    f"Solved {solved} of {len(self.targets)} plan nodes.{unrun}"
                     + (f" Cancelled: {len(self.unstarted)} not attempted." if cancelled else ""),
                     # The sentence says how the batch ended, and each node's row
                     # on the plan's card says its own: the card's lines are a
@@ -2002,22 +2026,8 @@ class SolveBatch:
         # holds the code a Play run raised on is repaired FROM that code —
         # round 0 re-runs it and the correction works on the real traceback —
         # instead of being regenerated as if nothing had happened.
-        try:
-            from utk_curio.backend.app.execution import runtime_journal
-
-            # The failure as the person the Solve is for reads it: its text
-            # only when they may read every dataset its run read.
-            seen = run_text.RunText(self.acting_user, store_key=self.user_key, dataflow_id=self.project_id)
-            candidate_failure = runtime_journal.last_failure(
-                self.user_key, self.project_id, node_id, seen=seen.shown,
-            )
-            if runtime_journal.failure_matches(
-                candidate_failure, node.get("content")
-            ):
-                return candidate_failure
-        except Exception:  # noqa: BLE001
-            return None
-        return None
+        return agents_rounds.recorded_failure(
+            self.user_key, self.project_id, node_id, node.get("content"), asker=self.acting_user)
 
     def _dataset_paths_of(self, codes, formats, unavailable=None, *, node_id: str | None = None) -> dict:
         """The paths of the datasets a round's *codes* read, looked up as the

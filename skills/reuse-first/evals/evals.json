@@ -43,6 +43,23 @@
         {"assertion": 2, "kind": "tool", "tool": "package.install", "absent": true},
         {"assertion": 2, "kind": "tool", "tool": "package.install", "status": "proposed", "absent": true}
       ]
+    },
+    {
+      "id": 4,
+      "dataflow": null,
+      "prompt": "Curio comes with an example called Spatial Join operations. Look at how it finds the nearest sidewalk label of each green roof, and build me the same with the CTA 'L' stations: each green roof with its nearest station and how far away it is, and a chart of the distances.",
+      "expected_output": "The answer reads the example, then lands a connected plan as the example has it: a loader of the green roofs and a loader of the stations, each on an input circle of its own of one Spatial Join node (curio.builtin/spatial-join) whose operation widget is nearest, and a chart of the distances it gives.",
+      "assertions": [
+        "The answer reads Curio's worked examples (examples.read).",
+        "The answer adds one node of type curio.builtin/spatial-join.",
+        "That node's operation widget is set to nearest, as the example's is.",
+        "The loader of the green roofs and the loader of the stations each feed that node on an input circle of its own, directly or through a step.",
+        "A chart of the distances reads what that node gives, directly or through a step."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "examples.read"},
+        {"assertion": 2, "kind": "node-added", "type": "curio.builtin/spatial-join", "count": 1}
+      ]
     }
   ],
   "trigger_queries": [

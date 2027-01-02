@@ -330,7 +330,7 @@ def test_a_check_of_a_visual_run_is_none_of_the_text_sets(tmp_path):
     (folder / "evals" / "evals.json").write_text(json.dumps(
         _visual(checks=[{"assertion": 1, "kind": "picture", "node": CHART}])), encoding="utf-8")
     with pytest.raises(skill_evals.EvalsError, match="kind must be one of code, delegate, edge-added, node-added, "
-                                                     "reply, spec, tile, tool, unchanged, not 'picture'"):
+                                                     "offered, reply, spec, tile, tool, unchanged, not 'picture'"):
         skill_evals.read(folder)
 
 

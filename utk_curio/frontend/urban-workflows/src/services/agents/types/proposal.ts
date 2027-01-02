@@ -260,6 +260,8 @@ export interface AgentProposalPart {
       /** A chart's or a map's document its grammar's schema validated: its
        * grammar, by its node type's suffix ("vis-vega"). */
       documentValidated?: string;
+      /** Code that reads what only a browser makes, which nothing ran: `detail` says so. */
+      browserInput?: boolean;
       warnings?: string;
       goal?: string;
       durationMs?: number;

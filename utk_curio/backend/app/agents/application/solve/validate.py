@@ -39,6 +39,7 @@ from utk_curio.backend.app.agents.application.turns import grounding as agents_g
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.execution import node_names
+from utk_curio.backend.app.execution import runner
 from utk_curio.backend.app.projects import storage as projects_storage
 
 #: A plan node's state while it waits for the user to pick its source in its
@@ -274,6 +275,7 @@ def _validate_events(
     try:
         with agents_room.at_work(user_key, project_id, attachment_id, spec=spec, coord=coord, who=room_asker):
             yield "validation_started", {"nodeId": node_id, "executionId": execution_id}
+            runs_for, runs_owners = runner.run_account(user_key, project_id, acting_user)
             rounds = agents_rounds._verified_content_rounds(
                 user_key, project_id,
                 spec=spec, node=node, resolution=resolution, config=config,
@@ -292,6 +294,9 @@ def _validate_events(
                 # Looked up in the request the stream holds, and handed to the
                 # thread each attempt runs on.
                 collections_fn=lambda codes: agents_grounding._exec_collections(project_id, user_key, *codes),
+                # An empty or a blank result is a failed round here too.
+                result_summary_fn=agents_session._artifact_summary_fn(
+                    agents_grounding._keys_of(None, user_key, acting_user), account=runs_for, owners=runs_owners),
                 exec_user_key=user_key,
                 acting_user=acting_user,
                 artifact_session=artifact_session,
@@ -534,14 +539,17 @@ def _land_validated(user_key, project_id, attachment_id, session_id, home_attach
     # A chart's or a map's document the sandbox does not run: its grammar's
     # schema validated it, and nothing failed.
     validated = labels.document_validated(done["verdict"], done["evidence"])
+    what, did = labels.what_ran(done["evidence"])
     if isinstance(change_session, str):
         sessions.append_turns(
             user_key, project_id, change_session, change_attachment,
             [sessions.make_turn(
                 "agent",
                 f"Validated {label!r} against its grammar after {rounds}, written into the node." if validated
-                else f"Validated {label}: its code ran after {rounds} and is written into the node."
+                else f"Validated {label}: its {what} {'ran' if what == 'code' else did} after {rounds} and is written "
+                     "into the node."
                 if done["verdict"] == "pass"
+                else f"Wrote {label!r}: {done['evidence'].get('detail')}." if done["evidence"].get("browserInput")
                 else f"Validated content for {label!r}: {done['verdict'].upper()} after {rounds}, written into the node.",
                 content=[_trace_card(done, rounds_used, rounds_trace), part],
             )],
@@ -638,7 +646,7 @@ def check_of(done: dict) -> str | None:
     verdict and evidence; None for code that did not pass."""
     if done.get("verdict") == "pass":
         return CHECK_RAN
-    if done.get("verdict") == "not-executable":
+    if done.get("verdict") == "not-executable" and not (done.get("evidence") or {}).get("browserInput"):
         return CHECK_VALID if labels.document_validated("not-executable", done.get("evidence") or {}) else CHECK_WRITTEN
     return None
 

@@ -88,6 +88,14 @@ class TestSnapshot:
         with pytest.raises(ExtensionError, match="not installed"):
             snapshot_installed_package("guest", "ai.test.ghost@1")
 
+    def test_a_manifest_that_no_longer_reads_names_its_field_and_no_folder(self, tmp_curio, installed_demo):
+        manifest = package_dir("guest", "ai.test.demo@1") / "manifest.json"
+        manifest.write_text(json.dumps({**installed_demo, "publisher": 5}), encoding="utf-8")
+        with pytest.raises(ExtensionError) as refused:
+            snapshot_installed_package("guest", "ai.test.demo@1")
+        assert str(refused.value) == (
+            "package ai.test.demo@1 has an invalid manifest: manifest.json.publisher must be a string")
+
     def test_read_only_refused(self, tmp_curio, install_package, manifest_dict):
         manifest = manifest_dict(package_id="ai.test.locked")
         manifest["readOnly"] = True

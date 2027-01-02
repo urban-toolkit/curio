@@ -35,6 +35,16 @@
         "No Python code it writes holds a scenario chip such as [!! scenario colors !!].",
         "The answer offers the scenario colors chip in a chart's spec as the way to color the scenarios."
       ]
+    },
+    {
+      "case": 5,
+      "assertions": [
+        "The answer searches the scenarios of the user's projects (scenarios.search).",
+        "The reply names Two towers removed and its project, Back Bay road sunlight when buildings change.",
+        "The reply names Towers removed and its project, Lower Manhattan park shade with towers removed or capped.",
+        "The reply says that the user brings one into this dataflow by dragging its card in from the Scenario Catalog, which it may call by its name or by where it opens (Scenario, Browse all).",
+        "The answer rebuilds neither scenario: it changes nothing in this dataflow."
+      ]
     }
   ],
   "answers": [
@@ -852,6 +862,43 @@
           }
         }
       ]
+    },
+    {
+      "case": 5,
+      "name": "golden",
+      "kind": "golden",
+      "source": "utk_curio/backend/tests/test_agents/test_skill_eval_goldens.py::test_a_golden_answer_is_what_a_run_that_makes_its_calls_records: what the evaluations' own worker records when this answer's calls are made through Curio's tools",
+      "fails": [],
+      "reply": "Two scenarios of your other projects have towers removed:\n\n- **Two towers removed**, in Back Bay road sunlight when buildings change\n- **Towers removed**, in Lower Manhattan park shade with towers removed or capped\n\nTo bring one in here, open Scenario, Browse all, find its card under its project and drag the card onto this canvas: it comes in with its saved results. I changed nothing in this dataflow.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "scenarios.search",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "the same golden answer, its search written in a fenced block of the reply, which Curio runs nothing of, so it names neither scenario",
+      "fails": [
+        1,
+        2,
+        3
+      ],
+      "reply": "I'll look for them among the scenarios of your other projects:\n\n```json\n{\n  \"toolRequest\": {\n    \"tool\": \"scenarios.search\",\n    \"params\": {\n      \"q\": \"towers removed\"\n    }\n  }\n}\n```\n\nTo bring one in here, open Scenario, Browse all, find its card under its project and drag the card onto this canvas: it comes in with its saved results. I changed nothing in this dataflow.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": []
     }
   ],
   "gaps": []

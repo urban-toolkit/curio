@@ -1,22 +1,22 @@
+import { matchesWords } from "../../contracts/textMatch";
 import type { AgentCard } from "./types";
 import type { SortMode } from "../packages/types";
 
 /**
  * Free-text match for the Agent Catalog search bar ("Search agents, publishers,
- * keywords..."): name, id, purpose, category, capabilities, hooks and
- * publisher, case-insensitive. Mirrors packageUtils.matchesSearch.
+ * keywords..."): each word of it in the agent's name, id, purpose, category,
+ * capabilities, hooks or publisher (`contracts/textMatch.ts`).
  */
 export function matchesAgentSearch(card: AgentCard, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return (
-    card.name.toLowerCase().includes(q) ||
-    card.id.toLowerCase().includes(q) ||
-    card.purpose.toLowerCase().includes(q) ||
-    card.category.toLowerCase().includes(q) ||
-    card.capabilities.some((c) => c.toLowerCase().includes(q)) ||
-    card.hooks.some((h) => h.toLowerCase().includes(q)) ||
-    card.provenance.publisher.toLowerCase().includes(q)
+  return matchesWords(
+    query,
+    card.name,
+    card.id,
+    card.purpose,
+    card.category,
+    ...card.capabilities,
+    ...card.hooks,
+    card.provenance.publisher,
   );
 }
 

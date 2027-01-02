@@ -245,6 +245,7 @@ class _Steps:
             )
 
         if node_id in self.sent:
+            self._with_its_chips(step, input_ref)
             chosen = self.calls[node_id], self.datasets[node_id]
         else:
             choices = [(call, self.datasets[node_id, place]) for place, call in enumerate(self.picks.get(node_id, ()))]
@@ -258,6 +259,18 @@ class _Steps:
                 return None, None
             chosen = choices[self.picked[node_id]]
         return key(*chosen), now(*chosen)
+
+    def _with_its_chips(self, step, input_ref) -> None:
+        """Tell *step* by its document as its run writes it on *input_ref*,
+        which its layer chips go by (``run_engine.document_inputs``)."""
+        from utk_curio.backend.app.execution.run_engine import document_inputs, sent_code
+
+        types = document_inputs(self.plan, step, input_ref)
+        with contextlib.suppress(Exception):
+            sent = sent_code(self.plan, step, types) if types else self.sent[step.node_id]
+            if sent != self.sent[step.node_id]:
+                self.calls[step.node_id] = kept.step_call(self.plan, step, sent, None)
+                self.sent[step.node_id] = sent
 
     def pick(self, nodes, shown: dict, read) -> None:
         """Tell the choice each of *nodes* whose data an input picks was made

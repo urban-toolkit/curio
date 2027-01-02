@@ -97,7 +97,9 @@ export const AgentSolveAttemptsCard: React.FC<{
                       ? "What the builder said instead of writing code"
                       : row.documentValidated
                         ? "The document this round validated"
-                        : "The code this attempt ran"}
+                        : row.verdict === "not-executable"
+                          ? "What this attempt wrote, not run"
+                          : "The code this attempt ran"}
                     {row.codeTruncated ? " (truncated)" : ""}
                   </div>
                   {row.codeIsProse ? (

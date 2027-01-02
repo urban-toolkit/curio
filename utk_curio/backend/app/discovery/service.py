@@ -30,7 +30,7 @@ from utk_curio.backend.app.discovery.application import places
 from utk_curio.backend.app.discovery.application import source_checks
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.common import service_checks, sink_keys
+from utk_curio.backend.app.common import service_checks, sink_keys, text_match
 from utk_curio.backend.app.discovery.domain.errors import (
     CapabilityUnsupported,
     CredentialRequired,
@@ -39,7 +39,6 @@ from utk_curio.backend.app.discovery.domain.errors import (
     SourceNotFound,
 )
 from utk_curio.backend.app.discovery.domain import parameters as P
-from utk_curio.backend.app.discovery.domain import text_match
 from utk_curio.backend.app.discovery.domain.manifest import (
     AUTARK_OVERPASS_BASE,
     AuthSpec,
