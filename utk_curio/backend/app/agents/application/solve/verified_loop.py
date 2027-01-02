@@ -1467,16 +1467,14 @@ class VerifiedRounds:
         doing (``result_shape.created_null_columns``). One an input holds null
         came so, and so did one the datasets its code reads hold null in
         their own first rows: example 01's loader returns the labels' empty
-        ``description`` whole. Of what says nothing of its columns, which a
-        loader reads and an Autark load is, the code answers for the columns
-        it wrote or may have emptied. Code that reads an input the dataflow
-        does not show answers for every one."""
+        ``description`` whole. Of any other, the code answers for those it
+        wrote or may have emptied. Code that reads an input the dataflow does
+        not show answers for every one."""
         if result_shape.is_empty(summary) or not result_shape.null_columns(summary):
             return []
-        inputs, code = self._inputs_read(), None
-        if not inputs or not all(result_shape.says_its_columns(row.get("schema")) for row in inputs):
-            code = node_run_code({**self.node, "content": self.candidate})
-            code = code if inputs or not re.search(r"\binput_\d", code) else None
+        inputs, code = self._inputs_read(), node_run_code({**self.node, "content": self.candidate})
+        if not inputs and re.search(r"\binput_\d", code):
+            code = None
         emptied = result_shape.created_null_columns(summary, inputs, code=code)
         return emptied and result_shape.created_null_columns(
             summary, inputs, sources=self._datasets_read(), code=code)

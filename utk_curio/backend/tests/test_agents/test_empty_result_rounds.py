@@ -564,11 +564,11 @@ class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
     inputs, which say what they hold."""
 
     LOADER = {"id": "up", "type": CA, "goal": "load the trees", "content": "return load_the_trees()"}
-    SPECIES = [{"name": "osm_id", "dtype": "int"}, {"name": "species", "dtype": "str"}]
 
-    def _solve_this_node(self, app, code: str, *, species_above):
+    def _solve_this_node(self, app, code: str, *, species_above, made: dict | None = None):
         """One round of a node below a loader, from the code it holds; the
-        loader's output holds *species_above* in every row, the node's none."""
+        loader's output holds *species_above* in every row, the node's none,
+        and the columns it *made*."""
         node = {"id": "n1", "type": CA, "goal": "trees of the Loop", "content": code}
         spec = {"dataflow": {
             "nodes": [dict(self.LOADER), node], "name": "wf", "task": "trees",
@@ -583,9 +583,9 @@ class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
                         "output": {"path": "art-up" if above else "art-n1", "dataType": "dataframe"}}
 
         def _summary(artifact_id: str):
-            species = species_above if artifact_id == "art-up" else None
-            return {"kind": "table", "rowCount": 2, "columns": self.SPECIES,
-                    "sampleRows": [{"osm_id": 1, "species": species}, {"osm_id": 2, "species": species}]}
+            held = {"species": species_above} if artifact_id == "art-up" else {"species": None, **(made or {})}
+            return {"kind": "table", "rowCount": 2, "columns": [{"name": name} for name in ("osm_id", *held)],
+                    "sampleRows": [{"osm_id": 1, **held}, {"osm_id": 2, **held}]}
 
         return _rounds(
             app, node, replies=[], exec_fn=_Exec2(), start_from_current=True, spec=spec, result_summary_fn=_summary,
@@ -596,6 +596,14 @@ class TestABlankColumnOfTheNodesInputIsNotItsDoingInSolveThisNode:
         events, outcome, inputs = self._solve_this_node(app, code, species_above=None)
         assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
         assert outcome["verdict"] == "pass" and outcome["candidate"] == code
+
+    def test_a_packages_own_code_passes_on_the_error_column_of_photos_that_did_not_fail(self, app, tmp_curio):
+        """Image Segmentation's, which a whole build wrote ten times over and
+        never kept: refused for its blank ``segment_error``."""
+        code = "return segment_images(input_0, curio_derived_file)"
+        made = {"sky_pct": 31.5, "overlay_url": "a.png", "segment_error": None}
+        events, outcome, inputs = self._solve_this_node(app, code, species_above=None, made=made)
+        assert [a["kind"] for a in outcome["attempts"]] == ["executed"], outcome["attempts"]
 
     def test_a_left_join_that_blanks_a_column_its_input_fills_is_refused(self, app, tmp_curio):
         code = 'return input_0[["osm_id"]].merge(input_0, left_on="osm_id", right_on="species", how="left")'

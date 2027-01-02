@@ -280,22 +280,32 @@ def created_null_columns(
     code's. With no input described and no dataset read, every all-null column
     counts: a loader that read nothing useful is the loader's problem.
 
-    *code* is that of a node that reads what says nothing of its columns: one
-    that loads its data, or an input of which :func:`says_its_columns` is
-    false. A column no described input holds is then one it read there or one
-    it made. One the code neither writes values under nor may have blanked
-    unnamed (:func:`columns_written`) came so with what it read, which no
-    first rows need say: one file of a bundle, such as the Chicago Loop's
-    trees with no species, a collection's photos with no sound, a path, a URL
-    or a layer of streets few of which have a name. Such a node's rows that
-    are null in every column hold nothing, whatever it read.
+    *code* is the node's own. It answers for each column it writes values
+    under, and for every one when it may have blanked some unnamed
+    (:func:`columns_written`). Any other came so:
+
+    - with what the node read, which no first rows need say, when it loads its
+      data or an input does not say its columns (:func:`says_its_columns`):
+      one file of a bundle, such as the Chicago Loop's trees with no species,
+      a collection's photos with no sound, a path, a URL or a layer of streets
+      few of which have a name. Its rows that are null in every column hold
+      nothing, whatever it read.
+    - with the rows it kept of its one table, as the frames of a video hold no
+      ``gps_lat`` beside photos that do. Of several, a function it calls may
+      have joined two that do not match.
+    - from the function that made it, when most columns made there hold data,
+      as beside the ``segment_error`` of photos none of which failed. Photos
+      none of which could be read have that one alone, and zones a raster does
+      not reach have no mean.
     """
     nulls = null_columns(summary)
     if not nulls:
         return []
-    if code is not None and all(value is None for row in _sampled_rows(summary) for value in row.values()):
-        return nulls
     inputs = [row.get("schema") for row in (upstream_outputs or []) if isinstance(row, dict)]
+    told = bool(inputs) and all(says_its_columns(schema) for schema in inputs)
+    if code is not None and not told and all(
+            value is None for row in _sampled_rows(summary) for value in row.values()):
+        return nulls
     arrived_empty: set = set()
     described = {name for schema in inputs for name in column_names(schema)}
     for schema in [*inputs, *(sources or [])]:
@@ -304,9 +314,16 @@ def created_null_columns(
         for name in nulls:
             if name in present and name in upstream_nulls:
                 arrived_empty.add(name)
-    written = None if code is None else columns_written(code)
-    return [name for name in nulls
-            if name not in arrived_empty and (written is None or name in written or name in described)]
+    emptied = [name for name in nulls if name not in arrived_empty]
+    answers = None if code is None else columns_written(code)
+    if answers is None:
+        return emptied
+    made = set(column_names(summary)) - described
+    if told and 2 * len(made.intersection(nulls)) >= len(made):
+        answers = answers | made
+    if not told or len(inputs) > 1 or inputs[0].get("kind") == "parts":
+        answers = answers | described
+    return [name for name in emptied if name in answers]
 
 
 def null_refusal_text(
