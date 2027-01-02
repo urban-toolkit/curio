@@ -418,8 +418,11 @@ def test_an_hour_that_cannot_be_read_fails_a_run_in_the_end_and_the_model_need_n
 
     place.ends(run)
     place.round()
+    assert place.ask(ensemble("root"))["root"]["state"] == RUNNING  # the tries made before do not count
+    place.round()
     said = place.ask(ensemble("root"))["root"]
     assert said["state"] == FAILED and said["says"].startswith("The hour d01/20220331T0100Z.tif could not be read: ") and said["done"] == 0
+    assert said["says"].endswith("\nWhile the model's files are there, wrf start 1 reads the hours again, and nothing is computed anew.")
 
     assert not place.work.read_again({**place.store.numbered(1), "heavy": 0})  # without the model's files it has to run again
     hour.write_bytes(whole)  # whatever the trouble was, it is gone
@@ -588,6 +591,55 @@ def test_a_folder_that_grows_costs_first_what_ended_runs_left_and_then_the_run_i
     said = place.ask(ensemble(other("root", 1)))["root"]
     assert (said["state"], said["says"]) == (STOPPED, f"It was stopped, as the disk of {NAME} was almost full.")
     assert place.queue.job(going["id"])["state"] == "CANCELLED"
+
+
+def unreadable(place):
+    """A run that is whole and has failed, as its hours could not be read."""
+    run = started(place)
+    place.model(run, outputs=4)
+    for file in place.folder(run).glob("*.nc"):
+        file.write_text("no file of the model")
+    place.ends(run)
+    place.work.look()
+    for _ in range(work.TRIES):
+        place.work.read_hours()
+    assert place.store.numbered(1)["state"] == FAILED
+    return run
+
+
+def test_a_run_whose_hours_could_not_be_read_keeps_its_files_the_longest(place):
+    run = unreadable(place)
+    done = ended(place, ensemble(other("root", 1)))  # it ends later
+    left = {name: lambda run=run: len(list(place.folder(run).glob("*.nc"))) for name, run in (("failed", run), ("done", done))}
+
+    place.disk = 59 * GB
+    place.work.tidy()
+    assert (left["failed"](), left["done"]()) == (4, 0)
+    assert "its hours are read again" in place.tell("start", 1)["text"]
+
+
+def test_they_go_all_the_same_when_nothing_else_is_left_to_go_and_after_a_week(place):
+    run = unreadable(place)
+    done = ended(place, ensemble(other("root", 1)))
+    file, others = (place.folder(one) / f"{one['id']}_d01_2022-03-31_00:00:00.nc" for one in (run, done))
+
+    place.work.free = lambda: 29 * GB + 5 * GB * (not others.exists())
+    place.work.tidy()
+    assert file.exists() and not others.exists()
+    place.work.free = lambda: 29 * GB
+    place.work.tidy()
+    assert not file.exists() and place.tell("start", 1)["refused"].startswith("Run 1 needs")
+
+    place.work.free = lambda: 400 * GB
+    place.start(run)
+    place.model(run, outputs=4)
+    place.store.update(place.store.numbered(1), state=FAILED, whole=1, unread=0, ended=place.store.clock())
+    place.ahead = 6.9 * DAY
+    place.work.tidy()
+    assert file.exists()
+    place.ahead = 7.1 * DAY
+    place.work.tidy()
+    assert not file.exists()
 
 
 def test_a_start_that_would_leave_too_little_disk_is_refused_in_numbers(place):

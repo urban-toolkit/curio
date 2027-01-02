@@ -147,7 +147,7 @@ rm -rf ~/wrf
 | In `~/wrf` | What it is | How long |
 |---|---|---|
 | `results/` | The small files that go to Curio, one for each hour and domain | For good |
-| `runs/shared/` | A folder for each run, with its settings, its log and the model's own files | The model's files go 7 days after the run ends, or sooner when less than 60 GB are free |
+| `runs/shared/` | A folder for each run, with its settings, its log and the model's own files | The model's files go 7 days after the run ends, or sooner when less than 60 GB are free, and 30 GB when its hours could not be read |
 | `gfs/` | Forecasts, in a folder for each day | 2 days after the last run that needed one. One that you put there yourself stays until a run has used it |
 | `land/` | The land data | For good |
 | `state/` | The list of the runs, and who asked for them | For good |
@@ -165,6 +165,7 @@ server touches nothing else that is in the folder. When less than 30 GB are free
 | A run is `failed`, and says that the server lost it | The machine or the queue was started anew in the middle of it. `wrf start` starts it again |
 | A run is `failed`, and says that it ran out of memory | The model asked for more than 9 GB. Nothing is wrong with its settings but their size |
 | A run is `failed`, and its log speaks of `cfl` | The model became unstable. A shorter `time_step` in the run's settings helps |
+| A run is `failed`, and says that an hour could not be read | The disk was full, or the server had too little memory. `wrf start` reads the hours again, and nothing is computed anew |
 | `wrf` says that the queue does not answer | `docker logs wrf-queue` has the reason, and `up.sh` starts it again |
 
 `docker logs wrf-service` tells what was asked, and what went wrong.

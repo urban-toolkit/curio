@@ -322,7 +322,7 @@ class Work:
 
     def _read_finished(self, run):
         """Read what is finished of one run. When an hour of a run that has ended cannot be read, time and again, the run has
-        failed."""
+        failed. The tries made while the model still went do not count."""
         has_ended, trouble, name = run["whole"] or run["state"] in (FAILED, STOPPED), None, ""
         try:
             for name, file, before in self.finished(run):
@@ -333,9 +333,11 @@ class Work:
             if has_ended:
                 self.store.update(run, unread=0, **({"state": DONE, "step": None} if run["whole"] else {}))
             return
-        self.tries[run["id"], run["attempt"]] += 1
-        if has_ended and self.tries[run["id"], run["attempt"]] >= TRIES:
-            self.store.update(run, unread=0, step=None, **({"state": FAILED, "says": trouble} if run["whole"] else {}))
+        if has_ended:
+            self.tries[run["id"], run["attempt"]] += 1
+        if self.tries[run["id"], run["attempt"]] >= TRIES:
+            says = f"{trouble}\nWhile the model's files are there, wrf start {run['number']} reads the hours again, and nothing is computed anew."
+            self.store.update(run, unread=0, step=None, **({"state": FAILED, "says": says} if run["whole"] else {}))
         raise ValueError(trouble)
 
     def read(self, run, name, file, before):
@@ -414,8 +416,10 @@ class Work:
         now = self.store.clock()
         for run in self.store.rows("SELECT * FROM runs WHERE state = 'on hold' AND asked < ?", (now - KEEP_ON_HOLD,)):
             self.store.drop(run["id"])
-        ended = self.store.rows("SELECT * FROM runs WHERE heavy = 1 AND unread = 0 AND state IN ('done', 'failed', 'stopped') ORDER BY ended")
-        self._each(ended, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < CLEAR_BELOW else None)
+        # The files of a failed run that is whole are kept the longest, as its hours can be read again.
+        ended = self.store.rows("SELECT *, state = 'failed' AND whole AS last FROM runs WHERE heavy = 1 AND unread = 0 "
+                                "AND state IN ('done', 'failed', 'stopped') ORDER BY last, ended")
+        self._each(ended, lambda run: self._clear(run) if run["ended"] < now - KEEP_MODEL_FILES or self.free() < (LEAST if run["last"] else CLEAR_BELOW) else None)
         self._drop_forecasts(now)
         if self.free() < LEAST:
             for run in self.ahead():
