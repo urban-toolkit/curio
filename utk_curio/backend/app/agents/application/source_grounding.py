@@ -1656,14 +1656,15 @@ def _said_no_to(text: str, start: int, end: int) -> bool:
     noes = [at for at, word in enumerate(clause) if _says_no(word)]
     if _STARTS_OVER.intersection(clause[noes[-1]:] if noes else clause + ask[:1]):
         return False
-    after, asks = sum(later, rest), _ASKING.intersection(clause)
+    after, asks, said_of_it = sum(later, rest), _ASKING.intersection(clause), _SAYS_OF_IT.intersection(rest)
     listed = bool({"or", "nor"}.intersection(clause + after))
-    if noes or any(map(_says_no, sum(earlier, []))) and (listed or not (asks or _SAYS_OF_IT.intersection(rest))):
+    if noes or any(map(_says_no, sum(earlier, []))) and (listed or not (asks or said_of_it)):
         return True
     if asks or ask[0] in _ASKING:
         return False
     ends = _SENTENCE_END_RE.search(text, end)
-    said = after if listed or any(part and part[0] in _SAYS_OF_IT for part in later) else rest
+    goes_on = not said_of_it and (listed or any(part and part[0] in _SAYS_OF_IT for part in later))
+    said = after if goes_on else rest
     at = next((at for at, word in enumerate(said) if _says_no(word)), None)
     return bool(ends) and ends.group() == "?" or at is not None and not _OF_ANOTHER.intersection(said[:at]) and (
         said[at].endswith("n't") or bool(_SAYS_OF_IT.intersection(said[:at + 1])))

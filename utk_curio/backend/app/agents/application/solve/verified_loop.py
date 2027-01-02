@@ -65,7 +65,6 @@ from utk_curio.backend.app.agents.domain import validation as agents_validation
 from utk_curio.backend.app.agents.domain import widget_grammar
 from utk_curio.backend.app.execution import autk_spec_kind
 from utk_curio.backend.app.execution import node_names
-from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.code_references import node_run_code, widget_names_in
 from utk_curio.backend.app.packages import service as packages_services
@@ -1317,15 +1316,6 @@ class VerifiedRounds:
                 self._arriving = None
         return self._arriving
 
-    def _below_a_browsers_work(self) -> bool:
-        """Whether a node above this one hands on what only a browser makes: an
-        Autark document that computes, or draws and loads. A run through the
-        node stands that node's input in for it."""
-        graph = workflow_spec.parse_workflow_dict(self.spec or {}, templates=self.loop_templates)
-        above = run_plan.ancestors(self.node_id, graph.edges) - {self.node_id}
-        return any(node.id in above and self._holds_autark(node.raw_type)
-                   and autk_spec_kind.only_a_browser_makes(node.content) for node in graph.nodes)
-
     def _load_check(self):
         """A valid Autark document's own data, loaded before its node is called
         solved, once a round, as its page has the server load it
@@ -1341,10 +1331,11 @@ class VerifiedRounds:
         if not document_validated(self.verdict_result.get("verdict"), evidence) or not self._holds_autark(self.node_type):
             return None
         resolved, _unresolved = self._resolved_document()
-        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here() or (
-                autk_spec_kind.reads_input_tables({"content": resolved}) and self._below_a_browsers_work()):
+        if not autk_spec_kind.loads_data(resolved) or not autk_data_compiler.is_here():
             return None
         loaded = yield from self._attempt(load_data=True)
+        if loaded["evidence"].get("browserInput"):
+            return None
         if loaded["verdict"] == "pass" and autk_spec_kind.classify_autk_spec_string(resolved) != "data":
             evidence["dataLoaded"] = True
             return None

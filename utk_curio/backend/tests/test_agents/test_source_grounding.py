@@ -540,6 +540,7 @@ class TestUserTexts:
         "Use synthetic data because the real feed is not available.",
         "Synthetic data is fine if the census is not available.",
         "Synthetic is fine, I do not have the census.",
+        "Fake counts will do, the real ones are not ready or complete.",
         "Don't wait for the portal, just make some numbers up.",
         "Synthetic: three squares of a city block each, not touching or overlapping.",
         "Synthetic points that do not overlap",
